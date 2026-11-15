@@ -360,7 +360,7 @@ MonoBehaviour:
         m_frost: 0
         m_lightning: 0
         m_poison: 0
-        m_spirit: 30
+        m_spirit: 0
       m_damagesPerLevel:
         m_damage: 0
         m_blunt: 0
