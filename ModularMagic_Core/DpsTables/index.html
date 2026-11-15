@@ -1,0 +1,2378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ModularMagic DPS</title>
+<style>
+:root {
+    --bg: #f6f5f2; --panel: #ffffff; --panel-2: #f0eee9; --line: #dedad2; --text: #1f1d1a; --muted: #6b665d; --accent: #7a4fd6;
+    --accent-soft: #ece4fb; --warn: #b2541a; --bar: #c9b6f2; --changed: #b2541a; --stripe: #faf8f4;
+    --c-blunt: #8a8174; --c-slash: #6f7d8c; --c-pierce: #7c6f63; --c-fire: #d9631e; --c-frost: #3a8fc7; --c-lightning: #8e5bd8;
+    --c-general: #5f5a52; --c-poison: #4f9a3a; --c-spirit: #b49a3c; --c-chop: #9a8a6a; --c-pickaxe: #9a8a6a;
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --bg: #17161a; --panel: #211f25; --panel-2: #2a2730; --line: #3a3640; --text: #ece9f1; --muted: #a39dab; --accent: #b393ff;
+        --accent-soft: #33284d; --warn: #f0a46c; --bar: #5b4596; --changed: #f0a46c; --stripe: #25232a;
+        --c-blunt: #b5ab9c; --c-slash: #9fb0c2; --c-pierce: #b8a898; --c-fire: #ff8c4a; --c-frost: #6dbdf0; --c-lightning: #c39cff;
+        --c-general: #d6d0c6; --c-poison: #7fcf68; --c-spirit: #e2c66a;
+    }
+}
+:root[data-theme="dark"] {
+    --bg: #17161a; --panel: #211f25; --panel-2: #2a2730; --line: #3a3640; --text: #ece9f1; --muted: #a39dab; --accent: #b393ff;
+    --accent-soft: #33284d; --warn: #f0a46c; --bar: #5b4596; --changed: #f0a46c; --stripe: #25232a;
+    --c-blunt: #b5ab9c; --c-slash: #9fb0c2; --c-pierce: #b8a898; --c-fire: #ff8c4a; --c-frost: #6dbdf0; --c-lightning: #c39cff;
+    --c-general: #d6d0c6; --c-poison: #7fcf68; --c-spirit: #e2c66a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1680px; margin: 0 auto; padding: 20px 16px 60px; }
+h1 { font-size: 22px; margin: 0 0 2px; }
+h2 { font-size: 16px; margin: 28px 0 10px; }
+.sub { color: var(--muted); font-size: 13px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.warnings { margin-top: 12px; border-color: var(--warn); color: var(--warn); }
+.controls { display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: flex-end; margin-top: 16px; }
+.control label, .control .label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--panel); color: var(--text); padding: 6px 12px; cursor: pointer; font: inherit; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+input[type=number] { width: 80px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+input[type=range] { width: 140px; vertical-align: middle; accent-color: var(--accent); }
+select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; max-width: 170px; }
+button.btn { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; }
+button.btn:hover { border-color: var(--accent); }
+.picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 16px; }
+.picker fieldset { margin: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 8px 12px 10px; }
+.picker legend { font-weight: 600; padding: 0 4px; }
+.picker label { display: block; padding: 2px 0; cursor: pointer; }
+.picker .all { font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 4px; margin-bottom: 4px; }
+.tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--panel-2); line-height: 1.25; vertical-align: bottom; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* The result tables: fixed column widths (see the colgroup of each table), grouped headers, striped rows and a weapon column that
+   stays in view when the table scrolls sideways */
+table.data { table-layout: fixed; }
+table.data td { overflow-wrap: anywhere; }
+table.data tbody tr:nth-child(even) td { background: var(--stripe); }
+table.data tbody td { background: var(--panel); }
+table.data th.group { text-align: center; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.data .sep { border-left: 1px solid var(--line); }
+table.data .sticky { position: sticky; left: 0; z-index: 1; box-shadow: 1px 0 0 var(--line); }
+table.data th.sticky { background: var(--panel-2); z-index: 2; }
+table.data .slots select { width: 100%; max-width: none; }
+.wname { font-weight: 600; }
+.wmeta { color: var(--muted); font-size: 12px; }
+.slots { display: flex; flex-direction: column; gap: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { font-size: 12px; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dps { font-weight: 700; font-size: 15px; }
+.bar { height: 4px; background: var(--bar); border-radius: 2px; margin-top: 4px; margin-left: auto; }
+.note { color: var(--muted); font-size: 12px; }
+.tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); margin-left: 4px; }
+.empty { padding: 18px; color: var(--muted); }
+details.cfg { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-top: 8px; }
+details.cfg > summary { cursor: pointer; padding: 10px 14px; font-weight: 600; }
+details.cfg > div { padding: 0 14px 14px; overflow-x: auto; }
+.cfg h3 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); }
+.cfg table { width: auto; }
+.cfg td, .cfg th { padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.cfg input.changed { border-color: var(--changed); box-shadow: 0 0 0 1px var(--changed); }
+.formulas { margin-top: 8px; }
+.formulas li { margin: 4px 0; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; background: var(--panel-2); padding: 0 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+    <h1>ModularMagic DPS</h1>
+    <div class="sub" id="generated"></div>
+    <div id="warnings"></div>
+
+    <div class="controls panel">
+        <div class="control">
+            <span class="label">Quality (all rows)</span>
+            <div class="seg" id="quality"></div>
+        </div>
+        <div class="control">
+            <label for="skill">Skill level</label>
+            <input type="range" id="skillRange" min="0" max="100" step="1">
+            <input type="number" id="skill" min="0" max="100" step="1">
+        </div>
+        <div class="control">
+            <label for="apparitions">Active apparitions (exhaustion on the scythe rows)</label>
+            <input type="number" id="apparitions" min="0" max="30" step="1">
+        </div>
+        <div class="control">
+            <label for="eitrPool">Max eitr</label>
+            <input type="number" id="eitrPool" min="0" step="5">
+        </div>
+        <div class="control">
+            <label for="staminaPool">Max stamina</label>
+            <input type="number" id="staminaPool" min="0" step="5">
+        </div>
+        <div class="control">
+            <label for="distance">Distance to target (m)</label>
+            <input type="number" id="distance" min="0" step="1">
+        </div>
+        <div class="control">
+            <button class="btn" id="resetRunes">Clear all runes</button>
+            <button class="btn" id="resetConfig">Reset config to defaults</button>
+        </div>
+    </div>
+
+    <div class="picker" id="picker"></div>
+
+    <h2>Main attacks</h2>
+    <div class="tablewrap"><table id="main"></table></div>
+
+    <h2>Secondary attacks, summons and apparitions</h2>
+    <div class="tablewrap"><table id="secondary"></table></div>
+
+    <h2>Config</h2>
+    <div class="note">Every value starts at the default read from the code and prefabs. Edited values are outlined and kept in this browser.</div>
+    <div id="config"></div>
+
+    <h2>How the numbers are calculated</h2>
+    <div class="panel">
+        <ul class="formulas">
+            <li><b>Damage per type</b> = base + per level × (quality − 1), from the staff config, or from the prefab where the config has no entry (<code>ItemData.GetDamage</code>). Chop and pickaxe are left out.</li>
+            <li><b>Damage type rune</b> (Ice, Earth): the main physical damage and its per-level value move to the type of the rune (<code>StaffImbuementHelper.Apply</code>).</li>
+            <li><b>Hit</b> (the column) = damage × attack damage multiplier × average skill factor × exhaustion. Every hit in the game rolls its own skill factor between <code>clamp01(mid − 0.15)</code> and <code>clamp01(mid + 0.15)</code>, with <code>mid = 0.4 + 0.6 × skill/100</code> (<code>Skills.GetRandomSkillFactor</code>); the Hit column shows the average of that roll. Exhaustion: <code>1 − min(max, apparitions × per apparition)</code>, applied to the Blood Magic rows only. In the game it lowers every attack of the player while apparitions are out, staffs included (<code>SE_FoulMagicExhaustion</code>).</li>
+            <li><b>Burst staffs</b> (the attack fires bursts: Ice, Earth 1–3): time per shot = burst interval − Attack Speed rune × level, rounded up to whole 0.02 s steps. The game counts the burst timer down per fixed step and sets it back to the full interval when it fires, so the overshoot is lost (<code>Attack.UpdateProjectile</code>): 0.2 s becomes 0.22 s, 0.25 s becomes 0.26 s. The same goes for the Cone.</li>
+            <li><b>Other staffs and the scythes</b>: time = animation time ÷ (1 + Attack Speed animation rune × level). The animation times are not in the game code, they were <b>measured in-game</b> without the Attack Speed rune (time per cast, or per whole chain for melee) and can be changed in the config section.</li>
+            <li><b>Melee chains</b> (scythes, Greatsword rune): the last hit of a chain deals 2×, so a chain of 3 deals 4 hits' worth in one chain time (<code>Attack.DoMeleeAttack</code>).</li>
+            <li><b>Cone rune</b>: per burst the staff damage × cone damage multiplier, converted to the cone's damage types; time = cone burst interval (the Attack Speed rune does nothing with the Cone); eitr = staff eitr × cone eitr multiplier.</li>
+            <li><b>Eitr Cost rune</b>: eitr − rune value × level, never below 0. <b>Secondary eitr</b>: base × (1 − reduction × (level − 1)); the base is the staff eitr × the eitr multiplier, or the fixed eitr cost.</li>
+            <li><b>Skill lowers the costs</b>: every eitr and stamina cost × (1 − 0.33 × skill/100) (<code>Attack.GetAttackEitr</code>, <code>GetAttackStamina</code>). Burst staffs and the Cone pay per burst, the other attacks once per cast or per hit of a chain.</li>
+            <li><b>Full bar</b>: eitr and stamina do not regenerate while attacking (<code>Player.UpdateStats</code>), so holding the attack only drains the bar. An attack needs more than its cost + 0.1 left, so the number of attacks is <code>ceil((max − 0.1) / cost) − 1</code>; the bar that runs out first ends it. A full bar counts whole attacks only.</li>
+            <li><b>Nova</b> (staffs): staff damage × damage multiplier × skill × exhaustion, as one hit on one target. <b>Rain</b>: each projectile gets the staff damage × damage multiplier (no skill or exhaustion, the projectile carries its own damage), times the number of projectiles. <b>Blood Magic Nova</b>: every active apparition explodes for a scythe hit × explosion multiplier.</li>
+            <li><b>Summon and apparitions</b>: the strongest hit of one creature is the main physical damage of the weapon (the highest of blunt, pierce and slash) × the multiplier; the Blood Magic skill factor of the apparitions is not included. Their attack rate is unknown, so there is no DPS.</li>
+            <li><b>Replays with random rolls</b>: the DPS and the damage per full bar replay every hit, each with its own random skill roll, several times (50 by default, see the config section) and show the average. The random numbers start from a fixed seed per weapon, so a refresh shows the same numbers. The rolls matter for the damage over time: a fire or spirit hit below 0.2 per tick is refused when the effect has nothing left, and a poison hit only counts when it is bigger than what is left.</li>
+            <li><b>Damage over time</b>: the replay runs in the game's 0.02 s steps. Physical, frost and lightning damage land with the hit. Fire and spirit are added to a burning effect that ticks every interval for its duration (<code>SE_Burning</code>), every hit restarts it. Poison does not add up: a hit only counts when its poison is at least what is left, and then replaces it (<code>SE_Poison</code>), so fast poison hits lose most of their poison. DPS is measured from 20 s to 60 s of holding the attack, once the damage over time has built up. The durations are values of the game's assets, see the config section.</li>
+            <li><b>Flight time</b>: the projectiles have gravity and no drag (<code>Projectile.FixedUpdate</code>), so a shot at a target at the same height flies <code>distance ÷ (speed × cos θ)</code> with <code>θ = ½ asin(distance × gravity ÷ speed²)</code>. Further than <code>speed² ÷ gravity</code> it can not reach the target on flat ground. The Projectile Speed rune adds its value × level to the speed. The time from pressing the button until the projectile leaves the staff is not included. The flight time is shown for information, it does not change the DPS or the damage per full bar.</li>
+            <li>Not counted: Accuracy, Range, Legion (except the apparition limit) and Utility runes, area hits on several targets, backstab, resistances, a wet target (it puts out burning), and damage over time in the secondary attack table (its totals count everything right away).</li>
+        </ul>
+    </div>
+</main>
+
+<!-- DATA:BEGIN -->
+<script type="application/json" id="dps-data">
+{
+ "generated": "2026-11-15T21:23:28.185Z",
+ "runes": [
+  {
+   "id": "DamageBlunt",
+   "name": "Damage Blunt",
+   "type": "DamageType",
+   "value": "Blunt",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "DamagePierce",
+   "name": "Damage Pierce",
+   "type": "DamageType",
+   "value": "Pierce",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "DamageSlash",
+   "name": "Damage Slash",
+   "type": "DamageType",
+   "value": "Slash",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "Cone",
+   "name": "Cone",
+   "type": "MainAttack",
+   "value": "Cone",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "Greatsword",
+   "name": "Greatsword",
+   "type": "MainAttack",
+   "value": "Greatsword",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "EitrCost",
+   "name": "Eitr cost",
+   "type": "EitrCost",
+   "value": "0.25",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "ProjectileAccuracy",
+   "name": "Accuracy",
+   "type": "ProjectileAccuracy",
+   "value": "0.125",
+   "tiers": [
+    0,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "AttackSpeed",
+   "name": "Attack Speed",
+   "type": "AttackSpeed",
+   "value": "0.0125",
+   "tiers": [
+    0,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "ProjectileSpeed",
+   "name": "Projectile Speed",
+   "type": "ProjectileVelocity",
+   "value": "1",
+   "tiers": [
+    0,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "Creatures",
+   "name": "Summon",
+   "type": "SecondaryAttack",
+   "value": "Summon",
+   "tiers": [
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "Nova",
+   "name": "Nova",
+   "type": "SecondaryAttack",
+   "value": "Nova",
+   "tiers": [
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "Rain",
+   "name": "Rain",
+   "type": "SecondaryAttack",
+   "value": "Rain",
+   "tiers": [
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "BloodTap",
+   "name": "Blood Tap",
+   "type": "SecondaryAttack",
+   "value": "BloodTap",
+   "tiers": [
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "Range",
+   "name": "Range",
+   "type": "AttackRange",
+   "value": "1",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "Legion",
+   "name": "Legion",
+   "type": "SummonLimit",
+   "value": "1",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "id": "Utility",
+   "name": "Utility",
+   "type": "Utility",
+   "value": "1",
+   "tiers": [
+    1,
+    2,
+    3,
+    4
+   ]
+  }
+ ],
+ "mods": [
+  {
+   "key": "Fire",
+   "label": "Fire Staffs",
+   "physicalDamageType": null,
+   "allowedRunes": [
+    "EitrCost",
+    "ProjectileAccuracy",
+    "AttackSpeed",
+    "ProjectileSpeed",
+    "Nova",
+    "Rain",
+    "Cone"
+   ],
+   "runeNames": {
+    "EitrCost": "Eitr Cost",
+    "ProjectileAccuracy": "Accuracy",
+    "AttackSpeed": "Attack Speed",
+    "Cone": "Fire Cone",
+    "ProjectileSpeed": "Projectile Speed",
+    "Nova": "Fire Nova",
+    "Rain": "Meteors"
+   },
+   "mainAttackAnimations": {},
+   "cone": {
+    "eitrMultiplier": 0.1,
+    "burstInterval": 0.1,
+    "damageMultiplier": 0.1,
+    "conversion": {
+     "keepOthers": false,
+     "rules": [
+      {
+       "from": "fire",
+       "to": "fire",
+       "ratio": 1,
+       "copy": false
+      }
+     ]
+    }
+   },
+   "secondaries": {
+    "Nova": {
+     "name": "Secondary attack Nova",
+     "type": "AOE",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": 3.4,
+     "damageMultiplier": 1,
+     "count": 1,
+     "conversion": null
+    },
+    "Rain": {
+     "name": "Secondary attack Meteors",
+     "type": "Projectile",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": 3.4,
+     "damageMultiplier": 0.5,
+     "count": 15,
+     "conversion": null,
+     "damageTypes": [
+      "fire",
+      "blunt"
+     ]
+    }
+   },
+   "imbuement": {
+    "EitrCost": {
+     "label": "Eitr Cost Rune",
+     "value": 0.25
+    },
+    "ProjectileAccuracy": {
+     "label": "Accuracy Rune",
+     "value": 0.125
+    },
+    "AttackSpeedAnimation": {
+     "label": "Attack Speed Rune Animation Speed",
+     "value": 0.05
+    },
+    "ProjectileSpeed": {
+     "label": "Projectile Speed Rune",
+     "value": 1
+    },
+    "SecondaryAttackEitr": {
+     "label": "Secondary Attack Rune Eitr Reduction",
+     "value": 0.125
+    }
+   },
+   "soulReaper": null,
+   "weapons": [
+    {
+     "id": "MMFS_StaffFire1",
+     "name": "Staff of Sparks",
+     "configVar": "staffFire1",
+     "slots": 2,
+     "tier": 1,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 30,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 30,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 2,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 20,
+      "stamina": 0,
+      "burstInterval": 0,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_fireball",
+      "chainLevels": 2,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": 15,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMFS_StaffFire2",
+     "name": "Staff of Fireballs",
+     "configVar": "staffFire2",
+     "slots": 3,
+     "tier": 2,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 60,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 60,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 4,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 27,
+      "stamina": 0,
+      "burstInterval": 0,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_fireball",
+      "chainLevels": 2,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": 17.5,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMFS_StaffFire3",
+     "name": "Ignivar, fang of Surtur",
+     "configVar": "staffFire3",
+     "slots": 4,
+     "tier": 4,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 120,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 120,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 6,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 35,
+      "stamina": 0,
+      "burstInterval": 0,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_fireball",
+      "chainLevels": 2,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": 20,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    }
+   ]
+  },
+  {
+   "key": "Ice",
+   "label": "Ice Staffs",
+   "physicalDamageType": "Pierce",
+   "allowedRunes": [
+    "DamageBlunt",
+    "DamageSlash",
+    "EitrCost",
+    "ProjectileAccuracy",
+    "AttackSpeed",
+    "ProjectileSpeed",
+    "Nova",
+    "Rain",
+    "Cone",
+    "Utility"
+   ],
+   "runeNames": {
+    "DamageBlunt": "Damage Blunt",
+    "DamageSlash": "Damage Slash",
+    "EitrCost": "Eitr Cost",
+    "ProjectileAccuracy": "Accuracy",
+    "AttackSpeed": "Attack Speed",
+    "ProjectileSpeed": "Projectile Speed",
+    "Nova": "Frost Nova",
+    "Cone": "Frost Cone",
+    "Rain": "Ice Shards",
+    "Utility": "Ice Sheets"
+   },
+   "mainAttackAnimations": {},
+   "cone": {
+    "eitrMultiplier": 0.5,
+    "burstInterval": 0.1,
+    "damageMultiplier": 0.2,
+    "conversion": {
+     "keepOthers": false,
+     "rules": [
+      {
+       "from": "frost",
+       "to": "frost",
+       "ratio": 1,
+       "copy": false
+      }
+     ]
+    }
+   },
+   "secondaries": {
+    "Nova": {
+     "name": "Secondary attack Nova",
+     "type": "AOE",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": 12,
+     "damageMultiplier": 2.5,
+     "count": 1,
+     "conversion": null
+    },
+    "Rain": {
+     "name": "Secondary attack Ice shards",
+     "type": "Projectile",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": 12,
+     "damageMultiplier": 3,
+     "count": 15,
+     "conversion": null,
+     "damageTypes": [
+      "frost",
+      "pierce",
+      "blunt",
+      "slash"
+     ]
+    }
+   },
+   "imbuement": {
+    "EitrCost": {
+     "label": "Eitr Cost Rune",
+     "value": 0.25
+    },
+    "ProjectileAccuracy": {
+     "label": "Accuracy Rune",
+     "value": 0.125
+    },
+    "AttackSpeed": {
+     "label": "Attack Speed Rune",
+     "value": 0.0125
+    },
+    "ProjectileSpeed": {
+     "label": "Projectile Speed Rune",
+     "value": 1
+    },
+    "SecondaryAttackEitr": {
+     "label": "Secondary Attack Rune Eitr Reduction",
+     "value": 0.125
+    }
+   },
+   "soulReaper": null,
+   "weapons": [
+    {
+     "id": "MMIS_staffIce1",
+     "name": "Staff of Ice",
+     "configVar": "staffIce1",
+     "slots": 2,
+     "tier": 1,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 4,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 12,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 1,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 2,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 3,
+      "stamina": 0,
+      "burstInterval": 0.35,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_rapidfire",
+      "chainLevels": 0,
+      "projectiles": 1,
+      "projectileBursts": 999,
+      "damageMultiplier": 1,
+      "projectileVelocity": 20,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMIS_staffIce2",
+     "name": "Staff of Permafrost",
+     "configVar": "staffIce2",
+     "slots": 3,
+     "tier": 2,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 6,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 17,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 1,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 2,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 5,
+      "stamina": 0,
+      "burstInterval": 0.3,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_rapidfire",
+      "chainLevels": 0,
+      "projectiles": 1,
+      "projectileBursts": 999,
+      "damageMultiplier": 1,
+      "projectileVelocity": 25,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMIS_staffIce3",
+     "name": "Hrímkald, touch of Niflheim",
+     "configVar": "staffIce3",
+     "slots": 4,
+     "tier": 4,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 7,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 23,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 2,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 2,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 7,
+      "stamina": 0,
+      "burstInterval": 0.25,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_rapidfire",
+      "chainLevels": 0,
+      "projectiles": 1,
+      "projectileBursts": 999,
+      "damageMultiplier": 1,
+      "projectileVelocity": 30,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    }
+   ]
+  },
+  {
+   "key": "Lightning",
+   "label": "Lightning Staffs",
+   "physicalDamageType": null,
+   "allowedRunes": [
+    "EitrCost",
+    "ProjectileAccuracy",
+    "AttackSpeed",
+    "ProjectileSpeed",
+    "Nova",
+    "Rain",
+    "Cone"
+   ],
+   "runeNames": {
+    "EitrCost": "Eitr Cost",
+    "ProjectileAccuracy": "Accuracy",
+    "AttackSpeed": "Attack Speed",
+    "ProjectileSpeed": "Projectile Speed",
+    "Nova": "Lightning Nova",
+    "Cone": "Lightning Cone",
+    "Rain": "Lightning Bolts"
+   },
+   "mainAttackAnimations": {},
+   "cone": {
+    "eitrMultiplier": 0.1,
+    "burstInterval": 0.2,
+    "damageMultiplier": 0.1,
+    "conversion": null
+   },
+   "secondaries": {
+    "Nova": {
+     "name": "Secondary attack Nova",
+     "type": "AOE",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": 3.4,
+     "damageMultiplier": 1,
+     "count": 1,
+     "conversion": null
+    },
+    "Rain": {
+     "name": "Secondary attack Lightning bolts",
+     "type": "Projectile",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": 3.4,
+     "damageMultiplier": 0.5,
+     "count": 15,
+     "conversion": null,
+     "damageTypes": [
+      "lightning"
+     ]
+    }
+   },
+   "imbuement": {
+    "EitrCost": {
+     "label": "Eitr Cost Rune",
+     "value": 0.25
+    },
+    "ProjectileAccuracy": {
+     "label": "Accuracy Rune",
+     "value": 0.125
+    },
+    "AttackSpeedAnimation": {
+     "label": "Attack Speed Rune Animation Speed",
+     "value": 0.05
+    },
+    "ProjectileSpeed": {
+     "label": "Projectile Speed Rune",
+     "value": 1
+    },
+    "SecondaryAttackEitr": {
+     "label": "Secondary Attack Rune Eitr Reduction",
+     "value": 0.125
+    }
+   },
+   "soulReaper": null,
+   "weapons": [
+    {
+     "id": "MMLS_staffLightning1",
+     "name": "Staff of Lightning",
+     "configVar": "staffLightning1",
+     "slots": 2,
+     "tier": 1,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 10,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 40,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 6,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 20,
+      "stamina": 0,
+      "burstInterval": 0,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_fireball",
+      "chainLevels": 2,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": 15,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMLS_staffLightning2",
+     "name": "Staff of Thunder",
+     "configVar": "staffLightning2",
+     "slots": 3,
+     "tier": 2,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 15,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 80,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 6,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 27,
+      "stamina": 0,
+      "burstInterval": 0,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_fireball",
+      "chainLevels": 2,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": 17.5,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMLS_staffLightning3",
+     "name": "Staff of Storms",
+     "configVar": "staffLightning3",
+     "slots": 4,
+     "tier": 4,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 30,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 120,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 6,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 35,
+      "stamina": 0,
+      "burstInterval": 0,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_fireball",
+      "chainLevels": 2,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": 20,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    }
+   ]
+  },
+  {
+   "key": "Earth",
+   "label": "Earth Staffs",
+   "physicalDamageType": "Blunt",
+   "allowedRunes": [
+    "DamagePierce",
+    "DamageSlash",
+    "EitrCost",
+    "ProjectileAccuracy",
+    "AttackSpeed",
+    "ProjectileSpeed",
+    "Cone",
+    "Creatures",
+    "Nova",
+    "Rain"
+   ],
+   "runeNames": {
+    "DamagePierce": "Damage Pierce",
+    "DamageSlash": "Damage Slash",
+    "EitrCost": "Eitr Cost",
+    "ProjectileAccuracy": "Accuracy",
+    "AttackSpeed": "Attack Speed",
+    "ProjectileSpeed": "Projectile Speed",
+    "Nova": "Nova",
+    "Rain": "Giant f*cking Boulder"
+   },
+   "mainAttackAnimations": {},
+   "cone": {
+    "eitrMultiplier": 0.5,
+    "burstInterval": 0.1,
+    "damageMultiplier": 0.2,
+    "conversion": {
+     "keepOthers": false,
+     "rules": [
+      {
+       "from": "mainPhysical",
+       "to": "poison",
+       "ratio": 1,
+       "copy": false
+      },
+      {
+       "from": "mainPhysical",
+       "to": "spirit",
+       "ratio": 1,
+       "copy": false
+      }
+     ]
+    }
+   },
+   "secondaries": {
+    "Nova": {
+     "name": "Secondary attack Nova",
+     "type": "AOE",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": 12,
+     "damageMultiplier": 2,
+     "count": 1,
+     "conversion": {
+      "keepOthers": true,
+      "rules": [
+       {
+        "from": "mainPhysical",
+        "to": "pierce",
+        "ratio": 1,
+        "copy": false
+       }
+      ]
+     }
+    },
+    "Rain": {
+     "name": "Secondary attack Boulder",
+     "type": "Projectile",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": 12,
+     "damageMultiplier": 3,
+     "count": 1,
+     "conversion": {
+      "keepOthers": true,
+      "rules": [
+       {
+        "from": "mainPhysical",
+        "to": "blunt",
+        "ratio": 1,
+        "copy": false
+       }
+      ]
+     },
+     "damageTypes": [
+      "blunt",
+      "slash",
+      "pierce",
+      "spirit",
+      "poison"
+     ]
+    },
+    "Summon": {
+     "name": "Secondary attack Roots",
+     "type": "Humanoid",
+     "cooldown": 30,
+     "useEitr": 100,
+     "eitrMultiplier": null,
+     "damageMultiplier": 3,
+     "count": 7,
+     "conversion": null
+    }
+   },
+   "imbuement": {
+    "EitrCost": {
+     "label": "Eitr Cost Rune",
+     "value": 0.25
+    },
+    "ProjectileAccuracy": {
+     "label": "Accuracy Rune",
+     "value": 0.125
+    },
+    "AttackSpeedAnimation": {
+     "label": "Attack Speed Rune Animation Speed",
+     "value": 0.05
+    },
+    "AttackSpeed": {
+     "label": "Attack Speed Rune",
+     "value": 0.0125
+    },
+    "ProjectileSpeed": {
+     "label": "Projectile Speed Rune",
+     "value": 1
+    },
+    "SecondaryAttackEitr": {
+     "label": "Secondary Attack Rune Eitr Reduction",
+     "value": 0.125
+    }
+   },
+   "soulReaper": null,
+   "weapons": [
+    {
+     "id": "MMES_TheForestFlinger",
+     "name": "The Forest Flinger",
+     "configVar": "staffEarth0",
+     "slots": 1,
+     "tier": 0,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 17,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 3
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 2,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 2
+      },
+      "maxQuality": 4,
+      "eitr": 10,
+      "stamina": 0,
+      "burstInterval": 0,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_fireball",
+      "chainLevels": 2,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": 15,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMES_StaffEarth1",
+     "name": "Staff of Rocks",
+     "configVar": "staffEarth1",
+     "slots": 2,
+     "tier": 1,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 12,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 3,
+       "pickaxe": 2,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 4
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 1,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 1,
+       "pickaxe": 1,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 1
+      },
+      "maxQuality": 4,
+      "eitr": 3,
+      "stamina": 0,
+      "burstInterval": 0.45,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_rapidfire",
+      "chainLevels": 0,
+      "projectiles": 1,
+      "projectileBursts": 999,
+      "damageMultiplier": 1,
+      "projectileVelocity": 20,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMES_StaffEarth2",
+     "name": "Staff of the Avalanche",
+     "configVar": "staffEarth2",
+     "slots": 3,
+     "tier": 2,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 18,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 8,
+       "pickaxe": 5,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 5
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 1,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 1,
+       "pickaxe": 1,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 1
+      },
+      "maxQuality": 4,
+      "eitr": 5,
+      "stamina": 0,
+      "burstInterval": 0.4,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_rapidfire",
+      "chainLevels": 0,
+      "projectiles": 1,
+      "projectileBursts": 999,
+      "damageMultiplier": 1,
+      "projectileVelocity": 25,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    },
+    {
+     "id": "MMES_StaffEarth3",
+     "name": "Oakrend the Earthcaller",
+     "configVar": "staffEarth3",
+     "slots": 4,
+     "tier": 4,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 23,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 12,
+       "pickaxe": 8,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 7
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 1,
+       "slash": 0,
+       "pierce": 0,
+       "chop": 1,
+       "pickaxe": 1,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 1
+      },
+      "maxQuality": 4,
+      "eitr": 7,
+      "stamina": 0,
+      "burstInterval": 0.35,
+      "skillType": 9,
+      "attackType": 2,
+      "animation": "staff_rapidfire",
+      "chainLevels": 0,
+      "projectiles": 1,
+      "projectileBursts": 999,
+      "damageMultiplier": 1,
+      "projectileVelocity": 30,
+      "projectileGravity": 4
+     },
+     "apparitionMultiplier": null
+    }
+   ]
+  },
+  {
+   "key": "BloodMagic",
+   "label": "Blood Magic",
+   "physicalDamageType": null,
+   "allowedRunes": [
+    "AttackSpeed",
+    "EitrCost",
+    "Range",
+    "Legion",
+    "Greatsword",
+    "Nova",
+    "BloodTap"
+   ],
+   "runeNames": {
+    "EitrCost": "Eitr Cost",
+    "AttackSpeed": "Attack Speed",
+    "Nova": "Nova",
+    "BloodTap": "Blood Tap",
+    "Range": "Range",
+    "Legion": "Legion",
+    "Greatsword": "Greatsword"
+   },
+   "mainAttackAnimations": {
+    "Greatsword": {
+     "animation": "greatsword",
+     "chainLevels": 3
+    }
+   },
+   "cone": null,
+   "secondaries": {
+    "Nova": {
+     "name": "Secondary attack Nova",
+     "type": "Script",
+     "cooldown": 30,
+     "useEitr": 50,
+     "eitrMultiplier": null,
+     "damageMultiplier": null,
+     "count": 1,
+     "conversion": null
+    },
+    "BloodTap": {
+     "name": "Secondary attack Blood Tap",
+     "type": "Script",
+     "cooldown": 20,
+     "useEitr": 30,
+     "eitrMultiplier": null,
+     "damageMultiplier": null,
+     "count": 1,
+     "conversion": null
+    }
+   },
+   "imbuement": {
+    "EitrCost": {
+     "label": "Eitr Cost Rune",
+     "value": 0.75
+    },
+    "ProjectileAccuracy": {
+     "label": "Accuracy Rune",
+     "value": 0.125
+    },
+    "AttackSpeedAnimation": {
+     "label": "Attack Speed Rune Animation Speed",
+     "value": 0.05
+    },
+    "ProjectileSpeed": {
+     "label": "Projectile Speed Rune",
+     "value": 1
+    },
+    "SecondaryAttackEitr": {
+     "label": "Secondary Attack Rune Eitr Reduction",
+     "value": 0.125
+    },
+    "AttackRange": {
+     "label": "Range Rune",
+     "value": 1
+    },
+    "SummonLimit": {
+     "label": "Legion Rune",
+     "value": 1
+    }
+   },
+   "soulReaper": {
+    "maxApparitions": 3,
+    "maxApparitionsPerQuality": 1,
+    "exhaustionPerApparition": 0.1,
+    "exhaustionMax": 0.5,
+    "novaDamageMultiplier": 1
+   },
+   "weapons": [
+    {
+     "id": "MMBM_Scythe1",
+     "name": "Death's Embrace",
+     "configVar": "scythe1",
+     "slots": 2,
+     "tier": 2,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 50,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 6,
+       "pierce": 0,
+       "chop": 2.5,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 0,
+      "stamina": 16,
+      "burstInterval": 0,
+      "skillType": 7,
+      "attackType": 0,
+      "animation": "battleaxe_attack",
+      "chainLevels": 3,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": null,
+      "projectileGravity": null
+     },
+     "apparitionMultiplier": 0.6
+    },
+    {
+     "id": "MMBM_Scythe2",
+     "name": "Reaper of Souls",
+     "configVar": "scythe2",
+     "slots": 3,
+     "tier": 3,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 90,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 6,
+       "pierce": 0,
+       "chop": 2.5,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 0,
+      "stamina": 20,
+      "burstInterval": 0,
+      "skillType": 7,
+      "attackType": 0,
+      "animation": "battleaxe_attack",
+      "chainLevels": 3,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": null,
+      "projectileGravity": null
+     },
+     "apparitionMultiplier": 0.67
+    },
+    {
+     "id": "MMBM_Scythe3",
+     "name": "Eternal Reaper",
+     "configVar": "scythe3",
+     "slots": 4,
+     "tier": 4,
+     "stats": {
+      "damages": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 130,
+       "pierce": 0,
+       "chop": 0,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "perLevel": {
+       "general": 0,
+       "blunt": 0,
+       "slash": 6,
+       "pierce": 0,
+       "chop": 2.5,
+       "pickaxe": 0,
+       "fire": 0,
+       "frost": 0,
+       "lightning": 0,
+       "poison": 0,
+       "spirit": 0
+      },
+      "maxQuality": 4,
+      "eitr": 0,
+      "stamina": 20,
+      "burstInterval": 0,
+      "skillType": 7,
+      "attackType": 0,
+      "animation": "battleaxe_attack",
+      "chainLevels": 3,
+      "projectiles": 1,
+      "projectileBursts": 1,
+      "damageMultiplier": 1,
+      "projectileVelocity": null,
+      "projectileGravity": null
+     },
+     "apparitionMultiplier": 0.69
+    }
+   ]
+  }
+ ],
+ "animations": {
+  "staff_fireball": 0.82,
+  "battleaxe_attack": 3.36,
+  "greatsword": 3.04
+ },
+ "statusEffects": {
+  "fixedStep": 0.02,
+  "burning": {
+   "ttl": 5,
+   "interval": 1
+  },
+  "spirit": {
+   "ttl": 3,
+   "interval": 0.5
+  },
+  "poison": {
+   "interval": 1,
+   "baseTTL": 1,
+   "ttlPerDamage": 1,
+   "ttlPower": 0.5
+  }
+ },
+ "replays": 50,
+ "warnings": []
+}
+</script>
+<!-- DATA:END -->
+
+<script>
+(() => {
+    const DATA = JSON.parse(document.getElementById('dps-data').textContent);
+    const STORE_KEY = 'modularmagic-dps-v1';
+    const COMBAT = ['general', 'blunt', 'slash', 'pierce', 'fire', 'frost', 'lightning', 'poison', 'spirit'];
+    const ALL_TYPES = ['general', 'blunt', 'slash', 'pierce', 'chop', 'pickaxe', 'fire', 'frost', 'lightning', 'poison', 'spirit'];
+    const SKILLS = { 1: 'Swords', 2: 'Knives', 3: 'Clubs', 4: 'Polearms', 5: 'Spears', 7: 'Axes', 8: 'Bows', 9: 'Elemental Magic', 10: 'Blood Magic', 14: 'Crossbows' };
+    const MELEE = new Set([0, 1]);
+    const runeById = Object.fromEntries(DATA.runes.map(r => [r.id, r]));
+
+    // ------------------------------------------------------------------------------------------------------------------ state
+
+    const store = {
+        load() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } },
+        save(s) { try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch { /* storage not available */ } },
+    };
+    const saved = store.load();
+    const state = {
+        selected: new Set(saved.selected || []),
+        runes: saved.runes || {},
+        quality: saved.quality || 1,
+        skill: saved.skill ?? 100,
+        apparitions: saved.apparitions ?? 0,
+        eitrPool: saved.eitrPool ?? 100,
+        staminaPool: saved.staminaPool ?? 150,
+        distance: saved.distance ?? 15,
+        overrides: saved.overrides || {},
+    };
+    const persist = () => store.save({ ...state, selected: [...state.selected] });
+
+    // The editable values: a path, a label and where the value lives in the data
+    const FIELDS = [];
+    const field = (path, label, locate, opts = {}) => FIELDS.push({ path, label, locate, ...opts });
+    for (const [anim] of Object.entries(DATA.animations))
+        field(`anim/${anim}`, anim, d => [d.animations, anim], { group: 'anim', step: 0.05 });
+    for (const [effect, label] of [['burning', 'Burning (fire)'], ['spirit', 'Spirit'], ['poison', 'Poison']])
+        for (const key of Object.keys(DATA.statusEffects[effect]))
+            field(`dot/${effect}/${key}`, `${label}: ${key}`, d => [d.statusEffects[effect], key], { group: 'dot', step: 0.1 });
+    field('dot/fixedStep', 'Fixed time step (s)', d => [d.statusEffects, 'fixedStep'], { group: 'dot', step: 0.005 });
+    field('replays', 'Replays per weapon (random skill rolls, averaged)', d => [d, 'replays'], { group: 'dot', step: 10 });
+    for (const mod of DATA.mods) {
+        const m = d => d.mods.find(x => x.key === mod.key);
+        for (const [key, e] of Object.entries(mod.imbuement))
+            field(`${mod.key}/imbuement/${key}`, e.label, d => [m(d).imbuement[key], 'value'], { group: mod.key, section: 'Rune values', step: 0.0125 });
+        if (mod.cone) for (const key of ['damageMultiplier', 'burstInterval', 'eitrMultiplier'])
+            field(`${mod.key}/cone/${key}`, label(key), d => [m(d).cone, key], { group: mod.key, section: 'Cone', step: 0.05 });
+        for (const [rune, s] of Object.entries(mod.secondaries))
+            for (const key of ['damageMultiplier', 'count', 'cooldown', 'eitrMultiplier', 'useEitr'])
+                if (typeof s[key] === 'number' && !(key === 'useEitr' && s.eitrMultiplier != null))
+                    field(`${mod.key}/secondary/${rune}/${key}`, `${s.name}: ${label(key)}`, d => [m(d).secondaries[rune], key], { group: mod.key, section: 'Secondary attacks', step: 0.1 });
+        if (mod.soulReaper) for (const [key, v] of Object.entries(mod.soulReaper))
+            if (typeof v === 'number') field(`${mod.key}/soulReaper/${key}`, label(key), d => [m(d).soulReaper, key], { group: mod.key, section: 'Soul Reaper', step: 0.05 });
+        for (const w of mod.weapons) {
+            const wl = d => m(d).weapons.find(x => x.id === w.id);
+            for (const t of COMBAT) {
+                if (w.stats.damages[t] || w.stats.perLevel[t] || (mod.physicalDamageType && ['blunt', 'pierce'].includes(t) && t === mod.physicalDamageType.toLowerCase())) {
+                    field(`${mod.key}/${w.id}/damages/${t}`, `${t}`, d => [wl(d).stats.damages, t], { group: mod.key, weapon: w.id, section: 'Weapons', col: t, step: 1 });
+                    field(`${mod.key}/${w.id}/perLevel/${t}`, `${t} / lvl`, d => [wl(d).stats.perLevel, t], { group: mod.key, weapon: w.id, section: 'Weapons', col: t + ' / lvl', step: 1 });
+                }
+            }
+            if (w.stats.eitr) field(`${mod.key}/${w.id}/eitr`, 'eitr', d => [wl(d).stats, 'eitr'], { group: mod.key, weapon: w.id, section: 'Weapons', col: 'eitr', step: 1 });
+            if (w.stats.stamina) field(`${mod.key}/${w.id}/stamina`, 'stamina', d => [wl(d).stats, 'stamina'], { group: mod.key, weapon: w.id, section: 'Weapons', col: 'stamina', step: 1 });
+            if (w.stats.projectileVelocity != null) field(`${mod.key}/${w.id}/projectileVelocity`, 'projectile speed', d => [wl(d).stats, 'projectileVelocity'], { group: mod.key, weapon: w.id, section: 'Weapons', col: 'speed (m/s)', step: 0.5 });
+            if (w.stats.projectileBursts > 1) field(`${mod.key}/${w.id}/burstInterval`, 'burst interval', d => [wl(d).stats, 'burstInterval'], { group: mod.key, weapon: w.id, section: 'Weapons', col: 'burst interval', step: 0.01 });
+            if (w.apparitionMultiplier != null) field(`${mod.key}/${w.id}/apparitionMultiplier`, 'apparition multiplier', d => [wl(d), 'apparitionMultiplier'], { group: mod.key, weapon: w.id, section: 'Weapons', col: 'apparition ×', step: 0.01 });
+        }
+    }
+
+    function label(key) {
+        return ({
+            damageMultiplier: 'damage multiplier', burstInterval: 'burst interval (s)', eitrMultiplier: 'eitr multiplier', count: 'projectiles / creatures',
+            cooldown: 'cooldown (s)', useEitr: 'eitr cost', maxApparitions: 'Maximum apparitions', maxApparitionsPerQuality: 'Extra apparitions per quality',
+            exhaustionPerApparition: 'Exhaustion per apparition', exhaustionMax: 'Exhaustion maximum', novaDamageMultiplier: 'Nova explosion damage multiplier',
+        })[key] || key;
+    }
+
+    // The data with the edited values applied
+    let cfg;
+    function rebuildConfig() {
+        cfg = JSON.parse(JSON.stringify(DATA));
+        for (const f of FIELDS) {
+            if (!(f.path in state.overrides)) continue;
+            const [obj, key] = f.locate(cfg);
+            obj[key] = state.overrides[f.path];
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ runes
+
+    // The name a mod gives the rune, except the Cone, which is just "Cone" for every mod (not Fire Cone, Frost Cone, ...)
+    const runeName = (mod, id) => (id === 'Cone' ? runeById[id]?.name : mod.runeNames[id]) || runeById[id]?.name || id;
+
+    // The rune options of one slot: the allowed runes of the mod, levels the weapon tier allows, and no type that another slot has
+    function slotOptions(mod, weapon, slotRunes, slot) {
+        const takenTypes = new Set(slotRunes.filter((r, i) => r && i !== slot).map(r => runeById[r.id]?.type));
+        const options = [];
+        for (const id of mod.allowedRunes) {
+            const rune = runeById[id];
+            if (!rune || takenTypes.has(rune.type)) continue;
+            rune.tiers.forEach((tier, i) => { if (tier <= weapon.tier) options.push({ id, level: i + 1 }); });
+        }
+        return options;
+    }
+
+    function runesOf(mod, weapon) {
+        const saved = (state.runes[weapon.id] || []).slice(0, weapon.slots);
+        while (saved.length < weapon.slots) saved.push(null);
+        // Drop what the rules do not allow (an old saved build after a default changed). Each slot is checked against the slots
+        // before it, so of two runes of the same type only the later one is dropped
+        const list = saved.map(() => null);
+        for (let i = 0; i < saved.length; i++) {
+            const r = saved[i];
+            if (r && slotOptions(mod, weapon, list, i).some(o => o.id === r.id && o.level === r.level)) list[i] = r;
+        }
+        return list;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ math
+
+    const clamp01 = v => Math.min(1, Math.max(0, v));
+    // Skills.GetRandomSkillFactor: every hit rolls a factor between these two
+    function skillRange(skill) {
+        const mid = 0.4 + 0.6 * clamp01(Math.floor(skill) / 100);
+        return [clamp01(mid - 0.15), clamp01(mid + 0.15)];
+    }
+    // The average of that roll, for the Hit column
+    function skillFactor(skill) {
+        const [min, max] = skillRange(skill);
+        return (min + max) / 2;
+    }
+
+    // Random numbers from a fixed seed (mulberry32), so a refresh of the page shows the same numbers
+    function seededRandom(seed) {
+        let a = seed >>> 0;
+        return () => {
+            a = (a + 0x6D2B79F5) >>> 0;
+            let t = a;
+            t = Math.imul(t ^ (t >>> 15), t | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+    const hashText = text => [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    // Attack.GetAttackEitr / GetAttackStamina: the skill takes up to a third off the cost (the plain skill factor, not the random roll)
+    const costFactor = skill => 1 - 0.33 * clamp01(Math.floor(skill) / 100);
+
+    // The real time between two bursts. Attack.UpdateProjectile runs in the fixed steps (Humanoid.CustomFixedUpdate), counts the timer
+    // down by a step and, when it reaches 0, fires and sets it back to the full interval, so the overshoot of the last step is lost:
+    // a burst waits for the first whole step at or after the interval (0.2 s takes 11 steps of 0.02 s, so 0.22 s). Float like the game
+    function burstTime(interval, fixedStep) {
+        const f = Math.fround, dt = f(fixedStep);
+        let timer = f(Math.max(0, interval)), steps = 0;
+        do { timer = f(timer - dt); steps++; } while (!(timer <= 0) && steps < 100000);
+        return steps * fixedStep;
+    }
+
+    // How many attacks a full bar pays for. An attack needs more than its cost + 0.1 left (Character.TryUseEitr, HaveStamina), and the
+    // bar does not regenerate while attacking (Player.UpdateStats), so the bar is never fully used
+    function attacksPerBar(pool, cost) {
+        if (!(cost > 0)) return Infinity;
+        return Math.max(0, Math.ceil((pool - 0.1) / cost) - 1);
+    }
+
+    // How long a projectile flies to a target at the same height. The projectiles have gravity and no drag (Projectile.FixedUpdate), so
+    // the shot is aimed up at the lower of the two angles that reach the target: angle = asin(distance × gravity / speed²) / 2, and the
+    // time is the distance over the horizontal speed. Further than speed² / gravity the projectile can not reach the target on flat ground
+    function flightTime(distance, speed, gravity) {
+        if (!(speed > 0)) return { time: Infinity, maxRange: 0 };
+        if (!(gravity > 0)) return { time: distance / speed, maxRange: Infinity };
+        const maxRange = speed * speed / gravity;
+        if (distance > maxRange) return { time: Infinity, maxRange };
+        const angle = Math.asin(distance * gravity / (speed * speed)) / 2;
+        return { time: distance / (speed * Math.cos(angle)), maxRange };
+    }
+
+    // Replays the hits on a target with the damage over time of the game, in the fixed steps the game updates status effects in
+    // (Character.CustomFixedUpdate -> SEMan.Update: per effect UpdateStatusEffect, then removed once IsDone). Fire and spirit go into a
+    // burning effect each (SE_Burning): a hit adds to the damage left, a tick every interval deals damage left / (ttl / interval), and
+    // every hit restarts the effect. Poison (SE_Poison) does not add up: a hit only counts when its poison is at least the damage left,
+    // and then it replaces it, with a duration of baseTTL + (poison × TTLPerDamage)^TTLPower. The other damage lands with the hit.
+    // The effect timers use float arithmetic like the game, so the number of ticks per effect comes out the same.
+    function simulate(hits, horizon, dot) {
+        const f = Math.fround;
+        const dt = f(dot.fixedStep);
+        const steps = Math.max(1, Math.ceil(horizon / dot.fixedStep));
+        const cumulative = new Float64Array(steps + 1);
+        const effects = { fire: null, spirit: null, poison: null };
+        let dealt = 0, next = 0;
+
+        const addBurning = (kind, amount, settings) => {
+            if (!(amount > 0)) return;
+            let e = effects[kind];
+            if (!e) e = { time: 0, timer: 0, left: 0, perTick: 0, ttl: f(settings.ttl), interval: f(settings.interval) };
+            const ticks = Math.trunc(e.ttl / e.interval);
+            // SE_Burning.AddFireDamage: too little damage on an effect without damage left removes it (Character.AddFireDamage)
+            if (amount / ticks < 0.2 && e.left === 0) { effects[kind] = null; return; }
+            e.left = f(e.left + amount);
+            e.perTick = f(e.left / ticks);
+            e.time = 0;
+            effects[kind] = e;
+        };
+        const addPoison = (amount) => {
+            if (!(amount > 0)) return;
+            const p = dot.poison;
+            let e = effects.poison;
+            if (!e) e = { time: 0, timer: 0, left: 0, perTick: 0, ttl: 0, interval: f(p.interval), poison: true };
+            if (amount >= e.left) {
+                e.left = f(amount);
+                e.ttl = f(p.baseTTL + Math.pow(amount * p.ttlPerDamage, p.ttlPower));
+                e.perTick = f(e.left / Math.trunc(e.ttl / e.interval));
+                e.time = 0;
+            }
+            effects.poison = e;
+        };
+
+        for (let i = 1; i <= steps; i++) {
+            const t = i * dot.fixedStep;
+            // The hits that landed during this step
+            while (next < hits.length && hits[next].time <= t) {
+                const d = hits[next++].damage;
+                dealt += (d.general || 0) + (d.blunt || 0) + (d.slash || 0) + (d.pierce || 0) + (d.frost || 0) + (d.lightning || 0);
+                addBurning('fire', d.fire || 0, dot.burning);
+                addBurning('spirit', d.spirit || 0, dot.spirit);
+                addPoison(d.poison || 0);
+            }
+            // SEMan.Update: the time and the tick timer of every effect, a tick when the timer ran out, then the effect ends after its ttl
+            for (const kind of ['fire', 'spirit', 'poison']) {
+                const e = effects[kind];
+                if (!e) continue;
+                e.time = f(e.time + dt);
+                e.timer = f(e.timer - dt);
+                if (e.timer <= 0) {
+                    e.timer = e.interval;
+                    dealt += e.perTick;
+                    e.left = e.poison ? f(e.left - e.perTick) : f(Math.max(0, e.left - e.perTick));
+                }
+                if (e.ttl > 0 && e.time > e.ttl) effects[kind] = null;
+            }
+            cumulative[i] = dealt;
+        }
+        return {
+            total: dealt,
+            until: seconds => cumulative[Math.min(steps, Math.max(0, Math.floor(seconds / dot.fixedStep + 1e-9)))],
+        };
+    }
+
+    function exhaustion() {
+        const sr = cfg.mods.find(m => m.soulReaper)?.soulReaper;
+        if (!sr || !state.apparitions) return 1;
+        return 1 - clamp01(Math.min(sr.exhaustionMax, state.apparitions * sr.exhaustionPerApparition));
+    }
+    const scale = (dmg, f) => Object.fromEntries(Object.entries(dmg).map(([k, v]) => [k, v * f]));
+    const sum = dmg => COMBAT.reduce((s, k) => s + (dmg[k] || 0), 0);
+    const mainPhysicalMax = dmg => Math.max(dmg.blunt || 0, dmg.pierce || 0, dmg.slash || 0);
+
+    // DamageHelper.Convert: every rule reads the damage from before any rule ran
+    function convert(dmg, conversion) {
+        if (!conversion) return { ...dmg };
+        const get = (d, kind) => kind === 'mainPhysical' ? (d.blunt + d.pierce + d.slash) : (d[kind] || 0);
+        const physical = k => ['blunt', 'pierce', 'slash'].includes(k);
+        const mainRule = conversion.rules.some(r => r.from === 'mainPhysical');
+        const result = conversion.keepOthers ? { ...dmg } : Object.fromEntries(ALL_TYPES.map(t => [t, 0]));
+        const taken = {};
+        const amounts = conversion.rules.map(r => {
+            if (mainRule && physical(r.from)) return 0;
+            if (!r.copy) taken[r.from] = (taken[r.from] || 0) + r.ratio;
+            return get(dmg, r.from) * r.ratio;
+        });
+        if (conversion.keepOthers) for (const [kind, t] of Object.entries(taken)) {
+            const f = Math.max(0, 1 - t);
+            if (kind === 'mainPhysical') { result.blunt *= f; result.pierce *= f; result.slash *= f; } else result[kind] *= f;
+        }
+        conversion.rules.forEach((r, i) => { result[r.to] = (result[r.to] || 0) + amounts[i]; });
+        return result;
+    }
+
+    // The damage of the staff after quality and the damage type rune (what ItemData.GetDamage returns on the imbued staff)
+    function staffDamage(mod, weapon, runes, quality) {
+        const damages = { ...weapon.stats.damages }, perLevel = { ...weapon.stats.perLevel };
+        if (mod.physicalDamageType) {
+            const typeRune = runes.find(r => r && runeById[r.id]?.type === 'DamageType');
+            const type = (typeRune ? runeById[typeRune.id].value : mod.physicalDamageType).toLowerCase();
+            const pierceBase = mod.physicalDamageType === 'Pierce';
+            const base = pierceBase ? damages.pierce : damages.blunt, baseLevel = pierceBase ? perLevel.pierce : perLevel.blunt;
+            for (const t of ['blunt', 'pierce', 'slash']) { damages[t] = t === type ? base : 0; perLevel[t] = t === type ? baseLevel : 0; }
+        }
+        const out = {};
+        for (const t of ALL_TYPES) out[t] = damages[t] + perLevel[t] * (quality - 1);
+        return out;
+    }
+
+    function computeWeapon(mod, weapon) {
+        const runes = runesOf(mod, weapon);
+        const level = type => runes.filter(r => r && runeById[r.id]?.type === type).reduce((s, r) => s + r.level, 0);
+        const valueOf = id => runes.find(r => r && r.id === id);
+        const quality = Math.min(state.quality, weapon.stats.maxQuality || 1);
+        // The apparitions only lower the scythe rows (mod.soulReaper is only set for Blood Magic), so the staffs compare without them
+        const sf = skillFactor(state.skill), ex = mod.soulReaper ? exhaustion() : 1;
+        const imb = key => mod.imbuement[key]?.value;
+        const damage = staffDamage(mod, weapon, runes, quality);
+        const s = weapon.stats;
+        const eitrRune = level('EitrCost') * (imb('EitrCost') || 0);
+        const speedLevel = level('AttackSpeed');
+        const coneRune = mod.cone && runes.some(r => r && r.id === 'Cone');
+        const result = { mod, weapon, runes, quality, damage, notes: [] };
+
+        if (coneRune) {
+            result.mode = 'Cone';
+            result.hit = scale(convert(damage, mod.cone.conversion), mod.cone.damageMultiplier * sf * ex);
+            result.time = burstTime(mod.cone.burstInterval, cfg.statusEffects.fixedStep);
+            result.timeLabel = 'per burst';
+            result.hitsPerTime = 1;
+            result.eitr = Math.max(0, s.eitr * mod.cone.eitrMultiplier - eitrRune);
+            if (speedLevel) result.notes.push('Attack Speed does nothing with the Cone');
+        } else {
+            const greatsword = Object.entries(mod.mainAttackAnimations).find(([v]) => runes.some(r => r && runeById[r.id]?.value === v));
+            const animation = greatsword ? greatsword[1].animation : s.animation;
+            const chain = greatsword ? greatsword[1].chainLevels : s.chainLevels;
+            result.hit = scale(damage, s.damageMultiplier * sf * ex);
+            result.eitr = Math.max(0, s.eitr - eitrRune);
+            if (s.projectileBursts > 1) {
+                result.mode = 'Bursts';
+                const reduce = imb('AttackSpeed') != null ? imb('AttackSpeed') * speedLevel : 0;
+                if (speedLevel && imb('AttackSpeed') == null) result.notes.push('the mod has no burst Attack Speed entry');
+                result.time = burstTime(s.burstInterval - reduce, cfg.statusEffects.fixedStep);
+                result.timeLabel = 'per shot';
+                result.hitsPerTime = s.projectiles;
+            } else {
+                const speed = 1 + (imb('AttackSpeedAnimation') != null ? imb('AttackSpeedAnimation') * speedLevel : 0);
+                if (speedLevel && imb('AttackSpeedAnimation') == null) result.notes.push('the mod has no animation Attack Speed entry');
+                const melee = MELEE.has(s.attackType) || greatsword;
+                const baseTime = cfg.animations[animation] ?? 1;
+                result.mode = greatsword ? 'Greatsword' : (melee ? 'Melee' : 'Cast');
+                result.animation = animation;
+                if (melee && chain > 1) {
+                    result.time = baseTime / speed;
+                    result.timeLabel = `per ${chain}-hit chain`;
+                    result.hitsPerTime = chain + 1;
+                    result.attacksPerTime = chain;
+                } else {
+                    result.time = baseTime / speed;
+                    result.timeLabel = 'per cast';
+                    result.hitsPerTime = s.projectiles;
+                }
+            }
+        }
+        result.attacksPerTime ??= 1;
+        result.hitTotal = sum(result.hit);
+
+        // The costs of one attack (a cast, a burst or one hit of a chain), lowered by the skill
+        const cf = costFactor(state.skill);
+        const eitrPerAttack = result.eitr * cf;
+        const staminaPerAttack = (s.stamina || 0) * cf;
+        result.eitr = eitrPerAttack;
+        result.eitrPerSec = eitrPerAttack > 0 && result.time > 0 ? eitrPerAttack * result.attacksPerTime / result.time : 0;
+        result.staminaPerSec = staminaPerAttack > 0 && result.time > 0 ? staminaPerAttack * result.attacksPerTime / result.time : 0;
+
+        // A full bar: the whole attacks it pays for and how long firing them takes. Whichever bar runs out first ends it
+        const timePerAttack = result.time / result.attacksPerTime;
+        const attacks = Math.min(attacksPerBar(state.eitrPool, eitrPerAttack), attacksPerBar(state.staminaPool, staminaPerAttack));
+        result.emptyBy = attacks === Infinity ? null : (attacksPerBar(state.eitrPool, eitrPerAttack) <= attacksPerBar(state.staminaPool, staminaPerAttack) ? 'eitr' : 'stamina');
+        result.timeUntilEmpty = attacks * timePerAttack;
+
+        // The projectile has to fly to the target. The Cone and melee hit right away (within their reach)
+        if (!coneRune && s.attackType === 2) {
+            result.speed = (s.projectileVelocity || 0) + level('ProjectileVelocity') * (imb('ProjectileSpeed') || 0);
+            const flight = flightTime(state.distance, result.speed, s.projectileGravity || 0);
+            result.flight = flight.time;
+            result.maxRange = flight.maxRange;
+        } else {
+            result.flight = 0;
+        }
+
+        // The damage is replayed hit by hit with the damage over time of the game (see simulate). Every hit rolls its own skill factor like
+        // in the game, which matters for the damage over time: a small spirit or fire hit is refused below 0.2 per tick, and poison only
+        // replaces what is left when it is bigger. So each bar is replayed several times with random rolls and the results are averaged.
+        // The last hit of a melee chain deals 2×
+        const chain = result.hitsPerTime > result.attacksPerTime ? result.attacksPerTime : 1;
+        const [rollMin, rollMax] = skillRange(state.skill);
+        const unrolled = scale(result.hit, 1 / sf);
+        const hitsOf = (count, flight, random) => {
+            const list = [];
+            for (let k = 0; k < count; k++) {
+                const multiplier = (chain > 1 && k % chain === chain - 1 ? 2 : 1) * (chain > 1 ? 1 : result.hitsPerTime);
+                const roll = rollMin + (rollMax - rollMin) * random();
+                list.push({ time: k * timePerAttack + flight, damage: scale(unrolled, multiplier * roll) });
+            }
+            return list;
+        };
+        const dot = cfg.statusEffects;
+        if (!(timePerAttack > 0)) {
+            result.dps = Infinity; result.damagePerBar = Infinity;
+        } else {
+            const runs = Math.max(1, Math.round(cfg.replays || 1));
+            let dps = 0, bar = 0;
+            for (let run = 0; run < runs; run++) {
+                // Every replay has its own rolls, from a fixed seed per weapon and replay
+                const rolls = () => seededRandom(hashText(weapon.id) + run);
+                // DPS: holding the attack without running out, measured once the damage over time has built up (from 20 s to 60 s)
+                const steady = simulate(hitsOf(Math.ceil(60 / timePerAttack) + 1, 0, rolls()), 60, dot);
+                dps += (steady.until(60) - steady.until(20)) / 40;
+                // A full bar: every attack it pays for, until the last tick of their damage over time
+                if (attacks !== Infinity) bar += simulate(hitsOf(attacks, 0, rolls()), attacks * timePerAttack + 60, dot).total;
+            }
+            result.dps = dps / runs;
+            result.damagePerBar = attacks === Infinity ? Infinity : bar / runs;
+        }
+        result.damagePerEitr = eitrPerAttack > 0 && attacks !== Infinity && attacks > 0 ? result.damagePerBar / (attacks * eitrPerAttack) : null;
+        result.secondary = runes.find(r => r && runeById[r.id]?.type === 'SecondaryAttack');
+        result.legion = level('SummonLimit');
+        return result;
+    }
+
+    function computeSecondary(r) {
+        const { mod, weapon, damage, secondary } = r;
+        const rows = [];
+        const sf = skillFactor(state.skill), ex = mod.soulReaper ? exhaustion() : 1;
+        if (secondary) {
+            const rune = runeById[secondary.id];
+            const entry = mod.secondaries[rune.value];
+            if (entry) {
+                const baseEitr = entry.eitrMultiplier != null ? weapon.stats.eitr * entry.eitrMultiplier : entry.useEitr;
+                const saved = clamp01((mod.imbuement.SecondaryAttackEitr?.value || 0) * (secondary.level - 1));
+                // SecondaryAttackHelper.GetEitr lowers the cost with the skill like the game does
+                const eitr = baseEitr * (1 - saved) * costFactor(state.skill);
+                const row = { weapon, mod, name: `${runeName(mod, secondary.id)} ${secondary.level}`, eitr, cooldown: entry.cooldown };
+                if (entry.type === 'AOE') {
+                    row.hit = scale(convert(damage, entry.conversion), entry.damageMultiplier * sf * ex);
+                    row.count = 1; row.what = 'one hit';
+                } else if (entry.type === 'Projectile') {
+                    const converted = convert(damage, entry.conversion);
+                    const hit = Object.fromEntries(ALL_TYPES.map(t => [t, (entry.damageTypes || ALL_TYPES).includes(t) ? converted[t] * entry.damageMultiplier : 0]));
+                    row.hit = hit; row.count = entry.count; row.what = `${fmt(entry.count, 0)} projectiles`;
+                    row.note = 'no skill or exhaustion: the projectiles carry their own damage';
+                } else if (entry.type === 'Humanoid') {
+                    row.strongest = mainPhysicalMax(damage) * entry.damageMultiplier;
+                    row.count = entry.count; row.what = `${fmt(entry.count, 0)} creatures`;
+                    row.note = 'strongest hit of one creature, attack rate unknown';
+                } else if (rune.value === 'Nova' && mod.soulReaper) {
+                    const explosion = scale(damage, weapon.stats.damageMultiplier * sf * ex * mod.soulReaper.novaDamageMultiplier);
+                    row.hit = explosion; row.count = state.apparitions; row.what = `${state.apparitions} apparition(s) explode`;
+                    if (!state.apparitions) row.note = 'needs active apparitions (set them at the top)';
+                } else {
+                    row.note = 'no damage';
+                }
+                if (row.hit) { row.perCast = sum(row.hit) * row.count; row.perSecond = row.cooldown > 0 ? row.perCast / row.cooldown : null; }
+                rows.push(row);
+            }
+        }
+        if (weapon.apparitionMultiplier != null && mod.soulReaper) {
+            const sr = mod.soulReaper;
+            const max = sr.maxApparitions + sr.maxApparitionsPerQuality * (r.quality - 1) + (mod.imbuement.SummonLimit?.value || 0) * r.legion;
+            rows.push({
+                weapon, mod, name: 'Apparitions', strongest: mainPhysicalMax(damage) * weapon.apparitionMultiplier,
+                what: `up to ${max} active`, note: 'strongest hit of one apparition, before the Blood Magic skill factor; attack rate unknown',
+            });
+        }
+        return rows;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ rendering
+
+    const el = (tag, attrs = {}, ...children) => {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            if (k === 'class') node.className = v;
+            else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+            else if (v !== false && v != null) node.setAttribute(k, v === true ? '' : v);
+        }
+        for (const c of children.flat()) if (c != null && c !== false) node.append(c instanceof Node ? c : document.createTextNode(c));
+        return node;
+    };
+    const fmt = (v, digits = 1) => v == null ? '—' : (v === Infinity ? '∞' : v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }));
+
+    function chips(dmg) {
+        const parts = COMBAT.filter(t => dmg[t] > 0.0001).map(t => el('span', { class: 'chip', style: `color: var(--c-${t})` }, `${t} ${fmt(dmg[t])}`));
+        return el('div', { class: 'chips' }, parts.length ? parts : el('span', { class: 'note' }, 'no damage'));
+    }
+
+    function renderHeader() {
+        document.getElementById('generated').textContent =
+            `${DATA.mods.reduce((n, m) => n + m.weapons.length, 0)} weapons from ${DATA.mods.length} mods. Data generated ${new Date(DATA.generated).toLocaleString()} by generate.mjs.`;
+        if (DATA.warnings.length) {
+            document.getElementById('warnings').append(el('div', { class: 'panel warnings' },
+                el('b', {}, `${DATA.warnings.length} value(s) could not be read:`), el('ul', {}, DATA.warnings.map(w => el('li', {}, w)))));
+        }
+        const seg = document.getElementById('quality');
+        for (let q = 1; q <= 4; q++) seg.append(el('button', { 'data-q': q, onclick: () => { state.quality = q; update(); } }, String(q)));
+        const skill = document.getElementById('skill'), range = document.getElementById('skillRange');
+        const setSkill = v => { state.skill = Math.min(100, Math.max(0, Number(v) || 0)); update(); };
+        skill.addEventListener('input', e => setSkill(e.target.value));
+        range.addEventListener('input', e => setSkill(e.target.value));
+        document.getElementById('apparitions').addEventListener('input', e => { state.apparitions = Math.max(0, Math.floor(Number(e.target.value) || 0)); update(); });
+        document.getElementById('eitrPool').addEventListener('input', e => { state.eitrPool = Math.max(0, Number(e.target.value) || 0); update(false); });
+        document.getElementById('staminaPool').addEventListener('input', e => { state.staminaPool = Math.max(0, Number(e.target.value) || 0); update(false); });
+        document.getElementById('distance').addEventListener('input', e => { state.distance = Math.max(0, Number(e.target.value) || 0); update(false); });
+        document.getElementById('resetRunes').addEventListener('click', () => { state.runes = {}; update(); });
+        document.getElementById('resetConfig').addEventListener('click', () => { state.overrides = {}; rebuildConfig(); renderConfig(); update(); });
+    }
+
+    function renderPicker() {
+        const picker = document.getElementById('picker');
+        picker.replaceChildren();
+        for (const mod of DATA.mods) {
+            const ids = mod.weapons.map(w => w.id);
+            const all = el('input', { type: 'checkbox' });
+            all.checked = ids.every(id => state.selected.has(id));
+            all.indeterminate = !all.checked && ids.some(id => state.selected.has(id));
+            all.addEventListener('change', () => { ids.forEach(id => all.checked ? state.selected.add(id) : state.selected.delete(id)); renderPicker(); update(); });
+            picker.append(el('fieldset', {},
+                el('legend', {}, mod.label),
+                el('label', { class: 'all' }, all, ' All'),
+                mod.weapons.map(w => {
+                    const box = el('input', { type: 'checkbox' });
+                    box.checked = state.selected.has(w.id);
+                    box.addEventListener('change', () => { box.checked ? state.selected.add(w.id) : state.selected.delete(w.id); renderPicker(); update(); });
+                    return el('label', {}, box, ` ${w.name}`);
+                })));
+        }
+    }
+
+    function runeCell(mod, weapon, runes) {
+        return el('div', { class: 'slots' }, runes.map((r, slot) => {
+            const select = el('select', { 'aria-label': `Slot ${slot + 1}` });
+            select.append(el('option', { value: '' }, `Slot ${slot + 1}: empty`));
+            // Alphabetical by name, then by level
+            const options = slotOptions(mod, weapon, runes, slot)
+                .sort((a, b) => runeName(mod, a.id).localeCompare(runeName(mod, b.id)) || a.level - b.level);
+            for (const o of options) {
+                const option = el('option', { value: `${o.id}|${o.level}` }, `${runeName(mod, o.id)} ${o.level}`);
+                if (r && r.id === o.id && r.level === o.level) option.selected = true;
+                select.append(option);
+            }
+            select.addEventListener('change', () => {
+                const list = runesOf(mod, weapon);
+                const [id, level] = select.value.split('|');
+                list[slot] = id ? { id, level: Number(level) } : null;
+                state.runes[weapon.id] = list;
+                update();
+            });
+            return select;
+        }));
+    }
+
+    // The widths of the columns of a result table, so every row lines up the same whatever is in it
+    const colgroup = widths => el('colgroup', {}, widths.map(w => el('col', { style: `width: ${w}px` })));
+    const sumWidths = widths => widths.reduce((a, b) => a + b, 0);
+
+    function renderMain(results) {
+        const table = document.getElementById('main');
+        table.replaceChildren();
+        table.className = 'data';
+        if (!results.length) { table.style.minWidth = ''; table.append(el('tbody', {}, el('tr', {}, el('td', { class: 'empty' }, 'Pick one or more weapons above.')))); return; }
+        const widths = [190, 180, 130, 150, 64, 92, 92, 60, 64, 64, 108, 88, 88];
+        table.style.minWidth = `${sumWidths(widths)}px`;
+        table.append(colgroup(widths));
+        const best = Math.max(...results.map(r => r.dps === Infinity ? 0 : r.dps), 1);
+        const bar = (value, max) => el('div', { class: 'bar', style: `width: ${Math.round(80 * Math.min(1, (value === Infinity ? max : value) / max))}px` });
+
+        table.append(el('thead', {},
+            el('tr', {},
+                el('th', { rowspan: 2, class: 'sticky' }, 'Weapon'), el('th', { rowspan: 2 }, 'Runes'), el('th', { rowspan: 2 }, 'Attack'),
+                el('th', { colspan: 3, class: 'group sep' }, 'One attack'),
+                el('th', { class: 'group sep' }, 'Rate'),
+                el('th', { colspan: 3, class: 'group sep' }, 'Costs'),
+                el('th', { class: 'group sep' }, `At ${fmt(state.distance, 0)} m`),
+                el('th', { colspan: 2, class: 'group sep' }, 'Full bar')),
+            el('tr', {},
+                el('th', { class: 'sep' }, 'Damage per hit'), el('th', { class: 'num' }, 'Hit'), el('th', { class: 'num' }, 'Time (s)'),
+                el('th', { class: 'num sep' }, 'DPS'),
+                el('th', { class: 'num sep' }, 'Eitr / s'), el('th', { class: 'num' }, 'Stamina / s'), el('th', { class: 'num' }, 'Damage / eitr'),
+                el('th', { class: 'num sep' }, 'Flight (s)'),
+                el('th', { class: 'num sep' }, 'Lasts (s)'), el('th', { class: 'num' }, 'Damage'))));
+
+        const body = el('tbody', {});
+        for (const r of results) {
+            const { mod, weapon } = r;
+            const quality = r.quality < state.quality ? ` · max quality ${r.quality}` : '';
+            body.append(el('tr', {},
+                el('td', { class: 'sticky' },
+                    el('div', { class: 'wname' }, weapon.name),
+                    el('div', { class: 'wmeta' }, `${mod.label} · tier ${weapon.tier} · ${weapon.slots} slot${weapon.slots > 1 ? 's' : ''}${quality}`),
+                    el('div', { class: 'wmeta' }, SKILLS[weapon.stats.skillType] || `skill ${weapon.stats.skillType}`)),
+                el('td', {}, runeCell(mod, weapon, r.runes)),
+                el('td', {},
+                    el('div', {}, r.mode, r.animation ? el('span', { class: 'tag' }, r.animation) : null),
+                    r.notes.map(n => el('div', { class: 'note' }, n))),
+                el('td', { class: 'sep' }, chips(r.hit)),
+                el('td', { class: 'num' }, fmt(r.hitTotal), r.hitsPerTime !== 1 ? el('div', { class: 'note' }, `×${fmt(r.hitsPerTime, 0)} hits' worth`) : null),
+                el('td', { class: 'num' }, fmt(r.time, 2), el('div', { class: 'note' }, r.timeLabel)),
+                el('td', { class: 'num sep' }, el('div', { class: 'dps' }, fmt(r.dps)), bar(r.dps, best)),
+                el('td', { class: 'num sep' }, r.eitrPerSec ? fmt(r.eitrPerSec) : '—'),
+                el('td', { class: 'num' }, r.staminaPerSec ? fmt(r.staminaPerSec) : '—'),
+                el('td', { class: 'num' }, fmt(r.damagePerEitr)),
+                el('td', { class: 'num sep' },
+                    r.speed == null ? '—' : (r.flight === Infinity ? 'out of range' : fmt(r.flight, 2)),
+                    r.speed == null ? el('div', { class: 'note' }, r.mode === 'Cone' ? 'cone' : 'melee')
+                        : el('div', { class: 'note' }, `${fmt(r.speed)} m/s`, r.maxRange !== Infinity ? el('br') : null, r.maxRange !== Infinity ? `reach ${fmt(r.maxRange, 0)} m` : null)),
+                el('td', { class: 'num sep' }, r.emptyBy ? fmt(r.timeUntilEmpty) : '—', el('div', { class: 'note' }, r.emptyBy ? `${r.emptyBy} runs out` : 'no cost')),
+                el('td', { class: 'num' }, r.emptyBy ? fmt(r.damagePerBar, 0) : '∞')));
+        }
+        table.append(body);
+    }
+
+    function renderSecondary(results) {
+        const table = document.getElementById('secondary');
+        table.replaceChildren();
+        table.className = 'data';
+        const rows = results.flatMap(computeSecondary);
+        if (!rows.length) { table.style.minWidth = ''; table.append(el('tbody', {}, el('tr', {}, el('td', { class: 'empty' }, 'Slot a secondary attack rune (Nova, Rain, Summon, Blood Tap) on a weapon above, or pick a scythe for its apparitions.')))); return; }
+        const widths = [190, 170, 210, 90, 72, 92, 112, 300];
+        table.style.minWidth = `${sumWidths(widths)}px`;
+        table.append(colgroup(widths));
+        table.append(el('thead', {}, el('tr', {},
+            el('th', { class: 'sticky' }, 'Weapon'), el('th', {}, 'Attack'), el('th', {}, 'Damage per hit'), el('th', { class: 'num' }, 'Per cast'),
+            el('th', { class: 'num' }, 'Eitr'), el('th', { class: 'num' }, 'Cooldown (s)'), el('th', { class: 'num' }, 'Per second of cooldown'), el('th', {}, 'Notes'))));
+        const body = el('tbody', {});
+        for (const row of rows) {
+            body.append(el('tr', {},
+                el('td', { class: 'sticky' }, el('div', { class: 'wname' }, row.weapon.name), el('div', { class: 'wmeta' }, row.mod.label)),
+                el('td', {}, row.name, el('div', { class: 'note' }, row.what || '')),
+                el('td', {}, row.hit ? chips(row.hit) : (row.strongest != null ? el('span', {}, `strongest hit ${fmt(row.strongest)}`) : '—')),
+                el('td', { class: 'num' }, fmt(row.perCast)),
+                el('td', { class: 'num' }, row.eitr != null ? fmt(row.eitr) : '—'),
+                el('td', { class: 'num' }, row.cooldown != null ? fmt(row.cooldown, 0) : '—'),
+                el('td', { class: 'num' }, el('div', { class: 'dps' }, fmt(row.perSecond))),
+                el('td', { class: 'note' }, row.note || '')));
+        }
+        table.append(body);
+    }
+
+    function numberInput(f) {
+        const [obj, key] = f.locate(cfg);
+        const [defObj, defKey] = f.locate(DATA);
+        const input = el('input', { type: 'number', step: f.step || 'any', value: obj[key], 'aria-label': f.label });
+        input.title = `default ${defObj[defKey]}`;
+        if (f.path in state.overrides) input.classList.add('changed');
+        input.addEventListener('input', () => {
+            const v = Number(input.value);
+            if (input.value === '' || !isFinite(v)) return;
+            if (v === defObj[defKey]) delete state.overrides[f.path]; else state.overrides[f.path] = v;
+            input.classList.toggle('changed', f.path in state.overrides);
+            rebuildConfig();
+            update(false);
+        });
+        return input;
+    }
+
+    function renderConfig() {
+        const root = document.getElementById('config');
+        const open = new Set([...root.querySelectorAll('details[open]')].map(d => d.dataset.key));
+        root.replaceChildren();
+        const anim = FIELDS.filter(f => f.group === 'anim');
+        root.append(el('details', { class: 'cfg', 'data-key': 'anim', open: open.has('anim') || !open.size },
+            el('summary', {}, 'Animation times (measured in-game, seconds per cast or per whole chain)'),
+            el('div', {}, el('table', {}, anim.map(f => el('tr', {}, el('td', {}, f.label), el('td', {}, numberInput(f))))))));
+        const dot = FIELDS.filter(f => f.group === 'dot');
+        root.append(el('details', { class: 'cfg', 'data-key': 'dot', open: open.has('dot') },
+            el('summary', {}, 'Damage over time (values of the game\'s status effect assets)'),
+            el('div', {}, el('table', {}, dot.map(f => el('tr', {}, el('td', {}, f.label), el('td', {}, numberInput(f))))))));
+        for (const mod of DATA.mods) {
+            const fields = FIELDS.filter(f => f.group === mod.key);
+            const body = el('div', {});
+            const weaponFields = fields.filter(f => f.section === 'Weapons');
+            const cols = [...new Set(weaponFields.map(f => f.col))];
+            body.append(el('h3', {}, 'Weapons'), el('table', {},
+                el('tr', {}, el('th', {}, ''), cols.map(c => el('th', {}, c))),
+                mod.weapons.map(w => el('tr', {}, el('td', {}, w.name), cols.map(c => {
+                    const f = weaponFields.find(x => x.weapon === w.id && x.col === c);
+                    return el('td', {}, f ? numberInput(f) : '');
+                })))));
+            for (const section of ['Rune values', 'Cone', 'Secondary attacks', 'Soul Reaper']) {
+                const list = fields.filter(f => f.section === section);
+                if (!list.length) continue;
+                body.append(el('h3', {}, section), el('table', {}, list.map(f => el('tr', {}, el('td', {}, f.label), el('td', {}, numberInput(f))))));
+            }
+            root.append(el('details', { class: 'cfg', 'data-key': mod.key, open: open.has(mod.key) }, el('summary', {}, mod.label), body));
+        }
+    }
+
+    function update(syncInputs = true) {
+        document.querySelectorAll('#quality button').forEach(b => b.classList.toggle('on', Number(b.dataset.q) === state.quality));
+        if (syncInputs) {
+            document.getElementById('skill').value = state.skill;
+            document.getElementById('skillRange').value = state.skill;
+            document.getElementById('apparitions').value = state.apparitions;
+            document.getElementById('eitrPool').value = state.eitrPool;
+            document.getElementById('staminaPool').value = state.staminaPool;
+            document.getElementById('distance').value = state.distance;
+        } else {
+            document.getElementById('skillRange').value = state.skill;
+        }
+        const results = [];
+        for (const mod of cfg.mods) for (const w of mod.weapons) if (state.selected.has(w.id)) results.push(computeWeapon(mod, w));
+        renderMain(results);
+        renderSecondary(results);
+        persist();
+    }
+
+    rebuildConfig();
+    renderHeader();
+    renderPicker();
+    renderConfig();
+    update();
+})();
+</script>
+</body>
+</html>
