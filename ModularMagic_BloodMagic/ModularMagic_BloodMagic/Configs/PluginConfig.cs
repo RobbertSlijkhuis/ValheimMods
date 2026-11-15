@@ -87,6 +87,7 @@ namespace ModularMagic_BloodMagic.Configs
             imbuementConfig.GenerateConfig(ModularMagic_BloodMagic.Instance.Config, new ImbuementConfigOptions()
             {
                 attackSpeedAnimation = true,
+                attackSpeedBurst = false,
                 eitrCost = 0.75f,
                 secondaryAttackRunes = "Nova and Blood Tap",
                 attackRange = 1f,

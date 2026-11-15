@@ -17,7 +17,6 @@ definition = new StaffDefinition()
     colorPreset = LightColorPresetType.Orange,  // the colour of the rune table
     allowedRunes = FireImbuementHelper.AllowedRunes,
     imbuementConfig = PluginConfig.imbuementConfig,
-    attackSpeedAnimation = true,                // false: the Attack Speed rune lowers the burst interval instead
     coneAttack = prefabs.mainAttackCone,        // the wrapper prefab of the cone rune, and its config
     coneConfig = PluginConfig.mainAttackCone,
     physicalDamageType = null,                  // "Blunt" or "Pierce" for staffs with damage type runes
@@ -36,6 +35,8 @@ definition.AddStaff(prefabs.staffFire1Prefab, PluginConfig.staffFire1, slots: 2,
 ```
 
 The config classes are in Core too (`StaffConfig`, `SecondaryAttackConfig`, `MainAttackConfig`, `ImbuementConfig` with their `*Options`), as well as `UpdateHelper`, `RecipeHelper` and `StaffHelper.CreateStaff`. The mod binds them with its own `ConfigFile` (`staffConfig.GenerateConfig(Config, options)`), so each mod keeps its own config file. A stat or attack entry is only bound when its option has a value, so a staff only has the entries its mod gives a value for. `ImbuementConfigOptions.eitrCost` is the default of the "Eitr Cost Rune" entry (0.25 for a staff, the scythes use 0.75 for their charging hit). A mod reloads the config on the held staff with `Config.SettingChanged += (s, a) => ImbuedStaffHelper.ReapplyOnHeldStaff();`.
+
+How the Attack Speed rune works is decided per staff by its own attack (`StaffDefinition.UsesAnimationSpeed`): a staff whose prefab attack fires bursts (`m_projectileBursts` above 1, like the Ice staffs and Earth 1-3) gets a lower burst interval (the "Attack Speed Rune" entry), any other staff a faster attack animation (the "Attack Speed Rune Animation Speed" entry). `ImbuementConfigOptions.attackSpeedBurst` (default true) and `attackSpeedAnimation` (default false) bind those entries, so a mod sets the flag of every kind of staff it has (Earth binds both, for the Forest Flinger). `AddStaff` logs an error for a staff whose entry is not bound.
 
 What Core does with the definition when a staff is equipped (`StaffImbuementHelper.Apply`): the base stats come from the config snapshot of the staff (`ItemDataSnapShot`, read from the config every time, so synced values are used), and then each rune is applied on top: Eitr Cost, Accuracy, Projectile Speed, Attack Speed, the damage type (moves the main damage between blunt, pierce and slash, and swaps the projectile), the Cone (replaces the main attack), a main attack animation rune such as Greatsword (keeps the attack, changes its animation, the hits of its chain and how the staff is held) and the secondary attacks (with the eitr savings per level). A mod only writes code for what is special about its staffs.
 

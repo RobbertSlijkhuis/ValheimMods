@@ -54,10 +54,6 @@ namespace ModularMagic_Core.Models
         public string[] allowedRunes = new string[0];
         public ImbuementConfig imbuementConfig;
 
-        // True when the Attack Speed rune speeds up the attack animation (Fire, Lightning), false when it lowers the burst interval of the
-        // attack (Ice, Earth)
-        public bool attackSpeedAnimation = false;
-
         // The cone rune: the wrapper prefab that holds the cone attack, and its config. Null for a mod without a cone
         public GameObject coneAttack;
         public MainAttackConfig coneConfig;
@@ -112,6 +108,32 @@ namespace ModularMagic_Core.Models
             StaffHelper.CreateStaff(prefab, config);
 
             snapshots[prefab.name] = new ItemDataSnapShot(prefab.GetComponent<ItemDrop>().m_itemData, config);
+
+            CheckAttackSpeedConfig(prefab.name);
+        }
+
+        /// <summary>
+        /// How the Attack Speed rune works on a staff, decided by the attack of the staff itself: a staff whose attack fires bursts (Ice,
+        /// Earth 1-3) gets a lower burst interval, any other staff (Fire, Lightning, the Forest Flinger, the scythes) a faster attack
+        /// animation. This is the same test AttackSpeedHelper uses while the attack runs.
+        /// </summary>
+        internal bool UsesAnimationSpeed(string prefabName)
+        {
+            ItemDataSnapShot snapshot = GetSnapshot(prefabName);
+            return snapshot != null && snapshot.mainAttack.m_shared.m_attack.m_projectileBursts <= 1;
+        }
+
+        // The Attack Speed rune needs the config entry of the way it works on this staff. A mod binds the entries it needs with
+        // ImbuementConfigOptions.attackSpeedAnimation and attackSpeedBurst, a missing one is reported when the game loads
+        private void CheckAttackSpeedConfig(string prefabName)
+        {
+            if (imbuementConfig == null || System.Array.IndexOf(allowedRunes, RuneId.AttackSpeed) < 0)
+                return;
+
+            if (UsesAnimationSpeed(prefabName) && imbuementConfig.AttackSpeedAnimation == null)
+                Jotunn.Logger.LogError($"[Imbuements] {prefabName} is timed by its attack animation, but the 'Attack Speed Rune Animation Speed' entry is not bound (ImbuementConfigOptions.attackSpeedAnimation), the Attack Speed rune does nothing on it");
+            else if (!UsesAnimationSpeed(prefabName) && imbuementConfig.AttackSpeed == null)
+                Jotunn.Logger.LogError($"[Imbuements] {prefabName} fires bursts, but the 'Attack Speed Rune' entry is not bound (ImbuementConfigOptions.attackSpeedBurst), the Attack Speed rune does nothing on it");
         }
 
         /// <summary>

@@ -42,7 +42,7 @@ namespace ModularMagic_FireStaffs.Configs
 
         public static void Init()
         {
-            imbuementConfig.GenerateConfig(Config, new ImbuementConfigOptions() { attackSpeedAnimation = true });
+            imbuementConfig.GenerateConfig(Config, new ImbuementConfigOptions() { attackSpeedAnimation = true, attackSpeedBurst = false });
             InitVanillaStaffConfig();
             InitStaffFire1Config();
             InitStaffFire2Config();
@@ -154,7 +154,9 @@ namespace ModularMagic_FireStaffs.Configs
                     maxQuality = 4,
                     movementSpeed = -0.05f,
                     damageBlunt = 30f,
+                    damageBluntPerLevel = 0f,
                     damageFire = 30f,
+                    damageFirePerLevel = 2f,
                     blockArmor = 12,
                     deflectionForce = 20,
                     attackForce = 20,
@@ -183,7 +185,9 @@ namespace ModularMagic_FireStaffs.Configs
                     maxQuality = 4,
                     movementSpeed = -0.05f,
                     damageBlunt = 60f,
+                    damageBluntPerLevel = 0f,
                     damageFire = 60f,
+                    damageFirePerLevel = 4f,
                     blockArmor = 30,
                     deflectionForce = 20,
                     attackForce = 20,
@@ -212,7 +216,9 @@ namespace ModularMagic_FireStaffs.Configs
                     maxQuality = 4,
                     movementSpeed = -0.05f,
                     damageBlunt = 120f,
+                    damageBluntPerLevel = 0f,
                     damageFire = 120f,
+                    damageFirePerLevel = 6f,
                     blockArmor = 48,
                     deflectionForce = 20,
                     attackForce = 35,

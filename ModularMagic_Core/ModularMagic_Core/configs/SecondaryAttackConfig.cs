@@ -128,10 +128,11 @@ namespace ModularMagic_Core.Configs
                     value => UpdateTarget(options, damageBlunt: value));
             }
 
+            // Chop and pickaxe only damage trees and rocks, so their entries are hidden in the configuration manager
             if (options.damageChop != null)
             {
                 damageChop = BindFloat(config, options, "Chop damage", (float)options.damageChop, "The chop damage on the " + entityDesc + " (not visible ingame, effects wood cutting damage)",
-                    value => UpdateTarget(options, damageChop: value));
+                    value => UpdateTarget(options, damageChop: value), browsable: false);
             }
 
             if (options.damageGeneral != null)
@@ -143,7 +144,7 @@ namespace ModularMagic_Core.Configs
             if (options.damagePickaxe != null)
             {
                 damagePickaxe = BindFloat(config, options, "Pickaxe damage", (float)options.damagePickaxe, "The pickaxe damage on the " + entityDesc + " (not visible ingame, effects mining damage)",
-                    value => UpdateTarget(options, damagePickaxe: value));
+                    value => UpdateTarget(options, damagePickaxe: value), browsable: false);
             }
 
             if (options.damagePierce != null)
@@ -211,12 +212,13 @@ namespace ModularMagic_Core.Configs
             }
         }
 
-        // Binds an admin only entry and applies its value whenever it changes
-        private ConfigEntry<float> BindFloat(ConfigFile config, SecondaryAttackConfigOptions options, string name, float defaultValue, string description, Action<float> apply)
+        // Binds an admin only entry and applies its value whenever it changes. A hidden entry (browsable false) still applies its value and is
+        // still in the config file, the in-game configuration manager just does not show it
+        private ConfigEntry<float> BindFloat(ConfigFile config, SecondaryAttackConfigOptions options, string name, float defaultValue, string description, Action<float> apply, bool browsable = true)
         {
             ConfigEntry<float> entry = config.Bind(new ConfigDefinition(options.sectionName, name), defaultValue,
                 new ConfigDescription(description, null,
-                new ConfigurationManagerAttributes { IsAdminOnly = true, Order = HandleOrder() }));
+                new ConfigurationManagerAttributes { IsAdminOnly = true, Order = HandleOrder(), Browsable = browsable }));
             entry.SettingChanged += (obj, attr) => apply(entry.Value);
 
             return entry;

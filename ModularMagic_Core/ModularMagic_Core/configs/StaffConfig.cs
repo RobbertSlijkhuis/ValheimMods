@@ -29,13 +29,18 @@ namespace ModularMagic_Core.Configs
         public ConfigEntry<float> weight;
         public ConfigEntry<float> maxDurability;
         public ConfigEntry<float> movementSpeed;
+        public ConfigEntry<float> damageGeneral;
+        public ConfigEntry<float> damageGeneralPerLevel;
         public ConfigEntry<float> damageBlunt;
         public ConfigEntry<float> damageBluntPerLevel;
         public ConfigEntry<float> damageChop;
         public ConfigEntry<float> damageChopPerLevel;
         public ConfigEntry<float> damageFire;
+        public ConfigEntry<float> damageFirePerLevel;
         public ConfigEntry<float> damageFrost;
+        public ConfigEntry<float> damageFrostPerLevel;
         public ConfigEntry<float> damageLightning;
+        public ConfigEntry<float> damageLightningPerLevel;
         public ConfigEntry<float> damagePickaxe;
         public ConfigEntry<float> damagePickaxePerLevel;
         public ConfigEntry<float> damagePierce;
@@ -94,32 +99,48 @@ namespace ModularMagic_Core.Configs
             if (options.movementSpeed != null)
                 movementSpeed = Bind(config, options, "Movement speed", (float)options.movementSpeed, "The movement speed stat on the item", () => Update(options, new UpdateItemDataOptions() { movementModifier = movementSpeed.Value }));
 
+            if (options.damageGeneral != null)
+                damageGeneral = Bind(config, options, "Attack damage general", (float)options.damageGeneral, "General damage on the item (no resistance or weakness of the target changes it)", () => Update(options, new UpdateItemDataOptions() { damageGeneral = damageGeneral.Value }));
+
+            if (options.damageGeneralPerLevel != null)
+                damageGeneralPerLevel = Bind(config, options, "Attack damage general per level", (float)options.damageGeneralPerLevel, "General damage per upgrade level on the item", () => Update(options, new UpdateItemDataOptions() { damageGeneralPerLevel = damageGeneralPerLevel.Value }));
+
             if (options.damageBlunt != null)
                 damageBlunt = Bind(config, options, "Attack damage blunt", (float)options.damageBlunt, "Blunt damage on the item", () => Update(options, new UpdateItemDataOptions() { damageBlunt = damageBlunt.Value }));
 
             if (options.damageBluntPerLevel != null)
                 damageBluntPerLevel = Bind(config, options, "Attack damage blunt per level", (float)options.damageBluntPerLevel, "Blunt damage per upgrade level on the item", () => Update(options, new UpdateItemDataOptions() { damageBluntPerLevel = damageBluntPerLevel.Value }));
 
+            // Chop and pickaxe only damage trees and rocks, so their entries are hidden in the configuration manager
             if (options.damageChop != null)
-                damageChop = Bind(config, options, "Attack damage chop", (float)options.damageChop, "Chop damage on the item (not visible ingame, effects wood cutting damage)", () => Update(options, new UpdateItemDataOptions() { damageChop = damageChop.Value }));
+                damageChop = Bind(config, options, "Attack damage chop", (float)options.damageChop, "Chop damage on the item (not visible ingame, effects wood cutting damage)", () => Update(options, new UpdateItemDataOptions() { damageChop = damageChop.Value }), browsable: false);
 
             if (options.damageChopPerLevel != null)
-                damageChopPerLevel = Bind(config, options, "Attack damage chop per level", (float)options.damageChopPerLevel, "Chop damage per upgrade level on the item (not visible ingame, effects wood cutting damage)", () => Update(options, new UpdateItemDataOptions() { damageChopPerLevel = damageChopPerLevel.Value }));
+                damageChopPerLevel = Bind(config, options, "Attack damage chop per level", (float)options.damageChopPerLevel, "Chop damage per upgrade level on the item (not visible ingame, effects wood cutting damage)", () => Update(options, new UpdateItemDataOptions() { damageChopPerLevel = damageChopPerLevel.Value }), browsable: false);
 
             if (options.damageFire != null)
                 damageFire = Bind(config, options, "Attack damage fire", (float)options.damageFire, "Fire damage on the item", () => Update(options, new UpdateItemDataOptions() { damageFire = damageFire.Value }));
 
+            if (options.damageFirePerLevel != null)
+                damageFirePerLevel = Bind(config, options, "Attack damage fire per level", (float)options.damageFirePerLevel, "Fire damage per upgrade level on the item", () => Update(options, new UpdateItemDataOptions() { damageFirePerLevel = damageFirePerLevel.Value }));
+
             if (options.damageFrost != null)
                 damageFrost = Bind(config, options, "Attack damage frost", (float)options.damageFrost, "Frost damage on the item", () => Update(options, new UpdateItemDataOptions() { damageFrost = damageFrost.Value }));
+
+            if (options.damageFrostPerLevel != null)
+                damageFrostPerLevel = Bind(config, options, "Attack damage frost per level", (float)options.damageFrostPerLevel, "Frost damage per upgrade level on the item", () => Update(options, new UpdateItemDataOptions() { damageFrostPerLevel = damageFrostPerLevel.Value }));
 
             if (options.damageLightning != null)
                 damageLightning = Bind(config, options, "Attack damage lightning", (float)options.damageLightning, "Lightning damage on the item", () => Update(options, new UpdateItemDataOptions() { damageLightning = damageLightning.Value }));
 
+            if (options.damageLightningPerLevel != null)
+                damageLightningPerLevel = Bind(config, options, "Attack damage lightning per level", (float)options.damageLightningPerLevel, "Lightning damage per upgrade level on the item", () => Update(options, new UpdateItemDataOptions() { damageLightningPerLevel = damageLightningPerLevel.Value }));
+
             if (options.damagePickaxe != null)
-                damagePickaxe = Bind(config, options, "Attack damage pickaxe", (float)options.damagePickaxe, "Pickaxe damage on the item (not visible ingame, effects mining damage)", () => Update(options, new UpdateItemDataOptions() { damagePickaxe = damagePickaxe.Value }));
+                damagePickaxe = Bind(config, options, "Attack damage pickaxe", (float)options.damagePickaxe, "Pickaxe damage on the item (not visible ingame, effects mining damage)", () => Update(options, new UpdateItemDataOptions() { damagePickaxe = damagePickaxe.Value }), browsable: false);
 
             if (options.damagePickaxePerLevel != null)
-                damagePickaxePerLevel = Bind(config, options, "Attack damage pickaxe per level", (float)options.damagePickaxePerLevel, "Pickaxe damage per upgrade level on the item (not visible ingame, effects mining damage)", () => Update(options, new UpdateItemDataOptions() { damagePickaxePerLevel = damagePickaxePerLevel.Value }));
+                damagePickaxePerLevel = Bind(config, options, "Attack damage pickaxe per level", (float)options.damagePickaxePerLevel, "Pickaxe damage per upgrade level on the item (not visible ingame, effects mining damage)", () => Update(options, new UpdateItemDataOptions() { damagePickaxePerLevel = damagePickaxePerLevel.Value }), browsable: false);
 
             if (options.damagePierce != null)
                 damagePierce = Bind(config, options, "Attack damage pierce", (float)options.damagePierce, "Pierce damage on the item", () => Update(options, new UpdateItemDataOptions() { damagePierce = damagePierce.Value }));
@@ -173,12 +194,13 @@ namespace ModularMagic_Core.Configs
                 projectileBurst = Bind(config, options, "Projectile burst", (float)options.projectileBurst, "The burst (attack speed) of the projectiles of the normal attack", () => Update(options, new UpdateItemDataOptions() { burstInterval = projectileBurst.Value }));
         }
 
-        // Binds an admin only entry and runs the handler whenever its value changes
-        private ConfigEntry<T> Bind<T>(ConfigFile config, StaffConfigOptions options, string name, T defaultValue, string description, Action onChanged)
+        // Binds an admin only entry and runs the handler whenever its value changes. A hidden entry (browsable false) still applies its value
+        // and is still in the config file, the in-game configuration manager just does not show it
+        private ConfigEntry<T> Bind<T>(ConfigFile config, StaffConfigOptions options, string name, T defaultValue, string description, Action onChanged, bool browsable = true)
         {
             ConfigEntry<T> entry = config.Bind(new ConfigDefinition(options.sectionName, name), defaultValue,
                 new ConfigDescription(description, null,
-                new ConfigurationManagerAttributes { IsAdminOnly = true, Order = HandleOrder() }));
+                new ConfigurationManagerAttributes { IsAdminOnly = true, Order = HandleOrder(), Browsable = browsable }));
             entry.SettingChanged += (obj, attr) => onChanged();
 
             return entry;

@@ -58,8 +58,8 @@ namespace ModularMagic_EarthStaffs
         }
 
         // Core gives the staffs their rune slots, applies the runes when a staff is equipped, scales the summoned creatures with the staff and puts
-        // the terrain op of the nova in the ObjectDB. It only needs to know what belongs to this mod. The Earth staffs are burst-timed, so the
-        // Attack Speed rune lowers their burst interval. The boulders of the Rain rune get the damage of the staff from this mod
+        // the terrain op of the nova in the ObjectDB. It only needs to know what belongs to this mod. The Attack Speed rune lowers the burst
+        // interval of Earth 1-3 and speeds up the animation of the Forest Flinger (see StaffDefinition.UsesAnimationSpeed). The boulders of the Rain rune get the damage of the staff from this mod
         private void RegisterStaffHooks()
         {
             definition = new StaffDefinition()
@@ -69,7 +69,6 @@ namespace ModularMagic_EarthStaffs
                 colorPreset = LightColorPresetType.Green,
                 allowedRunes = EarthImbuementHelper.AllowedRunes,
                 imbuementConfig = PluginConfig.imbuementConfig,
-                attackSpeedAnimation = false,
                 coneAttack = prefabs.mainAttackCone,
                 coneConfig = PluginConfig.mainAttackCone,
                 physicalDamageType = "Blunt",

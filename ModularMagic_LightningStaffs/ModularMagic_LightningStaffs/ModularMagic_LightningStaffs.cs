@@ -68,7 +68,6 @@ namespace ModularMagic_LightningStaffs
                 colorPreset = LightColorPresetType.LightBlue,
                 allowedRunes = LightningImbuementHelper.AllowedRunes,
                 imbuementConfig = PluginConfig.imbuementConfig,
-                attackSpeedAnimation = true,
                 coneAttack = prefabs.mainAttackCone,
                 coneConfig = PluginConfig.mainAttackCone,
             };

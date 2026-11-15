@@ -28,13 +28,19 @@ namespace ModularMagic_Core.Models
         public float? maxDurability;
         public float? movementSpeed;
 
+        // Every damage type of the game has an option and one per level. A staff only gets the entries its mod gives a value for
+        public float? damageGeneral;
+        public float? damageGeneralPerLevel;
         public float? damageBlunt;
         public float? damageBluntPerLevel;
         public float? damageChop;
         public float? damageChopPerLevel;
         public float? damageFire;
+        public float? damageFirePerLevel;
         public float? damageFrost;
+        public float? damageFrostPerLevel;
         public float? damageLightning;
+        public float? damageLightningPerLevel;
         public float? damagePickaxe;
         public float? damagePickaxePerLevel;
         public float? damagePierce;

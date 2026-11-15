@@ -11,9 +11,11 @@ namespace ModularMagic_Core.Models
         // (the charging hit of a scythe) gives a higher default
         public float eitrCost = 0.25f;
 
-        // True when the Attack Speed rune speeds up the attack animation (Fire, Lightning), see AttackSpeedHelper. False when it lowers the
-        // burst interval of the attack instead (Ice, Earth)
+        // Which Attack Speed entries are bound. The rune speeds up the attack animation of a staff that fires one projectile per attack (Fire,
+        // Lightning, the Forest Flinger, the scythes, see AttackSpeedHelper), and lowers the burst interval of a staff that fires bursts (Ice,
+        // Earth 1-3). A mod binds the entry of every kind of staff it has, StaffDefinition.AddStaff reports a missing one
         public bool attackSpeedAnimation = false;
+        public bool attackSpeedBurst = true;
 
         // The runes that give a secondary attack, for the description of the eitr reduction entry (for example "Nova and Rain")
         public string secondaryAttackRunes = "Nova and Rain";

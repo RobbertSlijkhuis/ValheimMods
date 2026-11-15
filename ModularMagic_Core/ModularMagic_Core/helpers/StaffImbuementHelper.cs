@@ -21,8 +21,8 @@ namespace ModularMagic_Core.Helpers
         {
             ImbuedStaffHelper.Register(definition.IsStaff, item => Apply(definition, item));
 
-            if (definition.attackSpeedAnimation)
-                AttackSpeedHelper.Register(weapon => GetAttackSpeedFactor(definition, weapon));
+            // Every mod can have staffs whose Attack Speed rune speeds up the animation, the factor is 1 for the other staffs
+            AttackSpeedHelper.Register(weapon => GetAttackSpeedFactor(definition, weapon));
 
             foreach (SecondaryAttackEntry entry in definition.secondaryAttacks.Values)
             {
@@ -70,8 +70,12 @@ namespace ModularMagic_Core.Helpers
             float accuracy = snapshot.projectileAccuracy;
             float velocity = snapshot.projectileVelocity;
 
+            // How the Attack Speed rune works is decided by the attack of the staff: a staff that fires bursts gets a lower burst interval,
+            // any other staff a faster attack animation (see StaffDefinition.UsesAnimationSpeed)
+            bool animationSpeed = definition.UsesAnimationSpeed(itemData.m_dropPrefab.name);
+
             // Only the cone fires bursts when the Attack Speed rune speeds up the animation. Otherwise the rune lowers the burst interval
-            float burst = cone ? definition.coneConfig.burstInterval.Value : (definition.attackSpeedAnimation ? 0f : snapshot.projectileBurst);
+            float burst = cone ? definition.coneConfig.burstInterval.Value : (animationSpeed ? 0f : snapshot.projectileBurst);
 
             // The runes change the type of the physical damage, the other damage of the staff is never touched
             string physicalType = definition.physicalDamageType;
@@ -103,7 +107,7 @@ namespace ModularMagic_Core.Helpers
                         break;
                     case ImbuementType.AttackSpeed:
                         // The cone is timed by its own burst interval, so the rune only applies to the normal attack
-                        if (!definition.attackSpeedAnimation && !cone)
+                        if (!animationSpeed && !cone && runes.AttackSpeed != null)
                             burst -= runes.AttackSpeed.Value * imbuement.level;
                         break;
                     case ImbuementType.ProjectileVelocity:
@@ -135,7 +139,7 @@ namespace ModularMagic_Core.Helpers
                 // The cone is not a projectile, so the accuracy and the velocity of the cone attack stay as they are
                 projectileAccuracy = cone ? (float?)null : Mathf.Max(0f, accuracy),
                 projectileVelocity = cone ? (float?)null : velocity,
-                burstInterval = definition.attackSpeedAnimation && !cone ? (float?)null : Mathf.Max(0f, burst),
+                burstInterval = animationSpeed && !cone ? (float?)null : Mathf.Max(0f, burst),
                 secondaryAttack = secondaryAttack,
                 secondaryAttackEitr = secondaryEitr,
                 equipStatusEffect = CreateEquipStatusEffect(definition, imbuements, cone),
@@ -178,6 +182,10 @@ namespace ModularMagic_Core.Helpers
         private static float GetAttackSpeedFactor(StaffDefinition definition, ItemData weapon)
         {
             if (!definition.IsStaff(weapon) || !ImbuementHelper.HasImbuements(weapon))
+                return 1f;
+
+            // A staff that fires bursts gets a lower burst interval instead (Apply), the entry is missing when the mod did not bind it
+            if (!definition.UsesAnimationSpeed(weapon.m_dropPrefab.name) || definition.imbuementConfig.AttackSpeedAnimation == null)
                 return 1f;
 
             int levels = 0;

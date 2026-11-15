@@ -12,9 +12,9 @@ namespace ModularMagic_Core.Configs
         public string sectionName = "Imbuement";
         public ConfigEntry<float> EitrCost;
         public ConfigEntry<float> ProjectileAccuracy;
-        // Only bound when the Attack Speed rune speeds up the attack animation (ImbuementConfigOptions.attackSpeedAnimation)
+        // Only bound for a mod with staffs whose attack animation the Attack Speed rune speeds up (ImbuementConfigOptions.attackSpeedAnimation)
         public ConfigEntry<float> AttackSpeedAnimation;
-        // Only bound when the Attack Speed rune lowers the burst interval of the attack
+        // Only bound for a mod with staffs whose burst interval the Attack Speed rune lowers (ImbuementConfigOptions.attackSpeedBurst)
         public ConfigEntry<float> AttackSpeed;
         public ConfigEntry<float> ProjectileSpeed;
         public ConfigEntry<float> SecondaryAttackEitr;
@@ -44,7 +44,8 @@ namespace ModularMagic_Core.Configs
                     new AcceptableValueRange<float>(0f, 0.25f),
                     new ConfigurationManagerAttributes { IsAdminOnly = true, Order = HandleOrder() }));
             }
-            else
+
+            if (options.attackSpeedBurst)
             {
                 AttackSpeed = config.Bind(new ConfigDefinition(sectionName, "Attack Speed Rune"), 0.0125f,
                     new ConfigDescription("The amount of attack speed improvement per level of the Attack Speed rune", null,

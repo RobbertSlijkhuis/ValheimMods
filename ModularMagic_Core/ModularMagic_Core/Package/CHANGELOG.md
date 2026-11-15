@@ -11,6 +11,8 @@
 - ImbuementConfig can bind a "Range Rune" and a "Legion Rune" entry (ImbuementConfigOptions.attackRange and summonLimit), and ImbuementHelper.GetLevel returns the level of a rune type on a weapon
 - Fixed the runes of a staff being lost when it is upgraded at a crafting station. ItemUpgradeHelper.OnUpgraded lets a mod move its own data onto the upgraded item
 - SecondaryAttackHelper.Register takes a prepareStart callback that can block a secondary attack or set its costs, and a secondary attack that pays per burst starts its cooldown only when the burst fired
+- The Attack Speed rune now works per staff, decided by the attack of the staff: a staff that fires bursts gets a lower burst interval, any other staff a faster attack animation. StaffDefinition.attackSpeedAnimation is removed, ImbuementConfigOptions.attackSpeedAnimation and the new attackSpeedBurst bind the entries a mod needs, and AddStaff logs an error when one is missing
+- The staff config can now bind every damage type of the game with a per level entry: new are general damage (and per level) and fire, frost and lightning per level (StaffConfigOptions.damageGeneral, damageGeneralPerLevel, damageFirePerLevel, damageFrostPerLevel, damageLightningPerLevel). The Fire, Ice and Lightning staffs use the per level entries with the values their prefabs had
 
 ### 0.0.3
 - First damage/recipe balance and Weapons work with RuneTable

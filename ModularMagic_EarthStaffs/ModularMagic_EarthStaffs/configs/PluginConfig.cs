@@ -71,7 +71,7 @@ namespace ModularMagic_EarthStaffs.Configs
             InitSecondaryAttackRainConfig();
             InitSecondaryAttackSummonConfig();
 
-            imbuementConfig.GenerateConfig(Config, new ImbuementConfigOptions() { secondaryAttackRunes = "Nova, Rain and Summon" });
+            imbuementConfig.GenerateConfig(Config, new ImbuementConfigOptions() { secondaryAttackRunes = "Nova, Rain and Summon", attackSpeedAnimation = true });
         }
 
         private static void InitStaffEarth0Config()

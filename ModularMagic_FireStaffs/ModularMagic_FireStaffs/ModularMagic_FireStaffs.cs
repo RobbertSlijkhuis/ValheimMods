@@ -71,7 +71,6 @@ namespace ModularMagic_FireStaffs
                 colorPreset = LightColorPresetType.Orange,
                 allowedRunes = FireImbuementHelper.AllowedRunes,
                 imbuementConfig = PluginConfig.imbuementConfig,
-                attackSpeedAnimation = true,
                 coneAttack = prefabs.mainAttackCone,
                 coneConfig = PluginConfig.mainAttackCone,
             };

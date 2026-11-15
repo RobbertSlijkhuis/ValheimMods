@@ -73,7 +73,6 @@ namespace ModularMagic_IceStaffs
                 colorPreset = LightColorPresetType.IceBlue,
                 allowedRunes = IceImbuementHelper.AllowedRunes,
                 imbuementConfig = PluginConfig.imbuementConfig,
-                attackSpeedAnimation = false,
                 coneAttack = prefabs.MainAttackCone,
                 coneConfig = PluginConfig.mainAttackCone,
                 physicalDamageType = "Pierce",

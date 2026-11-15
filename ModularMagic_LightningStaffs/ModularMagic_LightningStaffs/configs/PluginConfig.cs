@@ -39,7 +39,7 @@ namespace ModularMagic_LightningStaffs.Configs
 
         public static void Init()
         {
-            imbuementConfig.GenerateConfig(Config, new ImbuementConfigOptions() { attackSpeedAnimation = true });
+            imbuementConfig.GenerateConfig(Config, new ImbuementConfigOptions() { attackSpeedAnimation = true, attackSpeedBurst = false });
             InitStaffLightning1Config();
             InitStaffLightning2Config();
             InitStaffLightning3Config();
@@ -141,7 +141,9 @@ namespace ModularMagic_LightningStaffs.Configs
                     maxQuality = 4,
                     movementSpeed = -0.05f,
                     damageLightning = 40f,
+                    damageLightningPerLevel = 6f,
                     damagePickaxe = 10,
+                    damagePickaxePerLevel = 0f,
                     blockArmor = 12,
                     deflectionForce = 20,
                     attackForce = 25,
@@ -170,7 +172,9 @@ namespace ModularMagic_LightningStaffs.Configs
                     maxQuality = 4,
                     movementSpeed = -0.05f,
                     damageLightning = 80f,
+                    damageLightningPerLevel = 6f,
                     damagePickaxe = 15,
+                    damagePickaxePerLevel = 0f,
                     blockArmor = 30,
                     deflectionForce = 20,
                     attackForce = 30,
@@ -199,7 +203,9 @@ namespace ModularMagic_LightningStaffs.Configs
                     maxQuality = 4,
                     movementSpeed = -0.05f,
                     damageLightning = 120f,
+                    damageLightningPerLevel = 6f,
                     damagePickaxe = 30,
+                    damagePickaxePerLevel = 0f,
                     blockArmor = 48,
                     deflectionForce = 20,
                     attackForce = 35,

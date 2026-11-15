@@ -89,7 +89,6 @@ namespace ModularMagic_BloodMagic
                 colorPreset = LightColorPresetType.Blood,
                 allowedRunes = runes.ToArray(),
                 imbuementConfig = PluginConfig.imbuementConfig,
-                attackSpeedAnimation = true,
             };
 
             // The swing of a greatsword also has a chain of three hits, like the swing of the scythe
