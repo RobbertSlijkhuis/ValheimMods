@@ -7,6 +7,21 @@
 - Every value that is a config entry in the game can be edited in the Config section. Edited values are outlined; the selection, the runes and the edited values are kept in the browser (localStorage).
 - The page explains its formulas at the bottom.
 
+## Applying your changes to the game
+
+"Apply changes to the game config…" writes the values you changed on the page into the mods' config files (`DeathWizsh.<mod>.cfg`). A browser page can not write files, so a small local server does it:
+
+```
+node ModularMagic_Core/DpsTables/serve.mjs ["<profile>\BepInEx\config"]
+```
+
+- Without a folder it uses the Gale profile "Magic": `%APPDATA%\com.kesomannen.gale\valheim\profiles\Magic\BepInEx\config`. Stop it with Ctrl+C.
+- Keep using the page as a file (your edits stay, they are stored per page address); it calls the server on `http://127.0.0.1:5174`. The server also serves the page on that address.
+- The page shows every entry that will change (old → new) and asks before writing. Only those lines change; the rest of each file stays as it is.
+- **Close Valheim first, or restart it after applying.** The mods do not read their config file again while the game runs, so the new values only take effect after a restart. BepInEx keeps the config in memory and rewrites the whole file from it when a setting of that file changes (`ConfigFile.Save` on `OnSettingChanged`), so changing a setting of that mod in-game before the restart overwrites the applied values.
+- Only values that are game config entries are written. The animation times, the damage over time values, the replays and the projectile/creature counts of attacks without a spawn entry are page settings and are left out. An entry the game has not written to the file yet (a new entry, before the game ran once) is reported and skipped.
+- Where each value goes is worked out by `generate.mjs` (`configTargets`). The server only listens on this PC, only accepts calls with the page's header, and only edits the config files of the mods on the page.
+
 ## Regenerating the data
 
 The data block in `index.html` (between `<!-- DATA:BEGIN -->` and `<!-- DATA:END -->`) is written by `generate.mjs`. Run it after a default changed in the code or a prefab:

@@ -124,6 +124,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
             <button class="btn" id="resetRunes">Clear all runes</button>
             <button class="btn" id="resetConfig">Reset config to defaults</button>
         </div>
+        <div class="control">
+            <button class="btn" id="applyConfig" title="Writes the values you changed on this page into the mods' config files, through the local server (node ModularMagic_Core/DpsTables/serve.mjs). Valheim picks them up after a restart">Apply changes to the game config…</button>
+        </div>
+        <div class="control note" id="applyStatus"></div>
     </div>
 
     <div class="picker" id="picker"></div>
@@ -164,7 +168,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
 <!-- DATA:BEGIN -->
 <script type="application/json" id="dps-data">
 {
- "generated": "2026-11-15T21:23:28.185Z",
+ "generated": "2026-11-16T00:06:08.583Z",
  "runes": [
   {
    "id": "DamageBlunt",
@@ -359,6 +363,245 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
   {
    "key": "Fire",
    "label": "Fire Staffs",
+   "configFile": "DeathWizsh.ModularMagic_FireStaffs.cfg",
+   "configTargets": {
+    "Fire/MMFS_StaffFire1/damages/blunt": [
+     {
+      "section": "Staff of Sparks",
+      "key": "Attack damage blunt",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire1/perLevel/blunt": [
+     {
+      "section": "Staff of Sparks",
+      "key": "Attack damage blunt per level",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire1/damages/fire": [
+     {
+      "section": "Staff of Sparks",
+      "key": "Attack damage fire",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire1/perLevel/fire": [
+     {
+      "section": "Staff of Sparks",
+      "key": "Attack damage fire per level",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire1/eitr": [
+     {
+      "section": "Staff of Sparks",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Fire/MMFS_StaffFire1/projectileVelocity": [
+     {
+      "section": "Staff of Sparks",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire2/damages/blunt": [
+     {
+      "section": "Staff of Fireballs",
+      "key": "Attack damage blunt",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire2/perLevel/blunt": [
+     {
+      "section": "Staff of Fireballs",
+      "key": "Attack damage blunt per level",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire2/damages/fire": [
+     {
+      "section": "Staff of Fireballs",
+      "key": "Attack damage fire",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire2/perLevel/fire": [
+     {
+      "section": "Staff of Fireballs",
+      "key": "Attack damage fire per level",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire2/eitr": [
+     {
+      "section": "Staff of Fireballs",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Fire/MMFS_StaffFire2/projectileVelocity": [
+     {
+      "section": "Staff of Fireballs",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire3/damages/blunt": [
+     {
+      "section": "Ignivar, fang of Surtur",
+      "key": "Attack damage blunt",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire3/perLevel/blunt": [
+     {
+      "section": "Ignivar, fang of Surtur",
+      "key": "Attack damage blunt per level",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire3/damages/fire": [
+     {
+      "section": "Ignivar, fang of Surtur",
+      "key": "Attack damage fire",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire3/perLevel/fire": [
+     {
+      "section": "Ignivar, fang of Surtur",
+      "key": "Attack damage fire per level",
+      "int": false
+     }
+    ],
+    "Fire/MMFS_StaffFire3/eitr": [
+     {
+      "section": "Ignivar, fang of Surtur",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Fire/MMFS_StaffFire3/projectileVelocity": [
+     {
+      "section": "Ignivar, fang of Surtur",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Fire/imbuement/EitrCost": [
+     {
+      "section": "Imbuement",
+      "key": "Eitr Cost Rune",
+      "int": false
+     }
+    ],
+    "Fire/imbuement/ProjectileAccuracy": [
+     {
+      "section": "Imbuement",
+      "key": "Accuracy Rune",
+      "int": false
+     }
+    ],
+    "Fire/imbuement/AttackSpeedAnimation": [
+     {
+      "section": "Imbuement",
+      "key": "Attack Speed Rune Animation Speed",
+      "int": false
+     }
+    ],
+    "Fire/imbuement/ProjectileSpeed": [
+     {
+      "section": "Imbuement",
+      "key": "Projectile Speed Rune",
+      "int": false
+     }
+    ],
+    "Fire/imbuement/SecondaryAttackEitr": [
+     {
+      "section": "Imbuement",
+      "key": "Secondary Attack Rune Eitr Reduction",
+      "int": false
+     }
+    ],
+    "Fire/cone/damageMultiplier": [
+     {
+      "section": "Main attack Cone",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Fire/cone/burstInterval": [
+     {
+      "section": "Main attack Cone",
+      "key": "Burst interval",
+      "int": false
+     }
+    ],
+    "Fire/cone/eitrMultiplier": [
+     {
+      "section": "Main attack Cone",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Fire/secondary/Nova/cooldown": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Fire/secondary/Nova/eitrMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Fire/secondary/Nova/damageMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Fire/secondary/Rain/cooldown": [
+     {
+      "section": "Secondary attack Meteors",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Fire/secondary/Rain/eitrMultiplier": [
+     {
+      "section": "Secondary attack Meteors",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Fire/secondary/Rain/damageMultiplier": [
+     {
+      "section": "Secondary attack Meteors",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Fire/secondary/Rain/count": [
+     {
+      "section": "Secondary attack Meteors",
+      "key": "Minimum to spawn",
+      "int": true
+     },
+     {
+      "section": "Secondary attack Meteors",
+      "key": "Maximum to spawn",
+      "int": true
+     }
+    ]
+   },
    "physicalDamageType": null,
    "allowedRunes": [
     "EitrCost",
@@ -393,7 +636,8 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
        "copy": false
       }
      ]
-    }
+    },
+    "section": "Main attack Cone"
    },
    "secondaries": {
     "Nova": {
@@ -404,7 +648,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "eitrMultiplier": 3.4,
      "damageMultiplier": 1,
      "count": 1,
-     "conversion": null
+     "conversion": null,
+     "section": "Secondary attack Nova",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": false
     },
     "Rain": {
      "name": "Secondary attack Meteors",
@@ -415,6 +662,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "damageMultiplier": 0.5,
      "count": 15,
      "conversion": null,
+     "section": "Secondary attack Meteors",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": true,
      "damageTypes": [
       "fire",
       "blunt"
@@ -424,23 +674,28 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
    "imbuement": {
     "EitrCost": {
      "label": "Eitr Cost Rune",
-     "value": 0.25
+     "value": 0.25,
+     "int": false
     },
     "ProjectileAccuracy": {
      "label": "Accuracy Rune",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     },
     "AttackSpeedAnimation": {
      "label": "Attack Speed Rune Animation Speed",
-     "value": 0.05
+     "value": 0.05,
+     "int": false
     },
     "ProjectileSpeed": {
      "label": "Projectile Speed Rune",
-     "value": 1
+     "value": 1,
+     "int": false
     },
     "SecondaryAttackEitr": {
      "label": "Secondary Attack Rune Eitr Reduction",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     }
    },
    "soulReaper": null,
@@ -597,6 +852,266 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
   {
    "key": "Ice",
    "label": "Ice Staffs",
+   "configFile": "DeathWizsh.ModularMagic_IceStaffs.cfg",
+   "configTargets": {
+    "Ice/MMIS_staffIce1/damages/pierce": [
+     {
+      "section": "Staff of Ice",
+      "key": "Attack damage pierce",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce1/perLevel/pierce": [
+     {
+      "section": "Staff of Ice",
+      "key": "Attack damage pierce per level",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce1/damages/frost": [
+     {
+      "section": "Staff of Ice",
+      "key": "Attack damage frost",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce1/perLevel/frost": [
+     {
+      "section": "Staff of Ice",
+      "key": "Attack damage frost per level",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce1/eitr": [
+     {
+      "section": "Staff of Ice",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Ice/MMIS_staffIce1/burstInterval": [
+     {
+      "section": "Staff of Ice",
+      "key": "Projectile burst",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce1/projectileVelocity": [
+     {
+      "section": "Staff of Ice",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce2/damages/pierce": [
+     {
+      "section": "Staff of Permafrost",
+      "key": "Attack damage pierce",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce2/perLevel/pierce": [
+     {
+      "section": "Staff of Permafrost",
+      "key": "Attack damage pierce per level",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce2/damages/frost": [
+     {
+      "section": "Staff of Permafrost",
+      "key": "Attack damage frost",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce2/perLevel/frost": [
+     {
+      "section": "Staff of Permafrost",
+      "key": "Attack damage frost per level",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce2/eitr": [
+     {
+      "section": "Staff of Permafrost",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Ice/MMIS_staffIce2/burstInterval": [
+     {
+      "section": "Staff of Permafrost",
+      "key": "Projectile burst",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce2/projectileVelocity": [
+     {
+      "section": "Staff of Permafrost",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce3/damages/pierce": [
+     {
+      "section": "Hrímkald, touch of Niflheim",
+      "key": "Attack damage pierce",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce3/perLevel/pierce": [
+     {
+      "section": "Hrímkald, touch of Niflheim",
+      "key": "Attack damage pierce per level",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce3/damages/frost": [
+     {
+      "section": "Hrímkald, touch of Niflheim",
+      "key": "Attack damage frost",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce3/perLevel/frost": [
+     {
+      "section": "Hrímkald, touch of Niflheim",
+      "key": "Attack damage frost per level",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce3/eitr": [
+     {
+      "section": "Hrímkald, touch of Niflheim",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Ice/MMIS_staffIce3/burstInterval": [
+     {
+      "section": "Hrímkald, touch of Niflheim",
+      "key": "Projectile burst",
+      "int": false
+     }
+    ],
+    "Ice/MMIS_staffIce3/projectileVelocity": [
+     {
+      "section": "Hrímkald, touch of Niflheim",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Ice/imbuement/EitrCost": [
+     {
+      "section": "Imbuement",
+      "key": "Eitr Cost Rune",
+      "int": false
+     }
+    ],
+    "Ice/imbuement/ProjectileAccuracy": [
+     {
+      "section": "Imbuement",
+      "key": "Accuracy Rune",
+      "int": false
+     }
+    ],
+    "Ice/imbuement/AttackSpeed": [
+     {
+      "section": "Imbuement",
+      "key": "Attack Speed Rune",
+      "int": false
+     }
+    ],
+    "Ice/imbuement/ProjectileSpeed": [
+     {
+      "section": "Imbuement",
+      "key": "Projectile Speed Rune",
+      "int": false
+     }
+    ],
+    "Ice/imbuement/SecondaryAttackEitr": [
+     {
+      "section": "Imbuement",
+      "key": "Secondary Attack Rune Eitr Reduction",
+      "int": false
+     }
+    ],
+    "Ice/cone/damageMultiplier": [
+     {
+      "section": "Main attack Cone",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Ice/cone/burstInterval": [
+     {
+      "section": "Main attack Cone",
+      "key": "Burst interval",
+      "int": false
+     }
+    ],
+    "Ice/cone/eitrMultiplier": [
+     {
+      "section": "Main attack Cone",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Ice/secondary/Nova/cooldown": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Ice/secondary/Nova/eitrMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Ice/secondary/Nova/damageMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Ice/secondary/Rain/cooldown": [
+     {
+      "section": "Secondary attack Ice shards",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Ice/secondary/Rain/eitrMultiplier": [
+     {
+      "section": "Secondary attack Ice shards",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Ice/secondary/Rain/damageMultiplier": [
+     {
+      "section": "Secondary attack Ice shards",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Ice/secondary/Rain/count": [
+     {
+      "section": "Secondary attack Ice shards",
+      "key": "Minimum to spawn",
+      "int": true
+     },
+     {
+      "section": "Secondary attack Ice shards",
+      "key": "Maximum to spawn",
+      "int": true
+     }
+    ]
+   },
    "physicalDamageType": "Pierce",
    "allowedRunes": [
     "DamageBlunt",
@@ -637,7 +1152,8 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
        "copy": false
       }
      ]
-    }
+    },
+    "section": "Main attack Cone"
    },
    "secondaries": {
     "Nova": {
@@ -648,7 +1164,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "eitrMultiplier": 12,
      "damageMultiplier": 2.5,
      "count": 1,
-     "conversion": null
+     "conversion": null,
+     "section": "Secondary attack Nova",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": false
     },
     "Rain": {
      "name": "Secondary attack Ice shards",
@@ -659,6 +1178,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "damageMultiplier": 3,
      "count": 15,
      "conversion": null,
+     "section": "Secondary attack Ice shards",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": true,
      "damageTypes": [
       "frost",
       "pierce",
@@ -670,23 +1192,28 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
    "imbuement": {
     "EitrCost": {
      "label": "Eitr Cost Rune",
-     "value": 0.25
+     "value": 0.25,
+     "int": false
     },
     "ProjectileAccuracy": {
      "label": "Accuracy Rune",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     },
     "AttackSpeed": {
      "label": "Attack Speed Rune",
-     "value": 0.0125
+     "value": 0.0125,
+     "int": false
     },
     "ProjectileSpeed": {
      "label": "Projectile Speed Rune",
-     "value": 1
+     "value": 1,
+     "int": false
     },
     "SecondaryAttackEitr": {
      "label": "Secondary Attack Rune Eitr Reduction",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     }
    },
    "soulReaper": null,
@@ -843,6 +1370,245 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
   {
    "key": "Lightning",
    "label": "Lightning Staffs",
+   "configFile": "DeathWizsh.ModularMagic_LightningStaffs.cfg",
+   "configTargets": {
+    "Lightning/MMLS_staffLightning1/damages/pickaxe": [
+     {
+      "section": "Staff of Lightning",
+      "key": "Attack damage pickaxe",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning1/perLevel/pickaxe": [
+     {
+      "section": "Staff of Lightning",
+      "key": "Attack damage pickaxe per level",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning1/damages/lightning": [
+     {
+      "section": "Staff of Lightning",
+      "key": "Attack damage lightning",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning1/perLevel/lightning": [
+     {
+      "section": "Staff of Lightning",
+      "key": "Attack damage lightning per level",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning1/eitr": [
+     {
+      "section": "Staff of Lightning",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Lightning/MMLS_staffLightning1/projectileVelocity": [
+     {
+      "section": "Staff of Lightning",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning2/damages/pickaxe": [
+     {
+      "section": "Staff of Thunder",
+      "key": "Attack damage pickaxe",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning2/perLevel/pickaxe": [
+     {
+      "section": "Staff of Thunder",
+      "key": "Attack damage pickaxe per level",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning2/damages/lightning": [
+     {
+      "section": "Staff of Thunder",
+      "key": "Attack damage lightning",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning2/perLevel/lightning": [
+     {
+      "section": "Staff of Thunder",
+      "key": "Attack damage lightning per level",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning2/eitr": [
+     {
+      "section": "Staff of Thunder",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Lightning/MMLS_staffLightning2/projectileVelocity": [
+     {
+      "section": "Staff of Thunder",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning3/damages/pickaxe": [
+     {
+      "section": "Staff of Storms",
+      "key": "Attack damage pickaxe",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning3/perLevel/pickaxe": [
+     {
+      "section": "Staff of Storms",
+      "key": "Attack damage pickaxe per level",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning3/damages/lightning": [
+     {
+      "section": "Staff of Storms",
+      "key": "Attack damage lightning",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning3/perLevel/lightning": [
+     {
+      "section": "Staff of Storms",
+      "key": "Attack damage lightning per level",
+      "int": false
+     }
+    ],
+    "Lightning/MMLS_staffLightning3/eitr": [
+     {
+      "section": "Staff of Storms",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Lightning/MMLS_staffLightning3/projectileVelocity": [
+     {
+      "section": "Staff of Storms",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Lightning/imbuement/EitrCost": [
+     {
+      "section": "Imbuement",
+      "key": "Eitr Cost Rune",
+      "int": false
+     }
+    ],
+    "Lightning/imbuement/ProjectileAccuracy": [
+     {
+      "section": "Imbuement",
+      "key": "Accuracy Rune",
+      "int": false
+     }
+    ],
+    "Lightning/imbuement/AttackSpeedAnimation": [
+     {
+      "section": "Imbuement",
+      "key": "Attack Speed Rune Animation Speed",
+      "int": false
+     }
+    ],
+    "Lightning/imbuement/ProjectileSpeed": [
+     {
+      "section": "Imbuement",
+      "key": "Projectile Speed Rune",
+      "int": false
+     }
+    ],
+    "Lightning/imbuement/SecondaryAttackEitr": [
+     {
+      "section": "Imbuement",
+      "key": "Secondary Attack Rune Eitr Reduction",
+      "int": false
+     }
+    ],
+    "Lightning/cone/damageMultiplier": [
+     {
+      "section": "Main attack Cone",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Lightning/cone/burstInterval": [
+     {
+      "section": "Main attack Cone",
+      "key": "Burst interval",
+      "int": false
+     }
+    ],
+    "Lightning/cone/eitrMultiplier": [
+     {
+      "section": "Main attack Cone",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Lightning/secondary/Nova/cooldown": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Lightning/secondary/Nova/eitrMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Lightning/secondary/Nova/damageMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Lightning/secondary/Rain/cooldown": [
+     {
+      "section": "Secondary attack Lightning bolts",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Lightning/secondary/Rain/eitrMultiplier": [
+     {
+      "section": "Secondary attack Lightning bolts",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Lightning/secondary/Rain/damageMultiplier": [
+     {
+      "section": "Secondary attack Lightning bolts",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Lightning/secondary/Rain/count": [
+     {
+      "section": "Secondary attack Lightning bolts",
+      "key": "Minimum to spawn",
+      "int": true
+     },
+     {
+      "section": "Secondary attack Lightning bolts",
+      "key": "Maximum to spawn",
+      "int": true
+     }
+    ]
+   },
    "physicalDamageType": null,
    "allowedRunes": [
     "EitrCost",
@@ -867,7 +1633,8 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
     "eitrMultiplier": 0.1,
     "burstInterval": 0.2,
     "damageMultiplier": 0.1,
-    "conversion": null
+    "conversion": null,
+    "section": "Main attack Cone"
    },
    "secondaries": {
     "Nova": {
@@ -878,7 +1645,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "eitrMultiplier": 3.4,
      "damageMultiplier": 1,
      "count": 1,
-     "conversion": null
+     "conversion": null,
+     "section": "Secondary attack Nova",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": false
     },
     "Rain": {
      "name": "Secondary attack Lightning bolts",
@@ -889,6 +1659,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "damageMultiplier": 0.5,
      "count": 15,
      "conversion": null,
+     "section": "Secondary attack Lightning bolts",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": true,
      "damageTypes": [
       "lightning"
      ]
@@ -897,23 +1670,28 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
    "imbuement": {
     "EitrCost": {
      "label": "Eitr Cost Rune",
-     "value": 0.25
+     "value": 0.25,
+     "int": false
     },
     "ProjectileAccuracy": {
      "label": "Accuracy Rune",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     },
     "AttackSpeedAnimation": {
      "label": "Attack Speed Rune Animation Speed",
-     "value": 0.05
+     "value": 0.05,
+     "int": false
     },
     "ProjectileSpeed": {
      "label": "Projectile Speed Rune",
-     "value": 1
+     "value": 1,
+     "int": false
     },
     "SecondaryAttackEitr": {
      "label": "Secondary Attack Rune Eitr Reduction",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     }
    },
    "soulReaper": null,
@@ -1070,6 +1848,420 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
   {
    "key": "Earth",
    "label": "Earth Staffs",
+   "configFile": "DeathWizsh.ModularMagic_EarthStaffs.cfg",
+   "configTargets": {
+    "Earth/MMES_TheForestFlinger/damages/blunt": [
+     {
+      "section": "The Forest Flinger",
+      "key": "Attack damage blunt",
+      "int": false
+     }
+    ],
+    "Earth/MMES_TheForestFlinger/perLevel/blunt": [
+     {
+      "section": "The Forest Flinger",
+      "key": "Attack damage blunt per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_TheForestFlinger/damages/spirit": [
+     {
+      "section": "The Forest Flinger",
+      "key": "Attack damage spirit",
+      "int": false
+     }
+    ],
+    "Earth/MMES_TheForestFlinger/perLevel/spirit": [
+     {
+      "section": "The Forest Flinger",
+      "key": "Attack damage spirit per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_TheForestFlinger/eitr": [
+     {
+      "section": "The Forest Flinger",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Earth/MMES_TheForestFlinger/projectileVelocity": [
+     {
+      "section": "The Forest Flinger",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/damages/blunt": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack damage blunt",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/perLevel/blunt": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack damage blunt per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/damages/chop": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack damage chop",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/perLevel/chop": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack damage chop per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/damages/pickaxe": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack damage pickaxe",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/perLevel/pickaxe": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack damage pickaxe per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/damages/spirit": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack damage spirit",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/perLevel/spirit": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack damage spirit per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/eitr": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Earth/MMES_StaffEarth1/burstInterval": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Projectile burst",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth1/projectileVelocity": [
+     {
+      "section": "Staff of Rocks",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/damages/blunt": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack damage blunt",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/perLevel/blunt": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack damage blunt per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/damages/chop": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack damage chop",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/perLevel/chop": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack damage chop per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/damages/pickaxe": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack damage pickaxe",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/perLevel/pickaxe": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack damage pickaxe per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/damages/spirit": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack damage spirit",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/perLevel/spirit": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack damage spirit per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/eitr": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Earth/MMES_StaffEarth2/burstInterval": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Projectile burst",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth2/projectileVelocity": [
+     {
+      "section": "Staff of the Avalanche",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/damages/blunt": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack damage blunt",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/perLevel/blunt": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack damage blunt per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/damages/chop": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack damage chop",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/perLevel/chop": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack damage chop per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/damages/pickaxe": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack damage pickaxe",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/perLevel/pickaxe": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack damage pickaxe per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/damages/spirit": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack damage spirit",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/perLevel/spirit": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack damage spirit per level",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/eitr": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Attack eitr cost",
+      "int": true
+     }
+    ],
+    "Earth/MMES_StaffEarth3/burstInterval": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Projectile burst",
+      "int": false
+     }
+    ],
+    "Earth/MMES_StaffEarth3/projectileVelocity": [
+     {
+      "section": "Oakrend the Earthcaller",
+      "key": "Projectile velocity",
+      "int": false
+     }
+    ],
+    "Earth/imbuement/EitrCost": [
+     {
+      "section": "Imbuement",
+      "key": "Eitr Cost Rune",
+      "int": false
+     }
+    ],
+    "Earth/imbuement/ProjectileAccuracy": [
+     {
+      "section": "Imbuement",
+      "key": "Accuracy Rune",
+      "int": false
+     }
+    ],
+    "Earth/imbuement/AttackSpeedAnimation": [
+     {
+      "section": "Imbuement",
+      "key": "Attack Speed Rune Animation Speed",
+      "int": false
+     }
+    ],
+    "Earth/imbuement/AttackSpeed": [
+     {
+      "section": "Imbuement",
+      "key": "Attack Speed Rune",
+      "int": false
+     }
+    ],
+    "Earth/imbuement/ProjectileSpeed": [
+     {
+      "section": "Imbuement",
+      "key": "Projectile Speed Rune",
+      "int": false
+     }
+    ],
+    "Earth/imbuement/SecondaryAttackEitr": [
+     {
+      "section": "Imbuement",
+      "key": "Secondary Attack Rune Eitr Reduction",
+      "int": false
+     }
+    ],
+    "Earth/cone/damageMultiplier": [
+     {
+      "section": "Main attack Cone",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Earth/cone/burstInterval": [
+     {
+      "section": "Main attack Cone",
+      "key": "Burst interval",
+      "int": false
+     }
+    ],
+    "Earth/cone/eitrMultiplier": [
+     {
+      "section": "Main attack Cone",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Nova/cooldown": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Nova/eitrMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Nova/damageMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Rain/cooldown": [
+     {
+      "section": "Secondary attack Boulder",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Rain/eitrMultiplier": [
+     {
+      "section": "Secondary attack Boulder",
+      "key": "Eitr cost multiplier",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Rain/damageMultiplier": [
+     {
+      "section": "Secondary attack Boulder",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Summon/cooldown": [
+     {
+      "section": "Secondary attack Roots",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Summon/useEitr": [
+     {
+      "section": "Secondary attack Roots",
+      "key": "Secondary attack eitr cost",
+      "int": true
+     }
+    ],
+    "Earth/secondary/Summon/damageMultiplier": [
+     {
+      "section": "Secondary attack Roots",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "Earth/secondary/Summon/count": [
+     {
+      "section": "Secondary attack Roots",
+      "key": "Minimum to spawn",
+      "int": true
+     },
+     {
+      "section": "Secondary attack Roots",
+      "key": "Maximum to spawn",
+      "int": true
+     }
+    ]
+   },
    "physicalDamageType": "Blunt",
    "allowedRunes": [
     "DamagePierce",
@@ -1114,7 +2306,8 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
        "copy": false
       }
      ]
-    }
+    },
+    "section": "Main attack Cone"
    },
    "secondaries": {
     "Nova": {
@@ -1135,7 +2328,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
         "copy": false
        }
       ]
-     }
+     },
+     "section": "Secondary attack Nova",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": false
     },
     "Rain": {
      "name": "Secondary attack Boulder",
@@ -1156,6 +2352,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
        }
       ]
      },
+     "section": "Secondary attack Boulder",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": false,
      "damageTypes": [
       "blunt",
       "slash",
@@ -1172,33 +2371,42 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "eitrMultiplier": null,
      "damageMultiplier": 3,
      "count": 7,
-     "conversion": null
+     "conversion": null,
+     "section": "Secondary attack Roots",
+     "boundDamageMultiplier": true,
+     "boundSpawnCount": true
     }
    },
    "imbuement": {
     "EitrCost": {
      "label": "Eitr Cost Rune",
-     "value": 0.25
+     "value": 0.25,
+     "int": false
     },
     "ProjectileAccuracy": {
      "label": "Accuracy Rune",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     },
     "AttackSpeedAnimation": {
      "label": "Attack Speed Rune Animation Speed",
-     "value": 0.05
+     "value": 0.05,
+     "int": false
     },
     "AttackSpeed": {
      "label": "Attack Speed Rune",
-     "value": 0.0125
+     "value": 0.0125,
+     "int": false
     },
     "ProjectileSpeed": {
      "label": "Projectile Speed Rune",
-     "value": 1
+     "value": 1,
+     "int": false
     },
     "SecondaryAttackEitr": {
      "label": "Secondary Attack Rune Eitr Reduction",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     }
    },
    "soulReaper": null,
@@ -1404,6 +2612,205 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
   {
    "key": "BloodMagic",
    "label": "Blood Magic",
+   "configFile": "DeathWizsh.ModularMagic_BloodMagic.cfg",
+   "configTargets": {
+    "BloodMagic/MMBM_Scythe1/damages/slash": [
+     {
+      "section": "Deaths Embrace",
+      "key": "Attack damage slash",
+      "int": false
+     }
+    ],
+    "BloodMagic/MMBM_Scythe1/perLevel/slash": [
+     {
+      "section": "Deaths Embrace",
+      "key": "Attack damage slash per level",
+      "int": false
+     }
+    ],
+    "BloodMagic/MMBM_Scythe1/stamina": [
+     {
+      "section": "Deaths Embrace",
+      "key": "Attack stamina cost",
+      "int": true
+     }
+    ],
+    "BloodMagic/MMBM_Scythe1/apparitionMultiplier": [
+     {
+      "section": "Deaths Embrace - Apparition",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "BloodMagic/MMBM_Scythe2/damages/slash": [
+     {
+      "section": "Reaper of Souls",
+      "key": "Attack damage slash",
+      "int": false
+     }
+    ],
+    "BloodMagic/MMBM_Scythe2/perLevel/slash": [
+     {
+      "section": "Reaper of Souls",
+      "key": "Attack damage slash per level",
+      "int": false
+     }
+    ],
+    "BloodMagic/MMBM_Scythe2/stamina": [
+     {
+      "section": "Reaper of Souls",
+      "key": "Attack stamina cost",
+      "int": true
+     }
+    ],
+    "BloodMagic/MMBM_Scythe2/apparitionMultiplier": [
+     {
+      "section": "Reaper of Souls - Apparition",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "BloodMagic/MMBM_Scythe3/damages/slash": [
+     {
+      "section": "Eternal Reaper",
+      "key": "Attack damage slash",
+      "int": false
+     }
+    ],
+    "BloodMagic/MMBM_Scythe3/perLevel/slash": [
+     {
+      "section": "Eternal Reaper",
+      "key": "Attack damage slash per level",
+      "int": false
+     }
+    ],
+    "BloodMagic/MMBM_Scythe3/stamina": [
+     {
+      "section": "Eternal Reaper",
+      "key": "Attack stamina cost",
+      "int": true
+     }
+    ],
+    "BloodMagic/MMBM_Scythe3/apparitionMultiplier": [
+     {
+      "section": "Eternal Reaper - Apparition",
+      "key": "Damage multiplier",
+      "int": false
+     }
+    ],
+    "BloodMagic/imbuement/EitrCost": [
+     {
+      "section": "Imbuement",
+      "key": "Eitr Cost Rune",
+      "int": false
+     }
+    ],
+    "BloodMagic/imbuement/ProjectileAccuracy": [
+     {
+      "section": "Imbuement",
+      "key": "Accuracy Rune",
+      "int": false
+     }
+    ],
+    "BloodMagic/imbuement/AttackSpeedAnimation": [
+     {
+      "section": "Imbuement",
+      "key": "Attack Speed Rune Animation Speed",
+      "int": false
+     }
+    ],
+    "BloodMagic/imbuement/ProjectileSpeed": [
+     {
+      "section": "Imbuement",
+      "key": "Projectile Speed Rune",
+      "int": false
+     }
+    ],
+    "BloodMagic/imbuement/SecondaryAttackEitr": [
+     {
+      "section": "Imbuement",
+      "key": "Secondary Attack Rune Eitr Reduction",
+      "int": false
+     }
+    ],
+    "BloodMagic/imbuement/AttackRange": [
+     {
+      "section": "Imbuement",
+      "key": "Range Rune",
+      "int": false
+     }
+    ],
+    "BloodMagic/imbuement/SummonLimit": [
+     {
+      "section": "Imbuement",
+      "key": "Legion Rune",
+      "int": true
+     }
+    ],
+    "BloodMagic/secondary/Nova/cooldown": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "BloodMagic/secondary/Nova/useEitr": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Secondary attack eitr cost",
+      "int": true
+     }
+    ],
+    "BloodMagic/secondary/BloodTap/cooldown": [
+     {
+      "section": "Secondary attack Blood Tap",
+      "key": "Secondary attack cooldown",
+      "int": false
+     }
+    ],
+    "BloodMagic/secondary/BloodTap/useEitr": [
+     {
+      "section": "Secondary attack Blood Tap",
+      "key": "Secondary attack eitr cost",
+      "int": true
+     }
+    ],
+    "BloodMagic/soulReaper/maxApparitions": [
+     {
+      "section": "Soul Reaper",
+      "key": "Maximum apparitions",
+      "int": true
+     }
+    ],
+    "BloodMagic/soulReaper/maxApparitionsPerQuality": [
+     {
+      "section": "Soul Reaper",
+      "key": "Extra apparitions per quality level",
+      "int": true
+     }
+    ],
+    "BloodMagic/soulReaper/exhaustionPerApparition": [
+     {
+      "section": "Soul Reaper",
+      "key": "Exhaustion damage reduction per apparition",
+      "int": false
+     }
+    ],
+    "BloodMagic/soulReaper/exhaustionMax": [
+     {
+      "section": "Soul Reaper",
+      "key": "Exhaustion maximum damage reduction",
+      "int": false
+     }
+    ],
+    "BloodMagic/soulReaper/novaDamageMultiplier": [
+     {
+      "section": "Secondary attack Nova",
+      "key": "Explosion damage multiplier",
+      "int": false
+     }
+    ]
+   },
    "physicalDamageType": null,
    "allowedRunes": [
     "AttackSpeed",
@@ -1439,7 +2846,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "eitrMultiplier": null,
      "damageMultiplier": null,
      "count": 1,
-     "conversion": null
+     "conversion": null,
+     "section": "Secondary attack Nova",
+     "boundDamageMultiplier": false,
+     "boundSpawnCount": false
     },
     "BloodTap": {
      "name": "Secondary attack Blood Tap",
@@ -1449,37 +2859,47 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
      "eitrMultiplier": null,
      "damageMultiplier": null,
      "count": 1,
-     "conversion": null
+     "conversion": null,
+     "section": "Secondary attack Blood Tap",
+     "boundDamageMultiplier": false,
+     "boundSpawnCount": false
     }
    },
    "imbuement": {
     "EitrCost": {
      "label": "Eitr Cost Rune",
-     "value": 0.75
+     "value": 0.75,
+     "int": false
     },
     "ProjectileAccuracy": {
      "label": "Accuracy Rune",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     },
     "AttackSpeedAnimation": {
      "label": "Attack Speed Rune Animation Speed",
-     "value": 0.05
+     "value": 0.05,
+     "int": false
     },
     "ProjectileSpeed": {
      "label": "Projectile Speed Rune",
-     "value": 1
+     "value": 1,
+     "int": false
     },
     "SecondaryAttackEitr": {
      "label": "Secondary Attack Rune Eitr Reduction",
-     "value": 0.125
+     "value": 0.125,
+     "int": false
     },
     "AttackRange": {
      "label": "Range Rune",
-     "value": 1
+     "value": 1,
+     "int": false
     },
     "SummonLimit": {
      "label": "Legion Rune",
-     "value": 1
+     "value": 1,
+     "int": true
     }
    },
    "soulReaper": {
@@ -2030,6 +3450,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
         const attacks = Math.min(attacksPerBar(state.eitrPool, eitrPerAttack), attacksPerBar(state.staminaPool, staminaPerAttack));
         result.emptyBy = attacks === Infinity ? null : (attacksPerBar(state.eitrPool, eitrPerAttack) <= attacksPerBar(state.staminaPool, staminaPerAttack) ? 'eitr' : 'stamina');
         result.timeUntilEmpty = attacks * timePerAttack;
+        result.attacksPerBar = attacks;
 
         // The projectile has to fly to the target. The Cone and melee hit right away (within their reach)
         if (!coneRune && s.attackType === 2) {
@@ -2166,6 +3587,71 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
         document.getElementById('distance').addEventListener('input', e => { state.distance = Math.max(0, Number(e.target.value) || 0); update(false); });
         document.getElementById('resetRunes').addEventListener('click', () => { state.runes = {}; update(); });
         document.getElementById('resetConfig').addEventListener('click', () => { state.overrides = {}; rebuildConfig(); renderConfig(); update(); });
+        document.getElementById('applyConfig').addEventListener('click', () => applyToGame());
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ apply to the game
+
+    // The changed values that are game config entries, with where they go (configTargets of generate.mjs). The animation times, the
+    // damage over time values and the replays are only page settings, so they are left out
+    function pendingConfigChanges() {
+        const changes = [], notInConfig = [];
+        for (const f of FIELDS) {
+            if (!(f.path in state.overrides)) continue;
+            const mod = DATA.mods.find(m => m.key === f.path.split('/')[0]);
+            if (!mod) continue;
+            const targets = mod.configTargets?.[f.path];
+            if (!targets || !mod.configFile) { notInConfig.push(`${mod.label}: ${f.weapon ? DATA.mods.flatMap(m => m.weapons).find(w => w.id === f.weapon)?.name + ' ' : ''}${f.label}`); continue; }
+            for (const t of targets)
+                changes.push({ file: mod.configFile, section: t.section, key: t.key, value: formatConfigValue(t.int ? Math.round(state.overrides[f.path]) : state.overrides[f.path]) });
+        }
+        return { changes, notInConfig };
+    }
+
+    // How BepInEx writes a number: whole numbers without a fraction, others with a point (invariant culture)
+    const formatConfigValue = v => Number.isInteger(v) ? String(v) : String(Number(v.toFixed(6)));
+
+    // The local server (serve.mjs) writes the config files, a browser page can not. The page opened as a file calls it on this address
+    const SERVER = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:5174';
+    async function callServer(route, changes) {
+        const response = await fetch(`${SERVER}/api/${route}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-DPS-Page': '1' },
+            body: JSON.stringify({ changes }),
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || response.statusText);
+        return body;
+    }
+
+    async function applyToGame() {
+        const status = document.getElementById('applyStatus');
+        const { changes, notInConfig } = pendingConfigChanges();
+        const notInConfigText = notInConfig.length ? ` Not a game config entry, so not applied: ${notInConfig.join(', ')}.` : '';
+        if (!changes.length) { status.textContent = `There are no changed values to apply.${notInConfigText}`; return; }
+
+        let preview;
+        try {
+            preview = await callServer('preview', changes);
+        } catch (e) {
+            status.textContent = e instanceof TypeError
+                ? 'The config server is not running. Start it with: node ModularMagic_Core/DpsTables/serve.mjs'
+                : `Could not read the config files: ${e.message}`;
+            return;
+        }
+
+        const missingText = preview.missing.length ? ` Not found (start the game once so the entry is written): ${preview.missing.join('; ')}.` : '';
+        if (!preview.lines.length) { status.textContent = `The game config already has these values.${missingText}${notInConfigText}`; return; }
+
+        const list = preview.lines.map(l => `${l.file.replace(/^DeathWizsh\.|\.cfg$/g, '')}  [${l.section}]  ${l.key}: ${l.old} → ${l.value}`);
+        if (!confirm(`Valheim only picks up these changes after a restart, and changing a setting of that mod in-game before then overwrites them. Closing Valheim first is the safe way.\n\nConfig folder: ${preview.configFolder}\n\nThese entries will change:\n\n${list.join('\n')}`)) return;
+
+        try {
+            const result = await callServer('apply', changes);
+            status.textContent = `Applied ${result.lines.length} change(s) to the game config.${missingText}${notInConfigText}`;
+        } catch (e) {
+            status.textContent = `Could not apply the changes: ${e.message}`;
+        }
     }
 
     function renderPicker() {
@@ -2221,7 +3707,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
         table.replaceChildren();
         table.className = 'data';
         if (!results.length) { table.style.minWidth = ''; table.append(el('tbody', {}, el('tr', {}, el('td', { class: 'empty' }, 'Pick one or more weapons above.')))); return; }
-        const widths = [190, 180, 130, 150, 64, 92, 92, 60, 64, 64, 108, 88, 88];
+        const widths = [190, 180, 130, 150, 64, 92, 92, 60, 64, 64, 108, 88, 76, 88];
         table.style.minWidth = `${sumWidths(widths)}px`;
         table.append(colgroup(widths));
         const best = Math.max(...results.map(r => r.dps === Infinity ? 0 : r.dps), 1);
@@ -2234,13 +3720,13 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
                 el('th', { class: 'group sep' }, 'Rate'),
                 el('th', { colspan: 3, class: 'group sep' }, 'Costs'),
                 el('th', { class: 'group sep' }, `At ${fmt(state.distance, 0)} m`),
-                el('th', { colspan: 2, class: 'group sep' }, 'Full bar')),
+                el('th', { colspan: 3, class: 'group sep' }, 'Full bar')),
             el('tr', {},
                 el('th', { class: 'sep' }, 'Damage per hit'), el('th', { class: 'num' }, 'Hit'), el('th', { class: 'num' }, 'Time (s)'),
                 el('th', { class: 'num sep' }, 'DPS'),
                 el('th', { class: 'num sep' }, 'Eitr / s'), el('th', { class: 'num' }, 'Stamina / s'), el('th', { class: 'num' }, 'Damage / eitr'),
                 el('th', { class: 'num sep' }, 'Flight (s)'),
-                el('th', { class: 'num sep' }, 'Lasts (s)'), el('th', { class: 'num' }, 'Damage'))));
+                el('th', { class: 'num sep' }, 'Lasts (s)'), el('th', { class: 'num' }, 'Attacks'), el('th', { class: 'num' }, 'Damage'))));
 
         const body = el('tbody', {});
         for (const r of results) {
@@ -2267,6 +3753,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
                     r.speed == null ? el('div', { class: 'note' }, r.mode === 'Cone' ? 'cone' : 'melee')
                         : el('div', { class: 'note' }, `${fmt(r.speed)} m/s`, r.maxRange !== Infinity ? el('br') : null, r.maxRange !== Infinity ? `reach ${fmt(r.maxRange, 0)} m` : null)),
                 el('td', { class: 'num sep' }, r.emptyBy ? fmt(r.timeUntilEmpty) : '—', el('div', { class: 'note' }, r.emptyBy ? `${r.emptyBy} runs out` : 'no cost')),
+                el('td', { class: 'num' }, r.emptyBy ? fmt(r.attacksPerBar, 0) : '∞', r.emptyBy && r.attacksPerTime > 1 ? el('div', { class: 'note' }, 'hits') : null),
                 el('td', { class: 'num' }, r.emptyBy ? fmt(r.damagePerBar, 0) : '∞')));
         }
         table.append(body);

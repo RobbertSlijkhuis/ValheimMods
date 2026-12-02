@@ -283,7 +283,9 @@ function readImbuementEntries() {
         }
         const def = m[3].trim();
         const option = (def.match(/options\.(\w+)/) || [])[1];
-        entries.push({ field: m[1], label: m[2], option, literal: option ? null : literal(def), condition });
+        // A ConfigEntry<int> is written as a whole number
+        const int = new RegExp(`ConfigEntry<int>\\s+${m[1]}\\b`).test(src);
+        entries.push({ field: m[1], label: m[2], option, literal: option ? null : literal(def), condition, int });
     }
     if (entries.length === 0) warn(file, 'no config entries found');
     return entries;
@@ -369,7 +371,7 @@ function readMod(mod, runeIds, optionDefaults, imbuementEntries) {
         }
         const value = e.option ? imbOptions[e.option] : e.literal;
         if (typeof value !== 'number') { warn(configFile, `imbuement entry ${e.field} has no number default`); continue; }
-        imbuement[e.field] = { label: e.label, value };
+        imbuement[e.field] = { label: e.label, value, int: e.int };
     }
 
     // The option blocks of the config: staffs, cone and secondary attacks
@@ -387,10 +389,14 @@ function readMod(mod, runeIds, optionDefaults, imbuementEntries) {
         const args = splitTopLevel(coneMatch[1]);
         const values = { ...optionDefaults.mainAttack, ...initializer(config, coneMatch.index + coneMatch[0].length - 1).values };
         const aoeVar = lastIdent(args[1]);
+        const coneName = strings[args[2]];
         cone = {
             eitrMultiplier: values.eitrMultiplier, burstInterval: values.burstInterval, damageMultiplier: values.damageMultiplier,
             conversion: conversions[aoeVar] || null,
+            // MainAttackConfigOptions: the section is the name without apostrophes
+            section: coneName ? coneName.replace(/'/g, '') : null,
         };
+        if (!coneName) warn(configFile, 'the name of the cone config was not found, it can not be applied to the game config');
         if (!definition.coneAttack) cone = null;
     }
 
@@ -431,16 +437,40 @@ function readMod(mod, runeIds, optionDefaults, imbuementEntries) {
             damageMultiplier: v.damageMultiplier ?? null,
             count: v.minToSpawn != null ? ((v.minToSpawn + (v.maxToSpawn ?? v.minToSpawn)) / 2) : 1,
             conversion: conversions[options.secondPrefabVar] || null,
+            // SecondaryAttackConfigOptions: the section is the name without apostrophes. Which entries exist depends on the options
+            section: typeof options.name === 'string' ? options.name.replace(/'/g, '') : null,
+            boundDamageMultiplier: v.damageMultiplier != null,
+            boundSpawnCount: v.minToSpawn != null,
         };
         if (m[1] === 'Rain' && rainDamage) { entry.damageTypes = rainDamage.types; entry.conversion = rainDamage.conversion; }
         secondaries[m[1]] = entry;
     }
 
-    // The extra config entries of Blood Magic (apparitions, Nova explosion, Soul Reaper, exhaustion): name = Config.Bind(..., "Label"), default
+    // The extra config entries of Blood Magic (apparitions, Nova explosion, Soul Reaper, exhaustion): name = Config.Bind(..., "Label"), default.
+    // The section is a string, a local string variable ("section") or the section of the secondary attack options bound in the same method
     const extras = {};
     for (const m of config.matchAll(/(\w+)\s*=\s*Config\.Bind\(new\s+ConfigDefinition\(([^,]+),\s*"([^"]+)"\),\s*(-?[\d.]+)[fF]?\s*,/g)) {
-        extras[m[1]] = { section: literal(m[2]) && typeof literal(m[2]) === 'string' ? literal(m[2]) : null, label: m[3], value: parseFloat(m[4]) };
+        const sectionExpr = m[2].trim();
+        const before = config.slice(0, m.index);
+        let section = null;
+        const asLiteral = literal(sectionExpr);
+        if (typeof asLiteral === 'string') section = asLiteral;
+        else if (sectionExpr === 'options.sectionName') {
+            const optionsMatch = [...before.matchAll(/new\s+SecondaryAttackConfigOptions\(([^)]*)\)/g)].pop();
+            const nameArg = optionsMatch && splitTopLevel(optionsMatch[1])[3];
+            section = nameArg ? (strings[nameArg] ?? null) : null;
+        } else {
+            const local = [...before.matchAll(new RegExp(`string\\s+${sectionExpr}\\s*=\\s*"([^"]+)"`, 'g'))].pop();
+            section = local ? local[1] : null;
+        }
+        const isInt = new RegExp(`ConfigEntry<int>\\s+${m[1]}\\b`).test(config);
+        extras[m[1]] = { section: section?.replace(/'/g, '') ?? null, label: m[3], value: parseFloat(m[4]), int: isInt };
+        if (!section) warn(configFile, `the section of ${m[1]} was not found, it can not be applied to the game config`);
     }
+
+    // Where each editable value of the page is in the game config: path -> [{ section, key, int }] (a value can set more than one entry)
+    const configTargets = {};
+    const addTarget = (path, section, key, int = false) => (configTargets[path] ||= []).push({ section, key, int });
 
     // The weapons, in the order of AddStaff
     const weapons = [];
@@ -467,12 +497,62 @@ function readMod(mod, runeIds, optionDefaults, imbuementEntries) {
             stats: { ...weaponStats(options.values, prefab, configFile, configVar), projectileGravity },
             apparitionMultiplier: extras[`${configVar}ApparitionDamageMultiplier`]?.value ?? null,
         });
+
+        // The game config entries of the weapon's editable values, only for the options the mod binds (StaffConfig.GenerateConfig).
+        // The paths are the paths of the editable values on the page (FIELDS in index.html)
+        const id = asset || prefabVar;
+        const section = typeof options.name === 'string' ? options.name.replace(/'/g, '') : null;
+        const has = key => typeof options.values[key] === 'number';
+        if (section) {
+            for (const t of DAMAGE_KEYS) {
+                const cap = t.charAt(0).toUpperCase() + t.slice(1);
+                if (has('damage' + cap)) addTarget(`${mod.key}/${id}/damages/${t}`, section, `Attack damage ${t}`);
+                if (has('damage' + cap + 'PerLevel')) addTarget(`${mod.key}/${id}/perLevel/${t}`, section, `Attack damage ${t} per level`);
+            }
+            if (has('useEitr')) addTarget(`${mod.key}/${id}/eitr`, section, 'Attack eitr cost', true);
+            if (has('attackStamina')) addTarget(`${mod.key}/${id}/stamina`, section, 'Attack stamina cost', true);
+            if (has('projectileBurst')) addTarget(`${mod.key}/${id}/burstInterval`, section, 'Projectile burst');
+            if (has('projectileVelocity')) addTarget(`${mod.key}/${id}/projectileVelocity`, section, 'Projectile velocity');
+        }
+        const apparition = extras[`${configVar}ApparitionDamageMultiplier`];
+        if (apparition?.section) addTarget(`${mod.key}/${id}/apparitionMultiplier`, apparition.section, apparition.label, apparition.int);
     }
     if (weapons.length === 0) warn(mainFile, 'no AddStaff calls found');
+
+    // The rune values, the cone, the secondary attacks and the Soul Reaper entries
+    for (const [field, e] of Object.entries(imbuement)) addTarget(`${mod.key}/imbuement/${field}`, imbOptions.sectionName, e.label, e.int);
+    if (cone?.section) {
+        addTarget(`${mod.key}/cone/damageMultiplier`, cone.section, 'Damage multiplier');
+        addTarget(`${mod.key}/cone/burstInterval`, cone.section, 'Burst interval');
+        addTarget(`${mod.key}/cone/eitrMultiplier`, cone.section, 'Eitr cost multiplier');
+    }
+    for (const [rune, s] of Object.entries(secondaries)) {
+        if (!s.section) continue;
+        addTarget(`${mod.key}/secondary/${rune}/cooldown`, s.section, 'Secondary attack cooldown');
+        if (s.eitrMultiplier != null) addTarget(`${mod.key}/secondary/${rune}/eitrMultiplier`, s.section, 'Eitr cost multiplier');
+        else addTarget(`${mod.key}/secondary/${rune}/useEitr`, s.section, 'Secondary attack eitr cost', true);
+        if (s.boundDamageMultiplier) addTarget(`${mod.key}/secondary/${rune}/damageMultiplier`, s.section, 'Damage multiplier');
+        if (s.boundSpawnCount) {
+            addTarget(`${mod.key}/secondary/${rune}/count`, s.section, 'Minimum to spawn', true);
+            addTarget(`${mod.key}/secondary/${rune}/count`, s.section, 'Maximum to spawn', true);
+        }
+    }
+    if (mod.key === 'BloodMagic') {
+        for (const name of ['maxApparitions', 'maxApparitionsPerQuality', 'exhaustionPerApparition', 'exhaustionMax', 'novaDamageMultiplier']) {
+            const e = extras[name];
+            if (e?.section) addTarget(`${mod.key}/soulReaper/${name}`, e.section, e.label, e.int);
+        }
+    }
+
+    const pluginGuid = (main.match(/PluginGUID\s*=\s*"([^"]+)"/) || [])[1];
+    if (!pluginGuid) warn(mainFile, 'no PluginGUID found, the config file name is not known');
 
     const bm = name => extras[name]?.value ?? null;
     return {
         key: mod.key, label: mod.label,
+        // The game config file of the mod (BepInEx names it after the plugin GUID) and where each editable value is in it
+        configFile: pluginGuid ? `${pluginGuid}.cfg` : null,
+        configTargets,
         physicalDamageType, allowedRunes: allowed, runeNames, mainAttackAnimations, cone, secondaries, imbuement,
         soulReaper: mod.key === 'BloodMagic' ? {
             maxApparitions: bm('maxApparitions'), maxApparitionsPerQuality: bm('maxApparitionsPerQuality'),
