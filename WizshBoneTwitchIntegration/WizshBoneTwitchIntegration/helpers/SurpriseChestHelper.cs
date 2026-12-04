@@ -8,7 +8,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 {
     internal class SurpriseChestHelper
     {
-        public static void SpawnSupriseChest(GameObject prefab, SurpriseChestData chestData, CustomRewardEvent customRewardEvent)
+        public static void SpawnSupriseChest(GameObject prefab, SurpriseChestData chestData, CustomRewardEvent customRewardEvent, bool ignoreWard)
         {
             Transform transform = Player.m_localPlayer.transform;
 
@@ -24,7 +24,100 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             GameObject chest = ZNetViewHelper.Instantiate(prefab, spawnPosition, spawnRotation);
             TwitchSurpriseChest surpriseChest = chest.GetComponent<TwitchSurpriseChest>();
-            surpriseChest.Init(chestData, customRewardEvent);
+            surpriseChest.Init(RollLoot(chestData), customRewardEvent, ignoreWard);
+        }
+
+        /// <summary>
+        /// The chest's own copy of its settings, with the loot already picked: <c>items</c> holds exactly what will
+        /// come out, in order, and <c>random</c> is off. Picked when the chest spawns, so reloading can't change it and
+        /// the chest works for players without the redeem. The redeem's own data is never touched.
+        /// </summary>
+        public static SurpriseChestData RollLoot(SurpriseChestData chestData)
+        {
+            SurpriseChestData rolled = chestData.DeepClone<SurpriseChestData>();
+
+            rolled.items = rolled.items == null
+                ? new List<SurpriseChestSpawnData>()
+                : PickLoot(GetEligibleItems(rolled.items), rolled.random, rolled.amount);
+            rolled.random = false;
+
+            return rolled;
+        }
+
+        /// <summary>
+        /// Decides what comes out of the chest: <paramref name="amount"/> weighted picks when random is on, otherwise
+        /// every eligible entry once. A creature entry is taken out of the eligible list once its Max
+        /// spawned limit is reached - by the creatures already alive near the player plus the creatures
+        /// earlier picks of this same draw will spawn (they don't exist yet, as spawning is delayed).
+        /// Item entries have no limit. Entries that would spawn nothing (creature amount or item stack of 0)
+        /// are never picked. With random on, the draw stops early if nothing eligible is left.
+        /// </summary>
+        private static List<SurpriseChestSpawnData> PickLoot(List<SurpriseChestSpawnData> eligibleItems, bool random, int amount)
+        {
+            List<SurpriseChestSpawnData> picks = new List<SurpriseChestSpawnData>();
+            LootDraw draw = new LootDraw();
+
+            if (!random)
+            {
+                foreach (SurpriseChestSpawnData entry in eligibleItems)
+                {
+                    if (!draw.IsSpawnable(entry))
+                        continue;
+
+                    picks.Add(entry);
+                    draw.AddPlanned(entry);
+                }
+
+                return picks;
+            }
+
+            List<SurpriseChestSpawnData> pool = new List<SurpriseChestSpawnData>(eligibleItems);
+
+            for (int i = 0; i < amount; i++)
+            {
+                pool.RemoveAll(entry => !draw.IsSpawnable(entry));
+
+                if (pool.Count == 0)
+                    break;
+
+                SurpriseChestSpawnData pick = PickWeighted(pool);
+                picks.Add(pick);
+                draw.AddPlanned(pick);
+            }
+
+            return picks;
+        }
+
+        /// <summary>
+        /// Picks one entry with probability proportional to its <see cref="SurpriseChestSpawnData.weight"/>
+        /// (weights &lt;= 0 are never picked). Falls back to a uniform pick if every weight is 0, so a
+        /// misconfigured chest still spawns something instead of nothing.
+        /// </summary>
+        private static SurpriseChestSpawnData PickWeighted(List<SurpriseChestSpawnData> candidates)
+        {
+            float total = 0f;
+            foreach (SurpriseChestSpawnData candidate in candidates)
+                total += Mathf.Max(0f, candidate.weight);
+
+            if (total <= 0f)
+                return candidates[Random.Range(0, candidates.Count)];
+
+            float roll = Random.value * total;
+            SurpriseChestSpawnData lastPickable = null;
+
+            foreach (SurpriseChestSpawnData candidate in candidates)
+            {
+                if (candidate.weight <= 0f)
+                    continue;
+
+                lastPickable = candidate;
+                roll -= candidate.weight;
+                if (roll < 0f)
+                    return candidate;
+            }
+
+            // Float rounding can leave the roll just above zero after the last entry.
+            return lastPickable;
         }
 
         /// <summary>

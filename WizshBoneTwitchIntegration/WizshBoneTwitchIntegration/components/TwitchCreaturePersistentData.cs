@@ -1,54 +1,86 @@
 ﻿using System;
 using System.Collections;
-using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Components
 {
+    /// <summary>
+    /// A creature from a redeem carries its own settings in its ZDO (the CreatureData it spawned with, as YAML), so it
+    /// is the same for everyone with the mod, also without the redeem. What changes after spawning has its own key.
+    /// A manual claim (no redeem behind it) also lives here, in its own keys (see ClaimData).
+    /// </summary>
     internal class TwitchCreaturePersistentData : MonoBehaviour
     {
+        private static readonly int s_dataHash         = "WBTI_Creature_Data".GetStableHashCode();
+        private static readonly int s_redeemerNameHash = "WBTI_Creature_RedeemerName".GetStableHashCode();
+        private static readonly int s_redeemTitleHash  = "WBTI_Creature_RedeemTitle".GetStableHashCode();
+        private static readonly int s_ignoreWardHash   = "WBTI_Creature_IgnoreWard".GetStableHashCode();
+        private static readonly int s_maxHealthHash    = "WBTI_Creature_MaxHealth".GetStableHashCode();
+        private static readonly int s_damageMultiplierHash = "WBTI_Creature_DamageMultiplier".GetStableHashCode();
+
+        // Creatures and manual claims saved before they had their own keys. Only read, to migrate them; ClaimData reads
+        // the claims and empties it when it moves one.
+        private static readonly int s_creatureDataHash = "CreatureData_WBTI".GetStableHashCode();
+        // The parts of the old text when the title has no '|' in it.
+        private const int OldDataParts = 6;
+
+        private const float MigrationRetryInterval = 2f;
+
+        private const string SetFollowRpc = "WBTI_Creature_SetFollow";
+
         private ZNetView m_netView;
-        // Shared with TwitchBasePersistentData's claim watcher, which compares this field for changes.
-        internal static readonly int s_creatureDataHash = "CreatureData_WBTI".GetStableHashCode();
+
+        // This creature's own copy of the settings it spawned with. Null for a manual claim, and for an old creature
+        // whose redeem this client doesn't have.
+        private CreatureData m_creatureData;
+
+        // Saved before creatures carried their own settings, and not migrated yet (see MigrateOldCreature).
+        private bool m_isOldCreature;
+
+        // Set up from what the ZDO holds, not spawned by this client just now (see RestoreMaxHealth).
+        private bool m_loadedFromZdo;
 
         private string m_redeemerName;
 
-        // Manual claims only: the name the claim currently shows, incl. the "[n]" suffix. Computed and
-        // written solely by the Twitch-logged-in client (see TwitchCreatureClaim.SetDisplayIndex) - the
-        // suffix depends on which of an owner's claims are loaded, so other clients must read it, not
-        // recompute it. Empty until that client has numbered the claim.
-        private string m_claimDisplayName = "";
+        // Manual claims only. The shown name (with the "[n]" suffix) is computed and written solely by the managing
+        // streamer's client (see TwitchCreatureClaim.SetDisplayIndex): the suffix depends on which of the viewer's
+        // claims are loaded, so other clients read it. The channel is the Twitch ID of that streamer, the only one
+        // whose client runs the expiry and numbers it; empty for a "claim:" rename until a streamer's client adopts it.
+        private ClaimData m_claim = new ClaimData();
 
-        // Manual claims only: the Twitch channel (lowercased) of the streamer who manages this claim -
-        // the only one whose client runs its expiry and numbers it. Empty for a "claim:" rename (made
-        // by any player), until a streamer's client adopts it for numbering. See TwitchCreatureClaim.
-        private string m_claimChannel = "";
+        // Still in the old text, to be moved to the claim's own keys by the owner (see ConvertOldClaim).
+        private bool m_isOldClaim;
 
-        // Manual claims only: set for a "claim:" rename, which never expires. Defaults to true when the
-        // field is missing - claims saved before it existed were only persisted while permanent.
-        private bool m_claimPermanent = true;
+        public string ClaimChannel => m_claim.channelId;
 
-        public string ClaimChannel => m_claimChannel;
-        private string m_redeemTitle;
-        private string m_savedPrefabName;
+        // Empty for a manual claim, and for a component that was just added and has no data yet.
+        private string m_redeemTitle = "";
 
-        // Non-empty only for a creature summoned by another creature's own vanilla SpawnAbility
-        // (e.g. a Warlock/Oozer/Gjall's reinforcements - see CreatureHelper.ApplyInheritedScaling).
-        // m_savedPrefabName stays the *parent's* lookup prefab (the one that actually resolves in
-        // the redeem's creature list); this holds the child's own real prefab, used to clone the
-        // resolved entry and override just its prefabName before applying.
-        private string m_actualPrefabName = "";
-
-        private string m_colorOverride;
-        private string m_emissionColorOverride;
-        private bool m_forceColorOverride;
         public bool m_ignoreWard;
-        public bool m_isFollowing;
         public bool m_allowDamageStructures = true;
-        public float m_damageScale = 0;
-        public float m_healthScale = 0;
+
+        // The "same faction" setting of the streamer when the creature spawned.
+        private bool m_sameFaction;
+
+        // The general settings this creature spawned with. One that has none saved uses this client's own.
+        public SpawnerSettings Spawner => SpawnerSettings.Read(m_netView != null ? m_netView.GetZDO() : null) ?? SpawnerSettings.Local();
+
+        // Fixed at spawn, like the max health. Only calculated here for a creature that has none saved.
+        public float DamageMultiplier
+        {
+            get
+            {
+                ZDO zdo = m_netView != null ? m_netView.GetZDO() : null;
+
+                if (zdo != null && zdo.GetFloat(s_damageMultiplierHash, out float saved))
+                    return saved;
+
+                return CalculateMultiplier(Spawner.GetDamageScale(m_creatureData?.damageScale ?? 0f));
+            }
+        }
 
         // The prefab's native root scale, read in Awake for every instance (including claimed wild
         // creatures that never run ApplyVariables) so attack/ragdoll scaling is always relative to it.
@@ -69,18 +101,23 @@ namespace WizshBoneTwitchIntegration.Components
         // the gap instead of stopping ~3m out like a normal followed creature.
         public bool WantsToCloseDistance;
 
+        // Read only: shared by everything that uses this creature's settings. Clone it before changing anything.
+        public CreatureData Settings => m_creatureData;
         public string RedeemerName => m_redeemerName;
         public string RedeemTitle => m_redeemTitle;
 
         // The id of the redeem that spawned this creature, kept on the base data (shared with the other persistent components).
         public string RedeemId => gameObject.GetComponent<TwitchBasePersistentData>()?.RedeemId;
 
-        // A claim made by hand (no redeem behind it) has neither a title nor an id.
-        private bool IsManualClaim => m_redeemTitle == "" && string.IsNullOrEmpty(RedeemId);
-        public string SavedPrefabName => m_savedPrefabName;
-        public string ColorOverride => m_colorOverride;
-        public string EmissionColorOverride => m_emissionColorOverride;
-        public bool ForceColorOverride => m_forceColorOverride;
+        // A claim made by hand (no redeem behind it) has no creature settings, title or id. Needs a valid m_netView.
+        private bool IsManualClaim => m_netView.GetZDO().GetString(s_dataHash, "") == "" && m_redeemTitle == "" && string.IsNullOrEmpty(RedeemId);
+
+        // Not a creature that was only claimed or renamed by hand.
+        public bool IsFromRedeem => m_netView != null && m_netView.IsValid() && !IsManualClaim;
+
+        public string ColorOverride => m_creatureData?.color;
+        public string EmissionColorOverride => m_creatureData?.emissionColor;
+        public bool ForceColorOverride => m_creatureData?.forceColor ?? false;
 
         public void Awake()
         {
@@ -92,134 +129,279 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_netView == null || !m_netView.IsValid())
                     return;
 
-                string creatureStringData = m_netView.GetZDO().GetString(s_creatureDataHash, "");
+                // This component can be removed and added again (a released claim), and registering twice throws.
+                m_netView.Unregister(SetFollowRpc);
+                m_netView.Register<string, bool>(SetFollowRpc, RPC_SetFollow);
 
-                if (creatureStringData == "")
+                ZDO zdo = m_netView.GetZDO();
+
+                if (zdo.GetString(s_dataHash, "") != "")
+                {
+                    LoadCreatureData(zdo);
+                    return;
+                }
+
+                ClaimData claim = ClaimData.Read(zdo);
+
+                if (claim.IsClaimed)
+                {
+                    LoadClaim(claim);
+                    m_isOldClaim = ClaimData.IsInOldText(zdo);
+                    return;
+                }
+
+                string oldData = zdo.GetString(s_creatureDataHash, "");
+
+                // Just added to a creature that is being spawned or claimed; SetData, SetInherited or SetClaim follows.
+                if (oldData == "")
                     return;
 
-                string[] data = creatureStringData.Split('|');
-                m_redeemerName     = data[0];
-                m_redeemTitle      = data[1];
-                m_savedPrefabName  = data[2];
-                m_ignoreWard       = bool.Parse(data[3]);
-                m_isFollowing      = data.Length > 4 && bool.Parse(data[4]);
-                m_actualPrefabName = data.Length > 5 ? data[5] : "";
-                m_claimDisplayName = data.Length > 6 ? data[6] : "";
-                m_claimChannel     = data.Length > 7 ? data[7] : "";
-                m_claimPermanent   = data.Length <= 8 || bool.Parse(data[8]);
+                if (!TryReadOldData(oldData, out string savedPrefabName, out string actualPrefabName))
+                    return;
 
                 TwitchCreatureClaim creatureClaim = gameObject.AddComponent<TwitchCreatureClaim>();
 
-                if (IsManualClaim)
-                {
-                    // This is the rehydration path for a manual claim, which can be on an AnimalAI
-                    // creature (e.g. Deer) with no Humanoid component. ReInit applies the display name
-                    // itself (numbered locally on the Twitch-logged-in client, read from the stored
-                    // m_claimDisplayName everywhere else) - do not also set Character.m_name here, it
-                    // would clobber a just-applied [n] suffix back to the plain name whenever this
-                    // happens to be the last of its owner's simultaneously-loaded manual claims to rehydrate.
-                    creatureClaim.ReInit(m_redeemerName, isSpawn: false, displayName: m_claimDisplayName, permanent: m_claimPermanent);
+                m_isOldCreature = true;
+
+                CreatureData oldCreatureData = FindOldCreatureData(savedPrefabName, actualPrefabName);
+
+                if (oldCreatureData == null)
                     return;
-                }
 
-                TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
-                RedeemData redeem = RedeemHelper.FindRedeem(baseData?.RedeemId, m_redeemTitle);
+                m_creatureData = oldCreatureData.DeepClone<CreatureData>();
+                m_sameFaction = ProfileSettingsHelper.Current.creaturesSameFaction;
 
-                if (redeem == null)
-                {
-                    Jotunn.Logger.LogError($"Could not find redeem '{m_redeemTitle}' in TwitchCreaturePersistentData, skipping setup.");
-                    return;
-                }
-
-                // A creature saved before ids were stored gets its id written now (by its owner).
-                baseData?.SetRedeemId(redeem.id);
-
-                if (m_savedPrefabName == "")
-                {
-                    // SpawnAbility redeems (e.g. biome-prefab showers like "Roots on the line!") use a
-                    // placeholder CreatureData with no prefabName, so there's nothing to look up or reapply.
-                    creatureClaim.ReInit(m_redeemerName, isSpawn: true);
-                    return;
-                }
-
-                CreatureData lookupData = RedeemHelper.FindRedeemCreatureData(redeem, m_savedPrefabName);
-
-                if (lookupData == null)
-                {
-                    Jotunn.Logger.LogError($"Could not find creature '{m_savedPrefabName}' in redeem '{m_redeemTitle}'");
-                    return;
-                }
-
-                // A non-empty m_actualPrefabName means this instance is a creature summoned by
-                // another creature's own SpawnAbility (see CreatureHelper.ApplyInheritedScaling) -
-                // m_savedPrefabName is the parent's own lookup prefab (the one that resolves in the
-                // redeem's list above), not this instance's actual prefab. Clone the resolved entry
-                // for the child (own prefab identity, natural size) before applying.
-                CreatureData creatureData = m_actualPrefabName != ""
-                    ? CreatureHelper.CloneForChild(lookupData, m_actualPrefabName)
-                    : lookupData;
-
-                creatureClaim.ReInit(m_redeemerName, isSpawn: true, creatureData);
-                ApplyCreatureData(creatureData);
+                creatureClaim.ReInit(m_redeemerName, isSpawn: true, m_creatureData);
+                ApplyCreatureData();
             }
             catch (System.Exception e)
             {
                 Jotunn.Logger.LogError($"Error in TwitchCreaturePersistentData: {e}");
-                Jotunn.Logger.LogError($"{m_redeemerName}, {m_redeemTitle}, {m_savedPrefabName}");
+                Jotunn.Logger.LogError($"{m_redeemerName}, {m_redeemTitle}");
             }
         }
 
-        // Shared "apply a resolved CreatureData" tail - used by Awake()'s rehydration (direct redeem
-        // spawns and inherited summon-children alike) and by SetInherited (the owner's own client,
-        // applying immediately rather than waiting for its own Awake()/ZDO round-trip).
-        private void ApplyCreatureData(CreatureData creatureData)
+        // Sets this client's copy up from the creature's own settings in the ZDO; no redeem needed.
+        private void LoadCreatureData(ZDO zdo)
         {
-            m_colorOverride = creatureData.color;
-            m_emissionColorOverride = creatureData.emissionColor;
-            m_forceColorOverride = creatureData.forceColor;
+            m_loadedFromZdo = true;
+            m_redeemerName = zdo.GetString(s_redeemerNameHash, "");
+            m_redeemTitle = zdo.GetString(s_redeemTitleHash, "");
+            m_ignoreWard = zdo.GetBool(s_ignoreWardHash, false);
+            m_sameFaction = SpawnerSettings.ReadSameFaction(zdo);
 
-            ApplyVariables(creatureData);
-            ApplyHumanoid(m_redeemerName, creatureData);
-            ApplyMonsterAI(creatureData);
-            ApplyAllowDrops(creatureData);
-            ApplyTameable(creatureData);
-            CreatureGearHelper.Apply(gameObject.GetComponent<Humanoid>(), creatureData);
+            m_creatureData = DataYamlHelper.FromYaml<CreatureData>(zdo.GetString(s_dataHash, ""));
+
+            // ReInit before applying: it captures the species name, which ApplyHumanoid can replace.
+            TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
+            creatureClaim.ReInit(m_redeemerName, isSpawn: true, m_creatureData);
+
+            if (m_creatureData != null)
+                ApplyCreatureData();
         }
 
-        // Called once by CreatureHelper.ApplyInheritedScaling, on the owning client, right after a
-        // creature summoned by another creature's own SpawnAbility is instantiated (a Warlock/Oozer/
-        // Gjall's reinforcements). redeemerName/redeemTitle/lookupPrefabName come from the summoning
-        // creature's own TwitchCreaturePersistentData; resolvedChildCreatureData is the parent's
-        // resolved CreatureData already cloned with prefabName overridden to this child's own prefab.
-        public void SetInherited(string redeemerName, string redeemTitle, string redeemId, string lookupPrefabName, CreatureData resolvedChildCreatureData)
+        // Written once, by the owner: the spawner, or whoever migrates an old creature.
+        private void WriteCreatureData(SpawnerSettings spawner)
         {
-            m_redeemerName     = redeemerName;
-            m_redeemTitle      = redeemTitle;
-            m_savedPrefabName  = lookupPrefabName;
-            m_actualPrefabName = resolvedChildCreatureData.prefabName;
-            m_ignoreWard       = false;
-            m_isFollowing      = false;
+            if (!m_netView.IsOwner())
+                return;
 
-            WriteZDO();
+            ZDO zdo = m_netView.GetZDO();
+
+            zdo.Set(s_redeemerNameHash, m_redeemerName ?? "");
+            zdo.Set(s_redeemTitleHash, m_redeemTitle ?? "");
+            zdo.Set(s_ignoreWardHash, m_ignoreWard);
+            spawner.Write(zdo);
+            zdo.Set(s_damageMultiplierHash, CalculateMultiplier(spawner.GetDamageScale(m_creatureData.damageScale)));
+            zdo.Set(s_dataHash, DataYamlHelper.ToYaml(m_creatureData));
+        }
+
+        // Sets this client's copy of a manual claim up. ReInit applies the shown name itself (numbered on the managing
+        // streamer's client, read from the claim everywhere else); don't set Character.m_name here, it would undo a
+        // just-applied "[n]" suffix. Can be on an AnimalAI creature (e.g. Deer) with no Humanoid component.
+        private void LoadClaim(ClaimData claim)
+        {
+            m_claim = claim;
+            m_redeemerName = claim.userName;
+
+            TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
+            creatureClaim.ReInit(claim.userName, isSpawn: false, displayName: claim.displayName, permanent: claim.permanent);
+        }
+
+        // The text of a creature saved by the released 1.0.0 to 1.0.2: "viewer|title|prefab|ignoreWard|following|summonedPrefab".
+        // A title with a '|' in it was cut into several parts, so the title is everything between the viewer and the last
+        // four parts. Claims in this text are read by ClaimData. False for a text in any other format.
+        private bool TryReadOldData(string text, out string savedPrefabName, out string actualPrefabName)
+        {
+            string[] data = text.Split('|');
+            int last = data.Length - 1;
+
+            savedPrefabName = "";
+            actualPrefabName = "";
+
+            if (data.Length < OldDataParts || !bool.TryParse(data[last - 2], out bool ignoreWard))
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not read the old data of creature '{gameObject.name}', skipping its settings.");
+                return false;
+            }
+
+            m_redeemerName   = data[0];
+            m_redeemTitle    = string.Join("|", data, 1, data.Length - OldDataParts + 1);
+            savedPrefabName  = data[last - 3];
+            m_ignoreWard     = ignoreWard;
+            // data[last - 1] said whether it was following, which the game's own "follow" field does now.
+            actualPrefabName = data[last];
+            return true;
+        }
+
+        // The settings an old creature has in this client's redeems, null when it doesn't have them.
+        private CreatureData FindOldCreatureData(string savedPrefabName, string actualPrefabName)
+        {
+            // A redeem shower has no settings for its creatures, they all spawn with the defaults.
+            if (savedPrefabName == "")
+                return new CreatureData();
+
+            TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
+            RedeemData redeem = RedeemHelper.FindRedeem(baseData?.RedeemId, m_redeemTitle);
+
+            if (redeem == null)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not find redeem '{m_redeemTitle}' of an old creature, skipping its settings.");
+                return null;
+            }
+
+            // A creature saved before ids were stored gets its id written now (by its owner).
+            baseData?.SetRedeemId(redeem.id);
+
+            CreatureData found = RedeemHelper.FindRedeemCreatureData(redeem, savedPrefabName);
+
+            if (found == null)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not find creature '{savedPrefabName}' in redeem '{m_redeemTitle}', skipping its settings.");
+                return null;
+            }
+
+            // Summoned by another creature: savedPrefabName is the summoner's, actualPrefabName this creature's own.
+            return actualPrefabName != "" ? CreatureHelper.CloneForChild(found, actualPrefabName) : found;
+        }
+
+        // Repeats until the ZDO holds the settings of this old creature: written here once this client owns it and has
+        // the redeem, or by another owner meanwhile. A client without the redeem sets its copy up as soon as they are there.
+        private void MigrateOldCreature()
+        {
+            try
+            {
+                if (m_netView == null || !m_netView.IsValid())
+                    return;
+
+                ZDO zdo = m_netView.GetZDO();
+
+                if (zdo.GetString(s_dataHash, "") != "")
+                {
+                    CancelInvoke(nameof(MigrateOldCreature));
+
+                    if (m_creatureData == null)
+                    {
+                        LoadCreatureData(zdo);
+                        Recolor();
+                    }
+
+                    return;
+                }
+
+                if (m_creatureData == null || !m_netView.IsOwner())
+                    return;
+
+                CancelInvoke(nameof(MigrateOldCreature));
+
+                // The general settings it spawned with were never saved, so it gets those of whoever migrates it.
+                WriteCreatureData(SpawnerSettings.Local());
+                ApplySpawnStats();
+
+                // Older creatures can miss this marker, and a "claim:" rename on one would be saved as a manual claim.
+                gameObject.GetComponent<TwitchBasePersistentData>()?.MarkRedeemSpawn();
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchCreaturePersistentData.MigrateOldCreature failed: " + e);
+            }
+        }
+
+        // Repeats until the claim is in its own keys: moved here once this client owns the creature, or by another owner
+        // (or a release) meanwhile. Reading gives the same claim before and after, so nothing changes for anyone.
+        private void ConvertOldClaim()
+        {
+            try
+            {
+                if (m_netView == null || !m_netView.IsValid())
+                    return;
+
+                ZDO zdo = m_netView.GetZDO();
+
+                if (ClaimData.IsInOldText(zdo))
+                {
+                    if (!m_netView.IsOwner())
+                        return;
+
+                    ClaimData.Read(zdo).Write(zdo);
+                }
+
+                CancelInvoke(nameof(ConvertOldClaim));
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchCreaturePersistentData.ConvertOldClaim failed: " + e);
+            }
+        }
+
+        // Runs once per instance: ApplyVariables multiplies the creature's speeds.
+        private void ApplyCreatureData()
+        {
+            ApplyVariables(m_creatureData);
+            ApplyHumanoid(m_redeemerName, m_creatureData);
+            ApplyMonsterAI(m_creatureData);
+            ApplyAllowDrops(m_creatureData);
+            ApplyTameable(m_creatureData);
+            CreatureGearHelper.Apply(gameObject.GetComponent<Humanoid>(), m_creatureData);
+        }
+
+        // Called once by CreatureHelper.ApplyInheritedScaling, on the owning client, right after a creature summoned by
+        // another creature's own SpawnAbility is instantiated (a Warlock/Oozer/Gjall's reinforcements). Everything comes
+        // from the summoner; childCreatureData is its settings under this child's own prefab.
+        public void SetInherited(string redeemerName, string redeemTitle, string redeemId, bool ignoreWard, SpawnerSettings spawner, CreatureData childCreatureData)
+        {
+            m_creatureData = childCreatureData.DeepClone<CreatureData>();
+            m_redeemerName = redeemerName;
+            m_redeemTitle  = redeemTitle;
+            m_ignoreWard   = ignoreWard;
+            m_sameFaction  = spawner.sameFaction;
+
+            WriteCreatureData(spawner);
 
             TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
             baseData?.SetFlag(PersistentComponentFlags.Creature, true);
             baseData?.SetRedeemId(redeemId);
 
             TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
-            creatureClaim.ReInit(m_redeemerName, isSpawn: true, resolvedChildCreatureData);
+            creatureClaim.ReInit(m_redeemerName, isSpawn: true, m_creatureData);
 
-            ApplyCreatureData(resolvedChildCreatureData);
+            ApplyCreatureData();
+            ApplySpawnStats();
         }
 
         public void Start()
         {
             try
             {
-                if (m_redeemerName != null && RecolorHelper.CanRecolorPetRock(m_redeemerName, gameObject))
-                    RecolorHelper.RecolorPetRock(m_redeemerName, gameObject);
-                else if (m_redeemerName != null && RecolorHelper.CanRecolorCreature(m_redeemerName, gameObject.name, m_colorOverride, m_emissionColorOverride))
-                    RecolorHelper.RecolorCreature(m_redeemerName, gameObject, m_colorOverride, m_forceColorOverride, m_emissionColorOverride);
+                DisableUnsummon();
+                Recolor();
+                RestoreMaxHealth();
+
+                if (m_isOldCreature)
+                    InvokeRepeating(nameof(MigrateOldCreature), 0f, MigrationRetryInterval);
+
+                if (m_isOldClaim)
+                    InvokeRepeating(nameof(ConvertOldClaim), 0f, MigrationRetryInterval);
             }
             catch (Exception e)
             {
@@ -227,44 +409,128 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        // claimChannel / claimPermanent only apply to a manual claim (no creatureData) - see the fields.
-        public void SetData(string name, CreatureData creatureData = null, string redeemTitle = "", bool ignoreWard = false, string claimChannel = "", bool claimPermanent = false, string redeemId = "")
+        // The game removes some summons when the player they follow is offline or too far away. Never a creature from a
+        // redeem. For the third rule, the staff limit, see UnsummonMaxInstances_Transpiler.
+        private void DisableUnsummon()
         {
-            m_redeemerName    = name;
-            m_redeemTitle     = redeemTitle;
-            m_ignoreWard      = ignoreWard;
-            m_claimDisplayName = "";
-            m_claimChannel    = claimChannel;
-            m_claimPermanent  = claimPermanent;
-            m_savedPrefabName = creatureData?.prefabName ?? "";
-            m_colorOverride   = creatureData?.color;
-            m_emissionColorOverride = creatureData?.emissionColor;
-            m_forceColorOverride = creatureData?.forceColor ?? false;
+            Tameable tameable = gameObject.GetComponent<Tameable>();
 
-            // isFollowing defaults to commandable for new spawns
-            m_isFollowing = creatureData?.commandable ?? false;
+            if (tameable == null || !IsFromRedeem)
+                return;
 
-            WriteZDO();
+            tameable.m_unsummonDistance = 0f;
+            tameable.m_unsummonOnOwnerLogoutSeconds = 0f;
+        }
+
+        private void Recolor()
+        {
+            if (m_redeemerName == null)
+                return;
+
+            if (RecolorHelper.CanRecolorPetRock(m_redeemerName, gameObject))
+                RecolorHelper.RecolorPetRock(m_redeemerName, gameObject);
+            else if (RecolorHelper.CanRecolorCreature(m_redeemerName, gameObject.name, ColorOverride, EmissionColorOverride))
+                RecolorHelper.RecolorCreature(m_redeemerName, gameObject, ColorOverride, ForceColorOverride, EmissionColorOverride);
+        }
+
+        // Character.Awake resets the max health of a creature that is at full health to prefab health * level when its
+        // owner loads it, which drops a custom max health and the scaling. It has run by now, so put the saved one back.
+        private void RestoreMaxHealth()
+        {
+            if (!m_loadedFromZdo || m_netView == null || !m_netView.IsValid() || !m_netView.IsOwner())
+                return;
+
+            Character character = gameObject.GetComponent<Character>();
+            float savedMaxHealth = m_netView.GetZDO().GetFloat(s_maxHealthHash, 0f);
+
+            if (character == null || savedMaxHealth <= 0f || Mathf.Approximately(character.GetMaxHealth(), savedMaxHealth))
+                return;
+
+            // Full against the reset max health, or still holding the full health from before the reset.
+            float health = character.GetHealth();
+            bool wasFull = health >= character.GetMaxHealth() || Mathf.Approximately(health, savedMaxHealth);
+
+            SetMaxHealth(character, savedMaxHealth, wasFull ? savedMaxHealth : Mathf.Min(health, savedMaxHealth));
+        }
+
+        private float CalculateMaxHealth(Character character)
+        {
+            float maxHealth = m_creatureData.maxHealth > 0 ? m_creatureData.maxHealth : character.GetMaxHealthBase() * character.GetLevel();
+
+            return maxHealth * CalculateMultiplier(Spawner.GetHealthScale(m_creatureData.healthScale));
+        }
+
+        // The health or damage multiplier for the bosses defeated right now. A scale of 0 means not scaled.
+        private float CalculateMultiplier(float scale)
+        {
+            if (scale == 0)
+                return 1f;
+
+            ValheimCreature valheimCreature = CreatureHelper.GetValheimCreature(gameObject.name);
+
+            if (valheimCreature == null)
+            {
+                Jotunn.Logger.LogWarning($"No ValheimCreature entry found for {gameObject.name}, skipping scaling.");
+                return 1f;
+            }
+
+            return CreatureHelper.CalculateScale(ProgressionHelper.GetPlayerTier(), valheimCreature.tier, scale);
+        }
+
+        // Only as the owner. Our own key keeps the max health too, so a reset by Character.Awake can be recognised.
+        private void SetMaxHealth(Character character, float maxHealth, float health)
+        {
+            ZDO zdo = m_netView.GetZDO();
+
+            character.SetMaxHealth(maxHealth);
+            character.SetHealth(health);
+
+            // SetHealth skips a value equal to the last one this client set, which another owner can have changed since.
+            zdo.Set(ZDOVars.s_health, health);
+            zdo.Set(s_maxHealthHash, maxHealth);
+        }
+
+        // A creature from a redeem. Without spawner, the creature gets this client's general settings.
+        public void SetData(string name, CreatureData creatureData, string redeemTitle = "", bool ignoreWard = false, string redeemId = "", SpawnerSettings spawner = null)
+        {
+            spawner ??= SpawnerSettings.Local();
+
+            m_creatureData     = creatureData.DeepClone<CreatureData>();
+            m_redeemerName     = name;
+            m_redeemTitle      = redeemTitle;
+            m_ignoreWard       = ignoreWard;
+            m_sameFaction      = spawner.sameFaction;
+
+            WriteCreatureData(spawner);
 
             TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
             baseData?.SetFlag(PersistentComponentFlags.Creature, true);
             baseData?.SetRedeemId(redeemId);
 
-            if (creatureData == null)
-                return;
+            ApplyCreatureData();
+            ApplySpawnStats();
 
-            ApplyVariables(creatureData);
-            ApplyHumanoid(name, creatureData);
-            ApplyMonsterAI(creatureData);
-            ApplyAllowDrops(creatureData);
-            ApplyTameable(creatureData);
-            CreatureGearHelper.Apply(gameObject.GetComponent<Humanoid>(), creatureData);
+            // A commandable creature starts out following.
+            FollowLocalPlayer();
         }
 
-        // Called by TwitchCreatureClaim.OnDestroy() when a manually-claimed (non-spawn) creature is
-        // genuinely unclaimed - without this, the ZDO string field this component reads on Awake()
-        // (and the Creature flag that makes TwitchBasePersistentData re-add this component at all)
-        // would still be set, so the next reload would re-hydrate the claim right back into existence.
+        // A manual claim, made by TwitchCreatureClaim.Init(string) as the owner. channelId is the managing streamer's
+        // Twitch ID, empty for a "claim:" rename.
+        public void SetClaim(string userName, string channelId, bool permanent)
+        {
+            m_creatureData = null;
+            m_redeemerName = userName;
+            m_redeemTitle  = "";
+            m_claim = new ClaimData { userName = userName, channelId = channelId, permanent = permanent };
+
+            WriteClaimData();
+
+            gameObject.GetComponent<TwitchBasePersistentData>()?.SetFlag(PersistentComponentFlags.Creature, true);
+        }
+
+        // Called by TwitchCreatureClaim.OnDestroy() when a manual claim is released - without this, the
+        // claim keys (and the Creature flag that makes TwitchBasePersistentData re-add this component at all)
+        // would still be set, so the next reload would bring the claim right back.
         public void ClearClaimData()
         {
             if (m_netView == null || !m_netView.IsValid())
@@ -275,69 +541,100 @@ namespace WizshBoneTwitchIntegration.Components
             if (!m_netView.IsOwner())
                 m_netView.ClaimOwnership();
 
-            m_netView.GetZDO().Set(s_creatureDataHash, "");
+            ClaimData.Clear(m_netView.GetZDO());
+            m_claim = new ClaimData();
 
             TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
             baseData?.SetFlag(PersistentComponentFlags.Creature, false);
         }
 
-        // Writes the numbered display name of a manual claim into the ZDO so other clients can show
-        // it (see m_claimDisplayName). Caller must already own the ZDO.
+        // Whether the ZDO still holds this viewer's claim. This game's own copy (m_claim) can be up to a second behind a
+        // claim another game made (TwitchBasePersistentData.WatchClaim polls), so writes check the ZDO first.
+        public bool IsClaimedInZdoBy(string userName)
+        {
+            return m_netView != null && m_netView.IsValid() && ClaimData.Read(m_netView.GetZDO()).userName == userName;
+        }
+
+        // Writes the numbered shown name of a manual claim so other clients can show it (see m_claim). Changes only the
+        // name in the claim as the ZDO holds it now, so it never writes back an older claimant, channel or permanence.
+        // Caller must already own the ZDO.
         public void SetClaimDisplayName(string displayName)
         {
-            if (m_claimDisplayName == displayName)
+            ClaimData current = ReadOwnClaim();
+
+            if (current == null)
                 return;
 
-            m_claimDisplayName = displayName;
-            WriteZDO();
+            if (current.displayName != displayName)
+            {
+                current.displayName = displayName;
+                current.Write(m_netView.GetZDO());
+            }
+
+            m_claim = current;
         }
 
-        // A streamer's client adopting an unstamped claim (a "claim:" rename) so it can number it. If two
-        // streamers adopt at once the last write wins; the other client sees the winner's channel through
-        // OnZdoChanged and from then on only mirrors the claim. Caller must already own the ZDO.
-        public void SetClaimChannel(string channel)
+        // A streamer's client adopting an unstamped claim (a "claim:" rename) so it can number it. False when the ZDO no
+        // longer holds this claim unstamped: another streamer adopted it first, or it changed hands. If two streamers
+        // adopt at the same moment the last write wins; the other client sees the winner's channel through OnZdoChanged
+        // and from then on only mirrors the claim. Caller must already own the ZDO.
+        public bool SetClaimChannel(string channelId)
         {
-            if (m_claimChannel == channel)
-                return;
+            ClaimData current = ReadOwnClaim();
 
-            m_claimChannel = channel;
-            WriteZDO();
+            if (current == null || (current.channelId != "" && current.channelId != channelId))
+                return false;
+
+            if (current.channelId != channelId)
+            {
+                current.channelId = channelId;
+                current.Write(m_netView.GetZDO());
+            }
+
+            m_claim = current;
+            return true;
         }
 
-        // Called by TwitchBasePersistentData's claim watcher when the ZDO string changed while this
+        // The claim as the ZDO holds it now, null when this game can't write it (not the owner) or the ZDO holds another
+        // claimant than this game's copy.
+        private ClaimData ReadOwnClaim()
+        {
+            if (m_netView == null || !m_netView.IsValid() || !m_netView.IsOwner())
+                return null;
+
+            ClaimData current = ClaimData.Read(m_netView.GetZDO());
+            return current.userName == m_claim.userName ? current : null;
+        }
+
+        // Called by TwitchBasePersistentData's claim watcher when the claim changed while this
         // component was already running - i.e. a manual claim was made, renamed or released by another
-        // client after this one loaded the creature. Only manual claims (empty title) are live-updated;
-        // a redeem spawn's data is still read once in Awake. The watcher can't tell who wrote the change,
-        // so this client's own writes land here too and are no-ops because the state already matches.
+        // client after this one loaded the creature. Only manual claims are live-updated; a redeem spawn's
+        // data doesn't change after it spawned. The watcher can't tell who wrote the change, so this
+        // client's own writes land here too and are no-ops because the state already matches.
         public void OnZdoChanged()
         {
-            if (!IsManualClaim || m_netView == null || !m_netView.IsValid())
+            if (m_netView == null || !m_netView.IsValid() || !IsManualClaim)
                 return;
 
-            string raw = m_netView.GetZDO().GetString(s_creatureDataHash, "");
+            ClaimData claimData = ClaimData.Read(m_netView.GetZDO());
             TwitchCreatureClaim claim = gameObject.GetComponent<TwitchCreatureClaim>();
 
-            if (raw == "")
+            if (!claimData.IsClaimed)
             {
                 claim?.ApplyRemoteRelease();
                 Destroy(this);
                 return;
             }
 
-            string[] data = raw.Split('|');
-            string userName = data[0];
-            string displayName = data.Length > 6 ? data[6] : "";
+            m_claim = claimData;
+            m_redeemerName = claimData.userName;
 
-            m_redeemerName = userName;
-            m_claimDisplayName = displayName;
-            m_claimChannel = data.Length > 7 ? data[7] : "";
-            m_claimPermanent = data.Length <= 8 || bool.Parse(data[8]);
-
-            // Same claimant: only the display name or the managing channel can have changed (e.g. another
-            // streamer won an adoption race, which makes this client a read-only mirror).
-            if (claim != null && claim.ClaimedUserName == userName)
+            // Same claimant: the display name, the managing channel (e.g. another streamer won an adoption race, which
+            // makes this client a read-only mirror) or the permanence (a "claim:" rename to the same name) changed.
+            if (claim != null && claim.ClaimedUserName == claimData.userName)
             {
-                claim.ApplyStoredDisplayName(displayName);
+                claim.ApplyStoredDisplayName(claimData.displayName);
+                claim.ApplyPermanent(claimData.permanent);
                 return;
             }
 
@@ -345,30 +642,94 @@ namespace WizshBoneTwitchIntegration.Components
             if (claim == null)
                 claim = gameObject.AddComponent<TwitchCreatureClaim>();
 
-            claim.ReInit(userName, isSpawn: false, displayName: displayName, permanent: m_claimPermanent);
+            claim.ReInit(claimData.userName, isSpawn: false, displayName: claimData.displayName, permanent: claimData.permanent);
             claim.ApplyRecolor();
         }
 
-        public void SetFollowing(bool following)
+        /// <summary>Asks the owner of this creature to let it follow the local player, or to let it stay. Friendly creatures only, and following only when commandable.</summary>
+        public void RequestFollow(bool follow)
         {
-            m_isFollowing = following;
-            WriteZDO();
+            Character character = gameObject.GetComponent<Character>();
+            Tameable tameable = gameObject.GetComponent<Tameable>();
+
+            if (m_netView == null || !m_netView.IsValid() || character == null || !character.IsTamed())
+                return;
+
+            // Staying is always allowed: one that isn't commandable (anymore) can still be following from before.
+            if (tameable == null || (follow && !tameable.m_commandable))
+                return;
+
+            m_netView.InvokeRPC(SetFollowRpc, Player.m_localPlayer.GetPlayerName(), follow);
         }
 
-        private void WriteZDO()
+        // Saves the same as a toggle by hand (Tameable.RPC_Command), so the game restores it after a reload. It says what
+        // to do instead of toggling, and only counts for a creature that follows nobody or this player.
+        private void RPC_SetFollow(long sender, string playerName, bool follow)
+        {
+            try
+            {
+                // Without an owner the message goes to everyone, hence the owner check.
+                if (this == null || m_netView == null || !m_netView.IsValid() || !m_netView.IsOwner())
+                    return;
+
+                MonsterAI monsterAI = gameObject.GetComponent<MonsterAI>();
+
+                // The game restores following through Tameable.
+                if (monsterAI == null || gameObject.GetComponent<Tameable>() == null)
+                    return;
+
+                string followedName = GetFollowedPlayerName(monsterAI);
+
+                if (follow)
+                {
+                    if (followedName != "" && followedName != playerName)
+                        return;
+
+                    Player player = Player.GetAllPlayers().FirstOrDefault(p => p.GetPlayerName() == playerName);
+
+                    monsterAI.ResetPatrolPoint();
+                    m_netView.GetZDO().Set(ZDOVars.s_follow, playerName);
+
+                    // Null when this client doesn't have that player loaded. The game then sets it once it does.
+                    monsterAI.SetFollowTarget(player != null ? player.gameObject : null);
+                    return;
+                }
+
+                // Always follow owner can't be told to stay this way.
+                if (followedName != playerName || WantsToCloseDistance)
+                    return;
+
+                m_netView.GetZDO().Set(ZDOVars.s_follow, "");
+                monsterAI.SetFollowTarget(null);
+                monsterAI.SetPatrolPoint();
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchCreaturePersistentData.RPC_SetFollow failed: " + e);
+            }
+        }
+
+        // Who it is following right now, otherwise the saved name (that player can be offline). Empty for nobody.
+        private string GetFollowedPlayerName(MonsterAI monsterAI)
+        {
+            GameObject target = monsterAI.GetFollowTarget();
+            Player player = target != null ? target.GetComponent<Player>() : null;
+
+            return player != null ? player.GetPlayerName() : m_netView.GetZDO().GetString(ZDOVars.s_follow, "");
+        }
+
+        // Manual claims only.
+        private void WriteClaimData()
         {
             if (!m_netView.IsOwner())
                 return;
 
-            m_netView.GetZDO().Set(s_creatureDataHash, $"{m_redeemerName}|{m_redeemTitle}|{m_savedPrefabName}|{m_ignoreWard}|{m_isFollowing}|{m_actualPrefabName}|{m_claimDisplayName}|{m_claimChannel}|{m_claimPermanent}");
+            m_claim.Write(m_netView.GetZDO());
         }
 
         private void ApplyVariables(CreatureData creatureData)
         {
-            // m_isFollowing is managed via SetData/SetFollowing — not overwritten here
             m_allowDamageStructures = creatureData.allowDamageStructures;
-            m_damageScale           = creatureData.damageScale;
-            m_healthScale           = creatureData.healthScale;
             transform.localScale    = m_nativeScale * creatureData.size;
 
             if (creatureData.speedMultiplier != 1f)
@@ -407,6 +768,7 @@ namespace WizshBoneTwitchIntegration.Components
             return transform.localScale;
         }
 
+        // Runs on every load. The level is only set at spawn (ApplySpawnStats); for the health see RestoreMaxHealth.
         private void ApplyHumanoid(string redeemerName, CreatureData creatureData)
         {
             Humanoid humanoid = gameObject.GetComponent<Humanoid>();
@@ -417,12 +779,11 @@ namespace WizshBoneTwitchIntegration.Components
                 return;
             }
 
-            humanoid.SetLevel(creatureData.level);
             humanoid.m_boss               = creatureData.isBoss;
             humanoid.m_bossEvent          = creatureData.bossEvent;
             humanoid.m_defeatSetGlobalKey = "";
 
-            if (ProfileSettingsHelper.Current.creaturesSameFaction)
+            if (m_sameFaction)
                 humanoid.m_faction = Character.Faction.Boss;
 
             if (creatureData.friendly)
@@ -434,29 +795,24 @@ namespace WizshBoneTwitchIntegration.Components
             if (creatureData.group != null)
                 humanoid.m_group = creatureData.group;
 
-            if (creatureData.maxHealth > 0)
-                humanoid.SetMaxHealth(creatureData.maxHealth);
-
             if (creatureData.rename)
                 humanoid.m_name = creatureData.name ?? redeemerName;
+        }
 
-            if (ProfileSettingsHelper.Current.creaturesScaling)
-            {
-                ValheimCreature valheimCreature = CreatureHelper.GetValheimCreature(gameObject.name);
+        // Level and full health: once, by the owner, when the creature spawns (or when an old one is migrated).
+        private void ApplySpawnStats()
+        {
+            Humanoid humanoid = gameObject.GetComponent<Humanoid>();
 
-                if (valheimCreature == null)
-                {
-                    Jotunn.Logger.LogWarning($"No ValheimCreature entry found for {gameObject.name}, skipping health scaling.");
-                    return;
-                }
+            if (humanoid == null || !m_netView.IsOwner())
+                return;
 
-                float playerTier  = ProgressionHelper.GetPlayerTier();
-                float healthScale = m_healthScale != 0 ? m_healthScale : ProfileSettingsHelper.Current.creaturesHealthScale;
-                float scale       = CreatureHelper.CalculateScale(playerTier, valheimCreature.tier, healthScale);
+            // Not set again on an old creature that already has it: that could undo its recolor (LevelEffects).
+            if (humanoid.GetLevel() != m_creatureData.level)
+                humanoid.SetLevel(m_creatureData.level);
 
-                humanoid.SetMaxHealth(humanoid.GetMaxHealth() * scale);
-                humanoid.SetHealth(humanoid.GetMaxHealth());
-            }
+            float maxHealth = CalculateMaxHealth(humanoid);
+            SetMaxHealth(humanoid, maxHealth, maxHealth);
         }
 
         private void ApplyMonsterAI(CreatureData creatureData)
@@ -531,15 +887,8 @@ namespace WizshBoneTwitchIntegration.Components
 
             tameable.m_monsterAI.MakeTame();
 
-            if (creatureData.commandable)
-            {
-                tameable.m_commandable = true;
-
-                // Skipped for alwaysFollowOwner: its target is the named player in the ZDO (below), and
-                // this would point every rehydrating client's copy at that client's own player instead.
-                if (m_isFollowing && !creatureData.alwaysFollowOwner && Player.m_localPlayer != null)
-                    tameable.m_monsterAI.SetFollowTarget(Player.m_localPlayer.gameObject);
-            }
+            // Also turns it off for a creature that the base game makes commandable, like the wolf.
+            tameable.m_commandable = creatureData.commandable;
 
             // See the field comment on CreatureData.alwaysFollowOwner. Player.m_localPlayer
             // is only assigned later by an explicit SetLocalPlayer() call, not during Awake() - on a
@@ -551,7 +900,15 @@ namespace WizshBoneTwitchIntegration.Components
             WantsToCloseDistance = creatureData.alwaysFollowOwner;
         }
 
-        // alwaysFollowOwner: the player to follow is stored by name in the ZDO's vanilla "follow" field
+        // Only for a creature that just spawned. After a reload an empty "follow" field means that a
+        // commandable creature was told to stay.
+        private void FollowLocalPlayer()
+        {
+            if (m_creatureData.friendly && m_creatureData.commandable)
+                StartCoroutine(ClaimFollowTargetWhenPlayerReady(gameObject.GetComponent<MonsterAI>()));
+        }
+
+        // The player to follow is stored by name in the ZDO's vanilla "follow" field
         // (ZDOVars.s_follow). Whenever the follow target is null - after that player died and respawned
         // as a new object, or ownership moved to another client - vanilla Tameable.UpdateSavedFollowTarget
         // looks the named player up again, on whichever client owns the creature.

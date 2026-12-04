@@ -40,11 +40,11 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
         }
 
-        // The Twitch channel this client is streaming, lowercased - or "" when it isn't logged in.
-        // Stamped into every "!claim" claim (see TwitchCreaturePersistentData) so that, with several
-        // streamers in one world, only the streamer a claim belongs to runs its expiry and numbers it:
-        // chat, "!unclaim <n>" and the claimant's activity only exist on that streamer's client.
-        // Evaluated live - the streamer logs in after the world has loaded.
+        // The Twitch ID of the channel this client is streaming - or "" when it isn't logged in. An ID, so a
+        // streamer who changes their Twitch name keeps their claims. Stamped into every "!claim" claim (see
+        // ClaimData) so that, with several streamers in one world, only the streamer a claim belongs to runs
+        // its expiry and numbers it: chat, "!unclaim <n>" and the claimant's activity only exist on that
+        // streamer's client. Evaluated live - the streamer logs in after the world has loaded.
         public string ClaimChannel
         {
             get
@@ -52,8 +52,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 if (m_auth == null || !m_auth.m_loggedIn || m_auth.m_userInfo == null)
                     return "";
 
-                string channel = string.IsNullOrEmpty(m_auth.m_userInfo.loginName) ? m_auth.m_userInfo.displayName : m_auth.m_userInfo.loginName;
-                return (channel ?? "").ToLower();
+                return m_auth.m_userInfo.channelId ?? "";
             }
         }
 

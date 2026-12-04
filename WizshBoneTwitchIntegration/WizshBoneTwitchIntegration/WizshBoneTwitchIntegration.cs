@@ -19,7 +19,8 @@ namespace WizshBoneTwitchIntegration
     [BepInPlugin(PluginGUID, PluginName, PluginVersion)]
     [BepInDependency(Jotunn.Main.ModGuid)]
     [BepInDependency("com.ValheimModding.YamlDotNetDetector")]
-    [NetworkCompatibility(CompatibilityLevel.NotEnforced, VersionStrictness.Minor)]
+    // Everyone needs the same version: objects carry their settings in their ZDO, and other versions read them differently.
+    [NetworkCompatibility(CompatibilityLevel.EveryoneMustHaveMod, VersionStrictness.Patch)]
     internal class WizshBoneTwitchIntegration : BaseUnityPlugin
     {
         public const string PluginGUID = "DeathWizsh.WizshBoneTwitchIntegration";

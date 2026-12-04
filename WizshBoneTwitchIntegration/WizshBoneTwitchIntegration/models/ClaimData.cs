@@ -1,0 +1,115 @@
+using WizshBoneTwitchIntegration.Components;
+
+namespace WizshBoneTwitchIntegration.Models
+{
+    /// <summary>
+    /// A claim made by hand ("!claim" or a "claim:" rename), kept in its own ZDO keys. The only place that knows these
+    /// keys. Claims saved before the keys existed are read from the old creature text, until the owner moves them here.
+    /// </summary>
+    internal class ClaimData
+    {
+        private static readonly int s_userNameHash    = "WBTI_Claim_UserName".GetStableHashCode();
+        private static readonly int s_displayNameHash = "WBTI_Claim_DisplayName".GetStableHashCode();
+        private static readonly int s_channelIdHash   = "WBTI_Claim_ChannelId".GetStableHashCode();
+        private static readonly int s_permanentHash   = "WBTI_Claim_Permanent".GetStableHashCode();
+
+        // The old text, shared with creatures from a redeem saved before they carried their own settings.
+        private static readonly int s_oldTextHash = "CreatureData_WBTI".GetStableHashCode();
+
+        // The released 1.0.0 to 1.0.2 saved a claim as "<name>|||False|<following>|": empty title and prefab, ignore
+        // ward off, and no summoned prefab. These are the parts after the name.
+        private const int OldClaimParts = 5;
+
+        /// <summary>The viewer the creature belongs to. Empty means not claimed.</summary>
+        public string userName = "";
+
+        /// <summary>The name shown, with the "[n]" suffix. Written by the managing streamer's game only.</summary>
+        public string displayName = "";
+
+        /// <summary>The Twitch ID of the streamer who manages the claim. Empty for a "claim:" rename nobody adopted yet.</summary>
+        public string channelId = "";
+
+        /// <summary>A "claim:" rename, which never expires.</summary>
+        public bool permanent = true;
+
+        public bool IsClaimed => userName != "";
+
+        public bool SameAs(ClaimData other)
+        {
+            return other != null && userName == other.userName && displayName == other.displayName
+                && channelId == other.channelId && permanent == other.permanent;
+        }
+
+        /// <summary>Never null. Not claimed when the creature has no claim.</summary>
+        public static ClaimData Read(ZDO zdo)
+        {
+            string userName = zdo.GetString(s_userNameHash, "");
+
+            if (userName != "")
+            {
+                return new ClaimData
+                {
+                    userName = userName,
+                    displayName = zdo.GetString(s_displayNameHash, ""),
+                    channelId = zdo.GetString(s_channelIdHash, ""),
+                    permanent = zdo.GetBool(s_permanentHash, false),
+                };
+            }
+
+            return ReadOld(zdo) ?? new ClaimData();
+        }
+
+        /// <summary>Whether the claim is still in the old text, waiting to be moved to its own keys.</summary>
+        public static bool IsInOldText(ZDO zdo)
+        {
+            return zdo.GetString(s_userNameHash, "") == "" && ReadOld(zdo) != null;
+        }
+
+        /// <summary>Only as the owner of the ZDO. Also empties the old text when it holds a claim.</summary>
+        public void Write(ZDO zdo)
+        {
+            bool emptyOldText = ReadOld(zdo) != null;
+
+            zdo.Set(s_userNameHash, userName);
+            zdo.Set(s_displayNameHash, displayName);
+            zdo.Set(s_channelIdHash, channelId);
+            zdo.Set(s_permanentHash, permanent);
+
+            if (emptyOldText)
+                zdo.Set(s_oldTextHash, "");
+        }
+
+        /// <summary>Only as the owner of the ZDO.</summary>
+        public static void Clear(ZDO zdo)
+        {
+            new ClaimData { permanent = false }.Write(zdo);
+        }
+
+        // Null when the old text isn't a 1.0.2 claim. The name can hold a '|', so it is everything before the fixed parts
+        // at the end. 1.0.2 only saved permanent claims, without a shown name or streamer; a streamer's game adopts the
+        // claim again (see TwitchCreatureClaim.SetDisplayIndex). A creature with the redeem marker is never a claim:
+        // 1.0.2 didn't save claims on those, and this keeps a redeem title ending in '|' from looking like one.
+        private static ClaimData ReadOld(ZDO zdo)
+        {
+            string text = zdo.GetString(s_oldTextHash, "");
+
+            if (text == "")
+                return null;
+
+            string[] parts = text.Split('|');
+            int last = parts.Length - 1;
+            int nameParts = parts.Length - OldClaimParts;
+
+            if (nameParts < 1 || parts[last] != "" || !bool.TryParse(parts[last - 1], out _) || parts[last - 2] != "False"
+                || parts[last - 3] != "" || parts[last - 4] != "")
+                return null;
+
+            string userName = string.Join("|", parts, 0, nameParts);
+
+            if (userName == "" || TwitchBasePersistentData.HasRedeemSpawnMark(zdo))
+                return null;
+
+            return new ClaimData { userName = userName };
+        }
+    }
+}

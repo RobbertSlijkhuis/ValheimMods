@@ -118,26 +118,6 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
         }
 
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(Tameable), "Command")]
-        public static void TameableCommand_Postfix(Tameable __instance)
-        {
-            try
-            {
-                TwitchCreaturePersistentData persistentData = __instance.gameObject.GetComponent<TwitchCreaturePersistentData>();
-
-                if (persistentData == null)
-                    return;
-
-                bool isNowFollowing = __instance.m_monsterAI.GetFollowTarget() != null;
-                persistentData.SetFollowing(isNowFollowing);
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("Something went wrong in TameableCommand_Postfix: " + e);
-            }
-        }
-
         // Player.OnDeath() (protected, patched by string name) returns early for non-owners per
         // decompiled Character.OnDeath()'s IsOwner() guard, so this only ever runs anything for the
         // client that owns the dying Player; the __instance == Player.m_localPlayer check below is

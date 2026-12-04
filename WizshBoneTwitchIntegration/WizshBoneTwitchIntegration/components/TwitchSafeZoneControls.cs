@@ -133,9 +133,8 @@ namespace WizshBoneTwitchIntegration.Components
                     };
 
                     // Any player can interact with this ward, not just its owner - claim
-                    // ownership first so the write actually propagates (see CLAUDE.md/
-                    // TwitchSurpriseChest.TryTriggerOpen). Update() then applies the change
-                    // uniformly on every client, including this one.
+                    // ownership first so the write actually propagates (see CLAUDE.md).
+                    // Update() then applies the change uniformly on every client, including this one.
                     if (!m_netView.IsOwner())
                         m_netView.ClaimOwnership();
 

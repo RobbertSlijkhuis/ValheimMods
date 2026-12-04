@@ -330,6 +330,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
 
             Jotunn.Logger.LogWarning("[WBTI] Twitch asked EventSub to reconnect.");
             m_pending = Open(reconnectUrl);
+            m_pending.Origin = connection.Origin;
         }
 
         // Runs on the main thread: it is started from Update and resumes there after the await. Never throws.
@@ -351,24 +352,22 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 if (!m_running)
                     return;
 
-                // Handed over to a new connection while the request was out: Twitch moved the subscription along with
-                // it, so what matters is only that this one went through.
-                if (connection != m_connection)
+                if (!response.IsSuccess)
                 {
-                    if (response.IsSuccess)
-                        m_wasSubscribed = true;
+                    // A login Twitch refuses stays refused: retrying every minute would only hide that nothing arrives.
+                    if (DependsOn(connection) && (response.Status == 401 || response.Status == 403))
+                        StopWithReason($"Twitch refused the redemption subscription for this login ({response.Status}).");
+                    else
+                        SubscribeFailed(connection, $"Twitch refused the subscription: {response}");
 
                     return;
                 }
 
-                if (!response.IsSuccess)
+                // Handed over to a new connection while the request was out: Twitch moved the subscription along with
+                // it, so what matters is only that this one went through.
+                if (connection != m_connection)
                 {
-                    // A login Twitch refuses stays refused: retrying every minute would only hide that nothing arrives.
-                    if (response.Status == 401 || response.Status == 403)
-                        StopWithReason($"Twitch refused the redemption subscription for this login ({response.Status}).");
-                    else
-                        Lost(connection, $"Twitch refused the subscription: {response}");
-
+                    m_wasSubscribed = true;
                     return;
                 }
 
@@ -385,9 +384,35 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Could not subscribe to Twitch redemptions: {e.Message}");
 
-                if (m_running && connection == m_connection)
-                    Lost(connection, e.Message);
+                if (m_running)
+                    SubscribeFailed(connection, e.Message);
             }
+        }
+
+        // Whether the connection in use, or the one about to take over, relies on the subscription asked for on this one.
+        private bool DependsOn(EventSubConnection connection)
+        {
+            return m_connection?.Origin == connection || m_pending?.Origin == connection;
+        }
+
+        // A connection that took over from this one (or is about to) only has the subscription that was asked for here,
+        // so it would stay open without ever getting a redemption: it is dropped too, and a new one subscribes again.
+        private void SubscribeFailed(EventSubConnection connection, string reason)
+        {
+            // Lost in the meantime and replaced by a connection that subscribes by itself.
+            if (!DependsOn(connection))
+                return;
+
+            if (m_pending != null)
+            {
+                m_pending.Close();
+                m_pending = null;
+            }
+
+            if (m_connection != null)
+                Lost(m_connection, reason);
+            else
+                ScheduleReconnect();
         }
 
         private void StopWithReason(string reason)
@@ -461,6 +486,14 @@ namespace WizshBoneTwitchIntegration.TwitchApi
 
             // Main thread only.
             public float LastMessageAt;
+
+            /// <summary>The connection the subscription was asked for on: this one, or the one it was moved from.</summary>
+            public EventSubConnection Origin;
+
+            public EventSubConnection()
+            {
+                Origin = this;
+            }
 
             private readonly CancellationTokenSource m_cancel = new CancellationTokenSource();
             private readonly object m_lock = new object();

@@ -72,7 +72,10 @@ namespace WizshBoneTwitchIntegration.Gui
         // entry-list rows.
         private static Dictionary<string, string> s_creatureNames = new Dictionary<string, string>();
 
-        // Same, for item prefabs.
+        // The creature prefabs that the base game lets you command once tamed.
+        private static HashSet<string> s_commandableCreatures = new HashSet<string>();
+
+        // Same as s_creatureNames, for item prefabs.
         private static Dictionary<string, string> s_itemNames = new Dictionary<string, string>();
 
         // Same, for each item prefab's max stack size (ItemDrop.ItemData.SharedData.m_maxStackSize).
@@ -150,6 +153,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
             var creatures = new List<DropdownOption>();
             var creatureNames = new Dictionary<string, string>();
+            var commandableCreatures = new HashSet<string>();
             var doors = new List<DropdownOption>();
             var pieces = new List<DropdownOption>();
             var items = new List<DropdownOption>();
@@ -198,10 +202,20 @@ namespace WizshBoneTwitchIntegration.Gui
                         creatureLabel = name;
                     creatureNames[name] = creatureLabel;
 
-                    // Several creatures share a localized name, so the dropdown also shows the
-                    // prefab name (skipped when the label already fell back to it).
-                    string dropdownLabel = creatureLabel == name ? name : $"{creatureLabel} ({name})";
-                    creatures.Add(new DropdownOption(name, dropdownLabel));
+                    Tameable tameable = prefab.GetComponent<Tameable>();
+                    if (tameable != null && tameable.m_commandable)
+                        commandableCreatures.Add(name);
+
+                    // The "_sleeping" variants (Troll_sleeping, Draugr_sleeping, ...) lie asleep where a location
+                    // places them, so they aren't offered. A redeem that already uses one still shows it
+                    // (EnsureIncludesCurrentValue).
+                    if (!name.EndsWith("_sleeping", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Several creatures share a localized name, so the dropdown also shows the
+                        // prefab name (skipped when the label already fell back to it).
+                        string dropdownLabel = creatureLabel == name ? name : $"{creatureLabel} ({name})";
+                        creatures.Add(new DropdownOption(name, dropdownLabel));
+                    }
                 }
 
                 if (placeableNames.Contains(name))
@@ -225,6 +239,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
             CreaturePrefabs = creatures;
             s_creatureNames = creatureNames;
+            s_commandableCreatures = commandableCreatures;
             DoorPrefabs = doors;
             PlaceablePieces = pieces;
             ItemPrefabs = items;
@@ -343,6 +358,12 @@ namespace WizshBoneTwitchIntegration.Gui
                 return prefabName;
 
             return s_creatureNames.TryGetValue(prefabName, out string label) ? label : prefabName;
+        }
+
+        /// <summary>Whether the base game lets you command this creature once it is tamed (e.g. the wolf).</summary>
+        public static bool IsCommandableCreature(string prefabName)
+        {
+            return !string.IsNullOrEmpty(prefabName) && s_commandableCreatures.Contains(prefabName);
         }
 
         /// <summary>

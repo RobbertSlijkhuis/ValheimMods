@@ -1,42 +1,58 @@
 using System;
-using System.Collections;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Components
 {
+    /// <summary>The effect played when a timed redeem object runs out. Saved as a number: append, never renumber.</summary>
+    internal enum DestructionEffect
+    {
+        None   = 0,
+        Small  = 1,
+        Medium = 2,
+    }
+
+    /// <summary>
+    /// The timer of a redeem object (boat, trap, piece, falling object, weather zone, mist, time stop zone). The end time
+    /// is kept in its ZDO in world time (ZNet.GetTimeSeconds, sent by the server to everyone), so every game shows the
+    /// same countdown. Only the owner pauses, resumes and ends it; without an owner the game gives the object to a player
+    /// in range.
+    /// </summary>
     internal class TwitchPersistentDestruction : MonoBehaviour, IRedeemTimer
     {
-        public ZNetView m_netView;
-        public int m_duration;
-        public string m_durationHash = "PersistentDuration_WBTI";
-        public string m_started;
-        public string m_startedHash = "PersistentStarted_WBTI";
-        public string m_breakOnDestroyHash = "PersistentBreakOnDestroy_WBTI";
-        public bool m_breakOnDestroy;
-        public EffectList m_onDestroyEffects;
+        // World time in ms when it runs out, 0 when there is no timer (or while paused).
+        private static readonly int s_endAtHash = "WBTI_Destruction_EndAt".GetStableHashCode();
 
-        public delegate void onEndDelegate(GameObject prefab);
-        public onEndDelegate onEnd;
+        // Ms left while a time stop holds the object, 0 when not paused.
+        private static readonly int s_pausedLeftHash = "WBTI_Destruction_PausedLeft".GetStableHashCode();
 
-        // Cached at Awake/SetStarted time: by the time OnDestroy runs (e.g. after
-        // WearNTear.Destroy(), which tears down the ZDO before Unity's deferred
-        // OnDestroy fires), m_netView's ZDO may already be gone and IsOwner() unreliable.
-        private bool m_isOwner;
+        private static readonly int s_effectHash = "WBTI_Destruction_Effect".GetStableHashCode();
+        private static readonly int s_breakOnDestroyHash = "PersistentBreakOnDestroy_WBTI".GetStableHashCode();
 
-        // Set once the duration timer actually runs out, so OnDestroy can tell a
-        // natural expiry apart from an early destruction (e.g. player breaking it).
-        private bool m_timerElapsed;
+        // Saved by the released 1.0.0 to 1.0.2: the duration, and the start as the spawner's PC clock text. Only read.
+        private static readonly int s_oldDurationHash = "PersistentDuration_WBTI".GetStableHashCode();
+        private static readonly int s_oldStartedHash = "PersistentStarted_WBTI".GetStableHashCode();
 
-        // Lets Pause()/Resume() (called by TwitchPhysicsFreezeData while a TimeStop zone holds
-        // this object) stop the countdown and later continue from wherever it left off, instead
-        // of losing the elapsed time or restarting the full configured duration.
-        private float m_remainingTime;
-        private float m_segmentStartTime;
-        private bool m_paused;
-        private bool m_timerStarted;
-        private Coroutine m_timerElapsedRoutine;
-        private Coroutine m_destroyRoutine;
+        private const float TickInterval = 0.25f;
+
+        // After a time stop lets go, the owner waits this long before the countdown continues, so a time stop zone that
+        // is still loading can freeze the object again first.
+        private const float ResumeGrace = 2f;
+
+        // Every game notes a boat this close to running out, so the streamer's game has it before the owner removes it.
+        private const long ExpiringNoticeMs = 1000L;
+
+        private ZNetView m_netView;
+        private bool m_ticking;
+        private bool m_registered;
+        private bool m_notedExpiring;
+        private float m_unfrozenSince = -1f;
+
+        // An object from 1.0.2, not converted yet: its end time worked out from the old text on this game's clock.
+        private bool m_isOld;
+        private long m_oldEndAtMs;
+
+        private static long NowMs => (long)(ZNet.instance.GetTimeSeconds() * 1000.0);
 
         public void Awake()
         {
@@ -47,21 +63,21 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_netView == null || !m_netView.IsValid())
                     return;
 
-                m_isOwner = m_netView.IsOwner();
+                ZDO zdo = m_netView.GetZDO();
 
-                m_started = m_netView.GetZDO().GetString(m_startedHash, "");
+                if (zdo.GetLong(s_endAtHash, 0L) == 0L && zdo.GetLong(s_pausedLeftHash, 0L) == 0L)
+                {
+                    string oldStarted = zdo.GetString(s_oldStartedHash, "");
 
-                if (m_started == "")
-                    return;
+                    // No timer (yet): SetStarted follows at spawn, or the object has none.
+                    if (oldStarted == "")
+                        return;
 
-                m_duration = m_netView.GetZDO().GetInt(m_durationHash, 60);
-                m_breakOnDestroy = m_netView.GetZDO().GetBool(m_breakOnDestroyHash, false);
+                    m_isOld = true;
+                    m_oldEndAtMs = OldEndAtMs(oldStarted, zdo.GetInt(s_oldDurationHash, 60));
+                }
 
-                DateTime startTime = DateTime.Parse(m_started);
-                TimeSpan timeSpan = DateTime.Now.Subtract(startTime);
-                float timePassed = (float)timeSpan.TotalSeconds;
-
-                StartDestructionTimer(timePassed > m_duration ? 0f : m_duration - timePassed);
+                StartTicking();
             }
             catch (Exception e)
             {
@@ -74,11 +90,6 @@ namespace WizshBoneTwitchIntegration.Components
             try
             {
                 RedeemTimerHelper.Unregister(this);
-
-                if (m_isOwner && m_timerElapsed && m_onDestroyEffects != null && !(m_breakOnDestroy && gameObject.GetComponent<WearNTear>() != null))
-                    m_onDestroyEffects.Create(transform.position, transform.rotation);
-
-                onEnd?.Invoke(gameObject);
             }
             catch (Exception e)
             {
@@ -86,160 +97,197 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        public void SetStarted(int duration, EffectList onDestroyEfects = null, bool breakOnDestroy = false)
+        /// <summary>
+        /// At spawn, by the spawning client (the owner then). A second call (an object that is both a falling object and
+        /// a piece, say) keeps the timer and only sets its effect, as before.
+        /// </summary>
+        public void SetStarted(int duration, DestructionEffect effect = DestructionEffect.None, bool breakOnDestroy = false)
         {
-            // m_timerStarted (rather than m_destroyRoutine/m_breakRoutine being null) is the guard
-            // here because Pause() nulls both of those out while the timer is merely paused, not
-            // finished - using them would let a second SetStarted() call during a pause re-run this
-            // block and reset the ZDO's stored start time/duration.
-            if (!m_timerStarted)
+            if (m_netView == null || !m_netView.IsValid())
+                return;
+
+            ZDO zdo = m_netView.GetZDO();
+
+            if (zdo.GetLong(s_endAtHash, 0L) != 0L || zdo.GetLong(s_pausedLeftHash, 0L) != 0L)
             {
-                m_breakOnDestroy = breakOnDestroy;
-                m_isOwner = m_netView.IsOwner();
+                if (effect != DestructionEffect.None)
+                    zdo.Set(s_effectHash, (int)effect);
 
-                DateTime dateTime = DateTime.Now;
-                m_netView.GetZDO().Set(m_durationHash, duration);
-                m_netView.GetZDO().Set(m_startedHash, dateTime.ToString());
-                m_netView.GetZDO().Set(m_breakOnDestroyHash, breakOnDestroy);
-
-                TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
-                baseData?.SetFlag(PersistentComponentFlags.Destruction, true);
-
-                StartDestructionTimer(duration);
+                return;
             }
 
-            if (onDestroyEfects != null)
-                m_onDestroyEffects = onDestroyEfects;
+            zdo.Set(s_endAtHash, NowMs + duration * 1000L);
+            zdo.Set(s_effectHash, (int)effect);
+            zdo.Set(s_breakOnDestroyHash, breakOnDestroy);
+
+            gameObject.GetComponent<TwitchBasePersistentData>()?.SetFlag(PersistentComponentFlags.Destruction, true);
+
+            StartTicking();
         }
 
-        private Coroutine m_breakRoutine;
-
-        // Seconds left on the countdown, or -1 if it hasn't started. Read by RedeemTimerLabel.
+        // Seconds left, or -1 without a timer. Read by RedeemTimerLabel; the same on every game.
         public float RemainingSeconds
         {
             get
             {
-                if (!m_timerStarted)
+                if (m_netView == null || !m_netView.IsValid())
                     return -1f;
 
-                return m_paused ? m_remainingTime : Mathf.Max(0f, m_remainingTime - (Time.time - m_segmentStartTime));
+                ZDO zdo = m_netView.GetZDO();
+                long pausedLeft = zdo.GetLong(s_pausedLeftHash, 0L);
+
+                if (pausedLeft > 0L)
+                    return pausedLeft / 1000f;
+
+                long endAt = EndAtMs(zdo);
+                return endAt == 0L ? -1f : Mathf.Max(0f, (endAt - NowMs) / 1000f);
             }
         }
 
-        public bool IsPaused => m_paused;
+        public bool IsPaused => m_netView != null && m_netView.IsValid() && m_netView.GetZDO().GetLong(s_pausedLeftHash, 0L) > 0L;
 
-        private void StartDestructionTimer(float timeout)
+        private void StartTicking()
         {
-            RedeemTimerHelper.Register(this);
-            m_timerStarted = true;
-            m_remainingTime = timeout;
-            m_segmentStartTime = Time.time;
-            StartSegment();
+            if (!m_registered)
+            {
+                m_registered = true;
+                RedeemTimerHelper.Register(this);
+            }
+
+            if (m_ticking)
+                return;
+
+            m_ticking = true;
+            InvokeRepeating(nameof(Tick), UnityEngine.Random.value * TickInterval, TickInterval);
         }
 
-        // Shared by the initial start and Resume() - both just differ in what m_remainingTime
-        // already holds by the time this runs.
-        private void StartSegment()
+        // The saved end time, or for an old object not converted yet the one worked out on this game.
+        private long EndAtMs(ZDO zdo)
         {
-            m_timerElapsedRoutine = StartCoroutine(MarkTimerElapsed(m_remainingTime));
+            long endAt = zdo.GetLong(s_endAtHash, 0L);
+            return endAt == 0L && m_isOld ? m_oldEndAtMs : endAt;
+        }
 
-            if (m_breakOnDestroy && gameObject.GetComponent<WearNTear>() != null)
+        private void Tick()
+        {
+            try
             {
-                m_breakRoutine = StartCoroutine(BreakAfterDelay(m_remainingTime));
+                if (m_netView == null || !m_netView.IsValid())
+                    return;
+
+                ZDO zdo = m_netView.GetZDO();
+                bool isOwner = m_netView.IsOwner();
+                long pausedLeft = zdo.GetLong(s_pausedLeftHash, 0L);
+
+                // An old object is converted by its owner; until then other games only show its countdown.
+                if (m_isOld && pausedLeft == 0L && zdo.GetLong(s_endAtHash, 0L) == 0L)
+                {
+                    if (!isOwner)
+                        return;
+
+                    zdo.Set(s_endAtHash, Math.Max(1L, m_oldEndAtMs));
+                }
+
+                // Paused while inside any running time stop zone, also when the zone doesn't freeze the object itself (the
+                // boat it is anchored to, weather, mist, traps, pieces). The owner checks the zones loaded in its own game.
+                // A time stop zone never pauses its own timer.
+                bool frozen = gameObject.GetComponent<TwitchTimeStopZone>() == null && TwitchTimeStopZone.IsInsideAnyZone(transform.position);
+
+                if (pausedLeft > 0L)
+                {
+                    if (isOwner)
+                        TryResume(zdo, pausedLeft, frozen);
+
+                    return;
+                }
+
+                long left = zdo.GetLong(s_endAtHash, 0L) - NowMs;
+
+                if (isOwner && frozen)
+                {
+                    zdo.Set(s_pausedLeftHash, Math.Max(1L, left));
+                    m_unfrozenSince = -1f;
+                    return;
+                }
+
+                // A redeem boat running out under the streamer: if they end up swimming, its redeemer is the cause.
+                if (left <= ExpiringNoticeMs && !m_notedExpiring)
+                {
+                    m_notedExpiring = true;
+                    DeathCreditHelper.NoteBoatExpiring(gameObject);
+                }
+
+                if (left <= 0L && isOwner)
+                    Expire(zdo);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchPersistentDestruction.Tick failed: " + e);
+            }
+        }
+
+        private void TryResume(ZDO zdo, long pausedLeft, bool frozen)
+        {
+            if (frozen)
+            {
+                m_unfrozenSince = -1f;
                 return;
             }
 
-            m_destroyRoutine = StartCoroutine(DestroyAfterDelay(m_remainingTime));
-        }
+            if (m_unfrozenSince < 0f)
+                m_unfrozenSince = Time.time;
 
-        // Called by TwitchPhysicsFreezeData when a TimeStop zone freezes this object - stops
-        // whichever destruction path is active (coroutines keep running regardless of this
-        // component's enabled state, so they have to be explicitly stopped) and remembers how much
-        // time was left.
-        public void Pause()
-        {
-            if (!m_timerStarted || m_paused)
+            if (Time.time - m_unfrozenSince < ResumeGrace)
                 return;
 
-            m_paused = true;
-            m_remainingTime = Mathf.Max(0f, m_remainingTime - (Time.time - m_segmentStartTime));
-
-            if (m_destroyRoutine != null)
-            {
-                StopCoroutine(m_destroyRoutine);
-                m_destroyRoutine = null;
-            }
-
-            if (m_breakRoutine != null)
-            {
-                StopCoroutine(m_breakRoutine);
-                m_breakRoutine = null;
-            }
-
-            if (m_timerElapsedRoutine != null)
-            {
-                StopCoroutine(m_timerElapsedRoutine);
-                m_timerElapsedRoutine = null;
-            }
+            m_unfrozenSince = -1f;
+            m_notedExpiring = false;
+            zdo.Set(s_endAtHash, NowMs + pausedLeft);
+            zdo.Set(s_pausedLeftHash, 0L);
         }
 
-        // Called by TwitchPhysicsFreezeData on unfreeze - continues the countdown from the
-        // remaining time captured by Pause(), rather than restarting the full duration.
-        public void Resume()
+        // Owner only: the effect, then the object is broken (a piece set to break) or removed, for everyone.
+        private void Expire(ZDO zdo)
         {
-            if (!m_timerStarted || !m_paused)
+            CancelInvoke(nameof(Tick));
+            m_ticking = false;
+
+            WearNTear wearNTear = zdo.GetBool(s_breakOnDestroyHash, false) ? gameObject.GetComponent<WearNTear>() : null;
+
+            if (wearNTear != null)
+            {
+                // A breaking piece shows its own break effect.
+                wearNTear.Destroy();
                 return;
+            }
 
-            m_paused = false;
-            m_segmentStartTime = Time.time;
-            StartSegment();
-        }
-
-        private IEnumerator MarkTimerElapsed(float delay)
-        {
-            if (delay > 0f)
-                yield return new WaitForSeconds(delay);
-
-            m_timerElapsed = true;
-        }
-
-        private IEnumerator BreakAfterDelay(float delay)
-        {
-            if (delay > 0f)
-                yield return new WaitForSeconds(delay);
-
-            if (m_netView == null || !m_netView.IsValid())
-                yield break;
-
-            // Claim ownership first, mirroring ZNetViewHelper.Destroy() - the client that started
-            // this timer may no longer be the ZDO owner by the time it elapses (ownership can drift
-            // to another peer while this object stays loaded), and a non-owner's WearNTear.Destroy()
-            // never propagates. Without this, a stuck object would silently never break until some
-            // other event (e.g. a reload) happened to reclaim ownership or force it another way.
-            if (!m_netView.IsOwner())
-                m_netView.ClaimOwnership();
-
-            // A redeem boat expiring under the streamer: if they end up swimming right after, this redeemer is the cause.
-            DeathCreditHelper.NoteBoatExpiring(gameObject);
-
-            gameObject.GetComponent<WearNTear>()?.Destroy();
-        }
-
-        // Used instead of vanilla TimedDestruction for the non-breakOnDestroy path - TimedDestruction's
-        // own DestroyNow() only destroys if m_nview.IsOwner(), with no reclaim fallback, so it silently
-        // no-ops forever (once per second) if ownership ever drifted away from this client. Claiming
-        // ownership here mirrors ZNetViewHelper.Destroy(), which this reuses for the actual destroy.
-        private IEnumerator DestroyAfterDelay(float delay)
-        {
-            if (delay > 0f)
-                yield return new WaitForSeconds(delay);
-
-            if (m_netView == null || !m_netView.IsValid())
-                yield break;
-
-            DeathCreditHelper.NoteBoatExpiring(gameObject);
-
+            GetEffect((DestructionEffect)zdo.GetInt(s_effectHash, 0))?.Create(transform.position, transform.rotation);
             ZNetViewHelper.Destroy(gameObject);
+        }
+
+        private static EffectList GetEffect(DestructionEffect effect)
+        {
+            switch (effect)
+            {
+                case DestructionEffect.Small:
+                    return WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectSmall;
+                case DestructionEffect.Medium:
+                    return WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectMedium;
+                default:
+                    return null;
+            }
+        }
+
+        // The old start is the spawner's PC clock: the time left is worked out on this game's clock, between 0 and the
+        // full duration. Text this game can't read (another date format) gives the full duration.
+        private static long OldEndAtMs(string oldStarted, int duration)
+        {
+            double left = duration;
+
+            if (DateTime.TryParse(oldStarted, out DateTime started))
+                left = Math.Max(0.0, Math.Min(duration, duration - DateTime.Now.Subtract(started).TotalSeconds));
+
+            return NowMs + (long)(left * 1000.0);
         }
     }
 }

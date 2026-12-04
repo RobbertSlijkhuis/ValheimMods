@@ -10,7 +10,7 @@ Jötunn/BepInEx mods for Valheim (.NET 4.8). Each mod lives in its own subfolder
 ## Where logic belongs
 
 - `harmony/` classes should contain **only** Harmony patch methods (the `[HarmonyPrefix]`/`[HarmonyPostfix]`/`[HarmonyPatch]` methods themselves). No state, no standalone effect logic.
-- State and logic that a patch depends on (e.g. "is the player currently frozen") belongs in the corresponding `helpers/` class, exposed via a small public property/method the patch reads or calls.
+- State and logic that a patch depends on (e.g. "is the player currently frozen") belongs in the corresponding `helpers/` class, or in the `components/` class it is about, exposed via a small public property/method the patch reads or calls.
 - Most game-effect logic belongs in `helpers/`; use a `components/` `MonoBehaviour` when the logic needs to live on a GameObject (e.g. Unity lifecycle callbacks, per-instance state on a spawned prefab).
 
 ## Debugging

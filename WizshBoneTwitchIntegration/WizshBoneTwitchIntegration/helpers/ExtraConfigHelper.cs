@@ -286,6 +286,9 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return;
 
             customRewards.m_bannedUsers.Add(userToLower);
+
+            // Saved at once: a lost game connection skips the logout paths that save the list too.
+            WriteBannedUsersToFile(customRewards.m_bannedUsers);
         }
 
         public static void UnbanTwitchUser(string user)
@@ -295,7 +298,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (customRewards == null)
                 return;
 
-            customRewards.m_bannedUsers.Remove(user);
+            if (customRewards.m_bannedUsers.RemoveAll(banned => string.Equals(banned, user, System.StringComparison.OrdinalIgnoreCase)) > 0)
+                WriteBannedUsersToFile(customRewards.m_bannedUsers);
         }
 
         public static void WriteDefaultRedeemsTo(string path)

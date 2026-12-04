@@ -32,7 +32,12 @@ namespace WizshBoneTwitchIntegration.Commands
                 {
                     GameObject gameObject = obj.transform.root.gameObject;
 
-                    if (gameObject.GetComponent<TwitchCreatureClaim>() != null)
+                    // Only what a redeem spawned, not a creature or tame that was claimed by hand. The marker is
+                    // missing on creatures from before 6 July 2026 that weren't converted yet; their settings say it.
+                    bool isRedeemSpawn = gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn ?? false;
+                    bool isCreature = gameObject.GetComponent<Character>() != null;
+
+                    if (isCreature && (isRedeemSpawn || TwitchCreatureClaim.IsRedeemCreature(gameObject)))
                     {
                         ZNetView netView = gameObject.GetComponent<ZNetView>();
 

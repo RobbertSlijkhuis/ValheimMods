@@ -1,26 +1,71 @@
-# Multiplayer - findings and open questions
+# Multiplayer - how redeem objects sync
 
-Written 2026-10-09. Covers how creature config reaches other clients, the new monster attack/AI range
-scaling, and a proposed ZDO snapshot. Profile **Sync** itself is covered in `SYNC_ISSUES.md`.
-Nothing here has been tested with a second client yet. "Verified" below means read in code or in the
-decompiled game assembly, not tested in-game.
+First written 2026-10-09, rewritten 2026-12-04 after objects from a redeem started carrying their own settings.
+Profile **Sync** itself is covered in `SYNC_ISSUES.md`. Nothing here has been tested with a second client yet.
+"Verified" below means read in code or in the decompiled game assembly, not tested in-game.
 
-> **Linked to profile Sync:** if spawned objects carry their own config (see the ZDO snapshot idea below),
-> Sync may shrink or change entirely, so the Sync work in `SYNC_ISSUES.md` (accept/decline dialog etc.) is on
-> hold until this direction is decided.
+> **Linked to profile Sync:** spawned objects now carry their own settings, so a player without the redeem sees
+> and uses them the same. Whether Sync is still needed, and in what form, is open; the Sync work in
+> `SYNC_ISSUES.md` stays on hold until that is decided.
 
-## How creature config reaches other clients today
+## The rule
 
-- `TwitchCreaturePersistentData` writes one pipe-delimited string to the ZDO (`CreatureData_WBTI`):
-  `redeemer|redeemTitle|savedPrefab|ignoreWard|isFollowing|actualPrefab`. It is positional; optional trailing
-  parts are guarded with `data.Length > n`.
-- Every client that loads the creature runs `Awake()`, looks the redeem up **in its own loaded profile**
-  (`RedeemHelper.GetRedeemByTitle` -> `FindRedeemCreatureData`) and applies the result (`ApplyCreatureData`).
-  The actual `CreatureData` (size, colour, scales, gear, ...) is **not** in the ZDO.
-- If the client has no matching redeem, `Awake()` logs `Could not find redeem ...` / `Could not find creature ...`
-  and returns. The creature stays vanilla on that client (normal size, no recolour, no gear changes).
+An object from a redeem stores its settings in its own ZDO when it spawns. Every game reads them from there, so no
+game depends on its own profile. Later redeem edits don't change objects that are already in the world.
 
-## Monster attack / AI range scaling (added 2026-10-09)
+- **Larger settings** are stored as YAML (`helpers/DataYamlHelper.cs`): `ToYaml` writes only the fields that differ
+  from their default, by name (`RedeemData.MinimalDictionary`), so adding a field later never breaks saved objects.
+  `FromYaml` ignores unknown fields and returns null, with a warning, when the text can't be read.
+- **Anything that changes after spawning** gets its own ZDO key. Only the owner writes it.
+- **One-off events** use an RPC: opening a chest, and the follow/stay emotes.
+- **Version check:** `[NetworkCompatibility(CompatibilityLevel.EveryoneMustHaveMod, VersionStrictness.Patch)]`
+  (`WizshBoneTwitchIntegration.cs`). Everyone needs the same version, because another version reads these keys
+  differently or not at all.
+- **Viewer colours, visual viewer effects, the flashbang and the Settings tab** (safe zones, indestructible) stay
+  local: they come from each player's own files and are never saved on an object.
+
+## Surprise chest (`components/TwitchSurpriseChest.cs`)
+
+| Key | Type | Written |
+|---|---|---|
+| `WBTI_SurpriseChest_Data` | YAML of `SurpriseChestData`, loot already rolled | once |
+| `WBTI_SurpriseChest_RedeemerName`, `WBTI_SurpriseChest_RedeemTitle` | string | once |
+| `WBTI_SurpriseChest_IgnoreWard` | bool | once |
+| `WBTI_SurpriseChest_Opened` | bool | when opened |
+| `WBTI_SurpriseChest_NextItem` | int | per loot entry |
+
+- Loot is rolled when the chest spawns (`SurpriseChestHelper.RollLoot`) and saved in the YAML.
+- **Opening:** `TryTriggerOpen` sends the RPC `WBTI_SurpriseChest_RequestOpen`. Only the owner acts on it, and only
+  while the chest is closed, so two players can't both spawn the loot. A lost request just means pressing again.
+  Verified: `InvokeRPC` goes to everyone when there is no owner, hence the owner check in the handler.
+- **Handing out loot:** the owner runs the steps from `Update`, based on `Opened` and `NextItem`. `NextItem` is
+  raised before the entry spawns, so an error loses one entry at most and never repeats one. When the owner leaves,
+  the next owner carries on. Waits are local and start over on an owner change.
+- **Old chests (1.0.2 text):** a closed one is migrated by an owner that has the redeem. An open one despawns after
+  10 seconds, no redeem needed.
+
+## Creatures (`components/TwitchCreaturePersistentData.cs`)
+
+| Key | Type | Changes later |
+|---|---|---|
+| `WBTI_Creature_Data` | YAML of `CreatureData` | no |
+| `WBTI_Creature_RedeemerName`, `WBTI_Creature_RedeemTitle` | string | no |
+| `WBTI_Creature_IgnoreWard`, `WBTI_Creature_SameFaction` | bool | no |
+| `WBTI_Creature_MaxHealth`, `WBTI_Creature_DamageMultiplier` | float, worked out at spawn | no |
+| `WBTI_Spawner_Scaling`, `WBTI_Spawner_DamageScale`, `WBTI_Spawner_HealthScale` | the spawner's general settings at spawn (`models/SpawnerSettings.cs`) | no |
+| `ZDOVars.s_follow` (the game's own) | name of the followed player, empty means stay | yes |
+
+- `Awake` applies the YAML on every game, without a redeem lookup.
+- **Profile settings** (same faction, scaling, general scales) are resolved at spawn and saved, so games on
+  different profiles agree. A chest and a summoner pass theirs on to the creatures they spawn.
+- **Level, max health and the damage multiplier** are set once, at spawn. `Start` (owner only) puts the saved max
+  health back, because `Character.Awake` resets the max health of a creature at full health when its owner loads it.
+- **Follow/stay emotes:** the RPC `WBTI_Creature_SetFollow`, one per friendly creature in range. Only the owner saves
+  it.
+- **Old creatures (1.0.2 text `viewer|title|prefab|ignoreWard|following|summonedPrefab`):** a game with the redeem
+  applies it as before; once it owns the creature it writes the new keys.
+
+## Monster attack / AI range scaling
 
 - `helpers/AttackScaleHelper.cs` + `harmony/EntityScalePatchesWBTI.cs` multiply a resized Twitch creature's
   attack geometry by its root `localScale.x` (set from `CreatureData.size`):
@@ -33,106 +78,108 @@ decompiled game assembly, not tested in-game.
   simulated on this client).
 - Level effects are **not** included: `LevelEffects` scales a child transform, not the root, so a levelled
   monster keeps vanilla reach. Intended, matches vanilla.
-- **Multiplayer behaviour (reasoned, not tested):** only the creature's owner runs `UpdateAI` / `Attack`, so only
-  the owner's scale matters. Nothing is written to a ZDO and no RPCs are used. It is correct on a client only
-  if that client applied the creature's size in `Awake()`, which depends on the issue below.
+- **Multiplayer:** only the creature's owner runs `UpdateAI` / `Attack`, so only the owner's scale matters. Every
+  game applies the size from `WBTI_Creature_Data`, so the reach is right whichever game owns the creature.
 
-## Open issue: creature config depends on the client having the same redeem
+## Manual claims (`!claim`, `claim:`) (`models/ClaimData.cs`)
 
-| Case | Result |
-|------|--------|
-| Every client has the same profile (e.g. Sync was pressed) | Size, colour, gear and attack reach are correct everywhere, including after ownership changes. |
-| A client lacks the redeem (joined after Sync, missed/declined it, different profile) | That client sees the creature at normal size and unmodified. If it **becomes the owner**, the creature also fights with unscaled reach/AI range. |
+| Key | Type |
+|---|---|
+| `WBTI_Claim_UserName` | string, empty means not claimed |
+| `WBTI_Claim_DisplayName` | string |
+| `WBTI_Claim_ChannelId` | string, Twitch ID of the streamer who manages the claim, empty for an unstamped `claim:` |
+| `WBTI_Claim_Permanent` | bool |
 
-- Profile Sync (`SYNC_ISSUES.md`) narrows this but does not remove it: it only reaches players connected when
-  Sync is pressed, and a profile can be edited afterwards.
-- A mismatch in a redeem's *contents* (same title, different values) is silent: no error, wrong values.
+- `ClaimData` is the only place that knows these keys. Verified: `ZDO.Serialize` sends all keys of a ZDO together,
+  so the four can't arrive separately.
+- Other games see a change through `TwitchBasePersistentData.WatchClaim`, which polls the claim once a second (a ZDO
+  has no change event).
+- **A creature spawned by a redeem** stays the claim of its redeemer until it dies or is removed. `!unclaim`,
+  `WBTIUnclaim`, `unclaim:` and `claim:` do nothing on it (`TwitchCreatureClaim.IsRedeemCreature`).
+- **Old claims (1.0.2 text `Name|||False|<following>|`)** are converted by the owner, no redeem needed.
 
-## Idea: snapshot the creature's runtime config into the ZDO
+## Damage objects and placed pieces
 
-Goal: a creature carries what it needs, so no client depends on its local profile.
+| Key | Type | Component |
+|---|---|---|
+| `WBTI_Damage_Data` | YAML of `DamageData` | `TwitchPersistentDamage` |
+| `WBTI_Piece_AllowDrops` | bool | `TwitchPiecePersistentData` |
+| `WBTI_Impact_Landed` | bool | `TwitchImpactSettings` (flag `ImpactSettings`) |
 
-### Why the old attempt was dropped (commit `de417fed`, 2026-04-20)
+- Verified: `ImpactEffect`, `Aoe` and `Fire` only deal damage on the owner's game, which can be any player's. The
+  saved damage makes that the same for everyone.
+- Damage based on max health and armor is worked out once, at spawn, from the spawner's player, and saved.
+- A fire lit by a damage object copies its YAML (`PropagateToFire`).
+- **Falling objects** (`TwitchImpactSettings`, patch `harmony/ImpactPatchesWBTI.cs`): while falling they can hurt
+  players and deal the redeem's damage, scaled by speed up to `m_maxVelocity` 30 (the game scales impact damage
+  between `m_minVelocity` and `m_maxVelocity`; first impacts measured at 40+ m/s). The first real impact lands them:
+  the owner saves `WBTI_Impact_Landed` after that hit (postfix), and from then on they have their prefab's own damage
+  and `m_maxVelocity`, read from the prefab. Hits slower than `m_minVelocity` and hits on another shower object that is
+  still falling don't count. The prefix checks the saved flag before every hit, so a game that takes control later
+  uses the landed settings too.
+- **Old objects (1.0.2 text `redeemerName|title`):** migrated by an owner that has the redeem. Old falling objects
+  with that text count as landed.
 
-- The old `CreatureDataToString` / `StringToCreatureData` wrote ~18 `CreatureData` fields into one positional
-  string and parsed them back by index with `int.Parse` / `bool.Parse`. Adding, removing or reordering a field
-  made every previously saved creature throw on load.
-- The schema has kept moving: `index`, `isHallucination`, `random` are gone; `aggravatable` was removed just
-  before this note; `size`, `color`, `emissionColor`, `forceColor`, `speedMultiplier`, `idleSoundInterval`,
-  `isBoss`, `bossEvent`, `fullyPassive`, `alwaysFollowOwner`, `equipItems`, `removeEquipment` were added.
-- The old version never applied `size` in `Awake()` (only in `SetData`), so other clients never saw the size.
+## Timers (`components/TwitchPersistentDestruction.cs`, `components/TwitchTerrainReset.cs`)
 
-### Proposed approach
+| Key | Type |
+|---|---|
+| `WBTI_Destruction_EndAt` | long, world time in ms, 0 means no timer |
+| `WBTI_Destruction_PausedLeft` | long, ms left while a time stop holds the object, 0 means not paused |
+| `WBTI_Destruction_Effect` | int, `DestructionEffect` (none, small, medium) |
+| `PersistentBreakOnDestroy_WBTI` | bool |
+| `WBTI_TerrainReset_EndAt` | long, world time in ms |
 
-- **One hashed ZDO key per field** (e.g. `"WBTI_Creature_size".GetStableHashCode()`), read with a default, instead
-  of one positional string. A missing key reads as the default, so adding a field never invalidates old
-  creatures. This is also the pattern already used by the other networked components.
-- Write once from `SetData` / `SetInherited` on the spawning client (one-time config, safe to write
-  unconditionally). Read in `Awake()` on every client.
-- Keep the profile lookup as a **fallback** when the ZDO has no snapshot (creatures spawned before the change).
-- Read inside try/catch with per-field defaults; a bad value logs a warning instead of aborting the creature.
-- Move `ignoreWard` and `isFollowing` out of the positional string onto their own keys at the same time.
+- World time (`ZNet.GetTimeSeconds()`) is sent by the server to everyone, so every game shows the same countdown.
+  Verified in `ZNet.UpdateNetTime`: it stands still while a server has no players, and while single player is
+  paused. Sleeping skips it ahead.
+- Each timed object checks its end time every 0.25 s. Only the owner pauses, resumes and ends it, and plays the
+  effect. Without an owner, the server gives the object to a player in range (`ZDOMan.ReleaseNearbyZDOS`).
+- **Time stop:** a timer pauses while its object is inside any running time stop zone, whatever the zone's settings
+  and whether or not the zone freezes the object (the boat it is anchored to, weather, mist, traps and pieces are
+  never frozen). A time stop zone's own timer never pauses. The owner checks the zones loaded in its own game
+  (`TwitchTimeStopZone.IsInsideAnyZone`) and saves the time left; after the zone ends it waits 2 s before resuming,
+  so a time stop zone that is still loading can pause it again first.
+- **Traps in a time stop:** a trap inside a running zone doesn't fire (`TimeStopPatchesWBTI.Trap_OnTriggerEnter_Prefix`).
+  `TwitchTrapTimeStopHold` remembers who stepped on it and fires it once the zone ends for whoever is still on it. The
+  game only fires a trap in the game of the player or creature standing on it, and that game checks its own zones.
+- **Boat death credit:** every game calls `DeathCreditHelper.NoteBoatExpiring` once less than 1 s is left. It can
+  still miss when a game's world time runs more than about 0.75 s behind the owner's (decided to leave it).
+- **Timed terrain edits:** only the marker's owner resets the terrain and removes the marker. Other games get the
+  terrain change through the game's own sync (verified: `TerrainComp.CheckLoad` reloads, redraws and resets the grass
+  when the data changes) and the removal through the ZDO's destroy.
+- **Old timers (1.0.2 PC clock text):** converted once by the owner, on its own clock. Until then other games show
+  the countdown but don't remove the object or reset the terrain.
 
-### Candidate fields (everything a client applies when it loads a creature)
+## Weather zones (`components/TwitchWeatherZone.cs`)
 
-| Group | Fields |
-|-------|--------|
-| Look | `size`, `color`, `emissionColor`, `forceColor` |
-| Stats / behaviour | `level`, `isBoss`, `bossEvent`, `maxHealth`, `speedMultiplier`, `mistVision`, `idleSoundInterval`, `muteIdleSound`, `damageScale`, `healthScale`, `allowDamageStructures`, `allowDrops` |
-| Identity | `rename`, `name`, `group`, `friendly` |
-| Tame / follow | `commandable`, `alwaysFollowOwner`, `fullyPassive` |
-| Talking (`TwitchCreatureClaim`) | `talks`, `talkInteract`, `talkInterval`, `talkMessage` |
-| Gear (`CreatureGearHelper`) | `equipItems`, `removeEquipment` (store each list as one joined string) |
+- `Initialize(weathers, interval, force, height, radius, followTarget, frostResist)` on the spawning client writes
+  everything plus a `Configured` flag to the ZDO. `Awake()` on every copy reads it back and applies it to `EnvZone`
+  and the capsule. A single weather is a one-entry list.
+- **Cycle:** with more than one weather, `Update()` picks the current one from world time minus the stored start
+  time, so every game agrees without per-switch sync.
+- **Follow player:** the redeemer's player ZDOID is stored. Every client moves its own copy onto that player in
+  `LateUpdate()`, and the owner also calls `zdo.SetPosition()` so other peers keep receiving the zone.
+- **The newest zone wins**, whichever streamer it belongs to: every game keeps a list of its loaded zones and
+  removes the older ones (`WBTI_WeatherZone_StartMs`, then the ZDOID on a tie). Zones far apart are only compared
+  once one game has both loaded.
+- `OnDestroy()` clears a forced environment and the frost protection on every game, except when another loaded
+  zone holds the local player and sets the same thing (a newer zone replacing this one).
+- **Zones from 1.0.2** never saved their weather and do nothing after loading (`EnvZone_WBTI.prefab`:
+  `m_environment` empty, `m_force` 0), but they can take turns with a newer unforced zone as `EnvZone.s_triggered`.
+  Any game that loads one removes it.
+- An empty weather list uses "Clear" for that spawn only; the redeem isn't changed.
 
-Spawn-time only, not worth snapshotting: `announceMessage`, `amount`, `globalKeyAdd`, `globalKeyRemove`,
-`maxSpawned`, `position`, `positionOffset`, `positionRadius`, `facePlayer`. `prefabName` is already stored.
+## To fix later
 
-### Profile *settings* are read per client too
-
-Creature setup also reads profile settings on every client, not just the redeem: `ApplyHumanoid` uses
-`creaturesSameFaction`, `creaturesScaling` and the health-scale override via `ProfileSettingsHelper.Current`,
-and the damage patch uses `creaturesDamageScale`. Tier-based scaling goes through
-`ProgressionHelper.GetPlayerTier()` (not checked whether that depends on the local player). A snapshot would
-need the *resolved* values of these at spawn time as well, otherwise clients on different profiles still
-disagree on faction and scaling. Only creatures were surveyed; other redeem types were not.
-
-### Decisions still open
-
-- Whole table, or a first batch (Look + Stats / behaviour)?
-- Gear lists: snapshot them, or leave on the profile lookup?
-- `talkMessage` can be long. Max practical ZDO string size not checked.
-- **Behaviour change:** today a reload re-applies the *current* profile, so editing a redeem retroactively
-  changes creatures that are already spawned. A snapshot would keep their spawn-time settings.
-- Per-creature ZDO size is sent to every peer in range; fine for scalars, worth keeping an eye on with long strings.
-
-## Weather zone: config now networked (2026-10-09, untested)
-
-Found and fixed 2026-10-09 by reading code. **Not tested in-game with a second client.**
-
-- **Was:** `WeatherHelper.SpawnWeather` set `EnvZone.m_environment`, `EnvZone.m_force` and the capsule
-  `height` / `radius` locally after `Instantiate` and wrote none of it to the ZDO. Only `TwitchPersistentDestruction`
-  (duration / start time) synced. Other clients, and the owner after a zone reload, had the prefab defaults
-  (not checked, they are in the asset bundle), so other players probably never saw the weather.
-- **Now:** `components/TwitchWeatherZone.cs` (on the `EnvZone` prefab), same pattern as `TwitchTimeStopZone`:
-  - `Initialize(weathers, interval, force, height, radius, followTarget)` on the spawning client writes everything
-    plus a `Configured` flag to the ZDO (hashed keys). `Awake()` on every copy reads it back and applies it to
-    `EnvZone` and the capsule. A single weather is a one-entry list.
-  - **Cycle:** with more than one weather, `Update()` picks the current one from the shared world clock
-    (`ZNet.GetTimeSeconds()` minus the stored start time), so clients agree without per-switch sync and a reload or
-    late joiner lands on the right weather.
-  - **Follow player:** the redeemer's player ZDOID is stored. Every client moves its own copy of the zone onto that
-    player in `LateUpdate()` (a transform is not synced), and the owner also calls `zdo.SetPosition()` so other peers
-    keep receiving the zone. If the target isn't loaded on a client, or is destroyed (death, logout), the zone stays
-    where it was.
-  - `OnDestroy()` clears a forced environment on every client; before, only the spawning client did (`onEnd`).
-- **Behaviour change:** other players inside the zone now see the weather. They must be within the zone's radius,
-  and the zone must be loaded on their client.
-- **Known edge:** `OnDestroy` also runs when a zone merely unloads (player walks away), which would clear a forced
-  environment from a different zone the player is in. Same as the old `onEnd`.
-- **Related, unfixed:** `WeatherHelper.OnDestroy` nulls `_activeWeatherZone` even when a newer zone has replaced
-  the one being destroyed.
-- **To test:** second client stands in a fixed zone (sees the weather?), a cycling zone (same weather as the
-  streamer?), and next to a following streamer who walks away (zone and weather follow?). Relog inside a zone.
+- **Claim changes can still be lost over the network** (found 2026-12-04). Every game writes the claim keys itself
+  (`TwitchCreatureClaim.Init(string)`, `SetDisplayIndex`, `ClearClaimData`), after claiming ownership. Before writing,
+  `SetClaimDisplayName`, `SetClaimChannel` and `SetDisplayIndex` check that the ZDO still holds the same claimant
+  (`IsClaimedInZdoBy`, `ReadOwnClaim`). That check only sees another game's change once it has arrived over the
+  network. Example: another player renames a tame to `claim:Bob` while the streamer's game is renumbering Anna's
+  claims. If the streamer's write arrives last, Anna's claim and her numbered name ("Anna [2]") replace Bob's.
+  Proper fix: send every claim change as an RPC to the game that controls the creature, and let only that game write
+  the claim keys. That is a larger rework of the claims.
 
 ## Not checked yet
 
@@ -142,15 +189,24 @@ Found and fixed 2026-10-09 by reading code. **Not tested in-game with a second c
 - Whether `speedMultiplier` (applied with `*=` on `m_speed` / `m_runSpeed`) can stack if
   `ApplyVariables` runs more than once on one instance.
 - Whether Valheim's RPC layer accepts a 2 MB profile package (also listed in `SYNC_ISSUES.md`, issue 6).
+- **All death credits need a multiplayer review** (`DeathCreditHelper`, `harmony/DeathCreditPatchesWBTI.cs`).
+  They are most likely not all working in multiplayer: the causes are noted in static fields on the game where
+  something happens (a hit, a boat expiring, a terrain reset, ...), and only count when that is the streamer's game.
+  Known gaps (found 2026-12-04, left as they are until the review):
+  - Boat broken by damage: `NoteShipHit` runs on the attacker's game and `NoteShipDestroyed` on the game that owns
+    the boat, so a hit from a trap or creature owned by another player's game is missed.
+  - Boat running out: every game notes it once less than 1 s is left, which misses when that game's world time runs
+    more than about 0.75 s behind the owner's.
+  - Terrain reset: `NoteTerrainReset` is called in `TwitchTerrainReset.ApplyReset`, which since the code review only
+    runs on the marker's owner, so it misses when that isn't the streamer's game.
 
 ## Test checklist (two clients)
 
-1. Both clients on the same synced profile. Spawn a size 0.5 and a size 2 monster. Both clients should see the
-   scaled monster.
+The full list is in the plan's Verification section. For attack reach:
+
+1. Spawn a size 0.5 and a size 2 monster. Both clients see the scaled monster, also a client without the redeem.
 2. Stand next to the monster on client B, then move client A away so ownership moves to B. Check the monster
    still swings at its scaled reach: a size 0.5 monster should only swing when the target is close and should hit;
    a size 2 monster should swing from further out and hit.
-3. Repeat with client B on a profile that lacks the redeem. Expect: normal-sized monster on B, and wrong reach if
-   B owns it (documents the open issue).
-4. Area attacks (e.g. a stomping monster) at size 0.5 / 2.
-5. Ranged attackers: projectile spawn point is sensible at both sizes.
+3. Area attacks (e.g. a stomping monster) at size 0.5 / 2.
+4. Ranged attackers: projectile spawn point is sensible at both sizes.

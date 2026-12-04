@@ -33,9 +33,14 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 // MEADOWS
                 { ValheimCreatureType.Boar, new ValheimCreature(1.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Boar_piggy, new ValheimCreature(1.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Deer, new ValheimCreature(1.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Deer_White, new ValheimCreature(1.0f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Eikthyr, new ValheimCreature(1.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Greyling, new ValheimCreature(1.1f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Neck, new ValheimCreature(1.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_Meadows, new ValheimCreature(1.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_Meadows_noarcher, new ValheimCreature(1.2f, e.SpawnEffectSmall) },
 
                 // BLACK FOREST
                 { ValheimCreatureType.Bjorn, new ValheimCreature(2.8f, e.SpawnEffectMedium) },
@@ -45,6 +50,8 @@ namespace WizshBoneTwitchIntegration.Helpers
                 { ValheimCreatureType.Greydwarf_Shaman, new ValheimCreature(2.4f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Serpent, new ValheimCreature(2.2f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Skeleton, new ValheimCreature(2.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_Friendly, new ValheimCreature(2.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_NoArcher, new ValheimCreature(2.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Skeleton_Poison, new ValheimCreature(2.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.TheElder, new ValheimCreature(2.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Troll, new ValheimCreature(2.6f, e.SpawnEffectMedium) },
@@ -54,12 +61,14 @@ namespace WizshBoneTwitchIntegration.Helpers
                 { ValheimCreatureType.Bat_Swamp, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Blob, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.BlobElite, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.BogWitchKvastur, new ValheimCreature(3.4f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Bonemass, new ValheimCreature(3.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Draugr, new ValheimCreature(3.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Draugr_Elite, new ValheimCreature(3.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Draugr_Ranged, new ValheimCreature(3.2f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.BogWitchKvastur, new ValheimCreature(3.4f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Leech, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_Swamps, new ValheimCreature(3.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_Swamps_noarcher, new ValheimCreature(3.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Surtling, new ValheimCreature(3.5f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Wraith, new ValheimCreature(3.6f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Writhan, new ValheimCreature(3.2f, e.SpawnEffectSmall) },
@@ -70,19 +79,27 @@ namespace WizshBoneTwitchIntegration.Helpers
                 { ValheimCreatureType.Fenring, new ValheimCreature(4.3f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Fenring_Cultist, new ValheimCreature(4.6f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Hatchling, new ValheimCreature(4.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Leech_cave, new ValheimCreature(4.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Moder, new ValheimCreature(4.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.Skeleton_Mountains, new ValheimCreature(4.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_Mountains_noarcher, new ValheimCreature(4.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.StoneGolem, new ValheimCreature(4.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Ulv, new ValheimCreature(4.4f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Wolf, new ValheimCreature(4.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Wolf_cub, new ValheimCreature(4.2f, e.SpawnEffectSmall) },
 
                 // PLAINS
+                { ValheimCreatureType.BlobTar, new ValheimCreature(5.3f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Chicken, new ValheimCreature(5.0f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Deathsquito, new ValheimCreature(5.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Goblin, new ValheimCreature(5.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.GoblinArcher, new ValheimCreature(5.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.GoblinBrute, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.GoblinShaman, new ValheimCreature(5.4f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.BlobTar, new ValheimCreature(5.3f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Hare, new ValheimCreature(5.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Hen, new ValheimCreature(5.0f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Lox, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.Lox_Calf, new ValheimCreature(5.6f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Unbjorn, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Yagluth, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
 
@@ -102,64 +119,79 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 // ASHLANDS
                 { ValheimCreatureType.Asksvin, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Asksvin_hatchling, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.BlobLava, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.BonemawSerpent, new ValheimCreature(7.2f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Charred_Archer, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.Charred_Melee, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Charred_Archer_Fader, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Charred_Mage, new ValheimCreature(7.4f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Charred_Melee, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Charred_Melee_Fader, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Charred_Twitcher, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Charred_Twitcher_Summoned, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.DvergerAshlands, new ValheimCreature(7.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Fader, new ValheimCreature(7.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.FallenValkyrie, new ValheimCreature(7.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.LordReto, new ValheimCreature(7.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Morgen, new ValheimCreature(7.6f, e.SpawnEffectMedium) },
-                { ValheimCreatureType.FallenValkyrie, new ValheimCreature(7.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.Morgen_NonSleeping, new ValheimCreature(7.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.Troll_Summoned, new ValheimCreature(7.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Volture, new ValheimCreature(7.3f, e.SpawnEffectMedium) },
 
                 // DEEP NORTH
                 { ValheimCreatureType.Barka, new ValheimCreature(8.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.Bjorn_spiritcaller, new ValheimCreature(8.0f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.BlobAspect, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.BlobMork, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.BlobMorkMini, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.Bjorn_spiritcaller, new ValheimCreature(8.0f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Boar_spiritcaller, new ValheimCreature(8.0f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.Moose_spiritcaller, new ValheimCreature(8.0f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.Wolf_spiritcaller, new ValheimCreature(8.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.DvergerDeepNorth, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Elaking, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.ElakingLantern, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.ElakingMole, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.DvergerDeepNorth, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.FallenWarrior, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.FrostWisp, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.FrostWisp_Storm, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.FrozenKing, new ValheimCreature(8.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.FrozenKing_p2, new ValheimCreature(8.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.FrozenKing_p3, new ValheimCreature(8.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Frysling, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.GoblinDeepNorth, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Ghost_old, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Ghost_Void, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.GoblinDeepNorth, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Greydwarf_Frozen, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Greydwarf_Shaman_Frozen, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.JotunWarrior, new ValheimCreature(8.4f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.JotunWarriorDualWield, new ValheimCreature(8.4f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.JotunWitch, new ValheimCreature(8.4f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Moose, new ValheimCreature(8.4f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Moose_calf, new ValheimCreature(8.4f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Moose_spiritcaller, new ValheimCreature(8.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Seal, new ValheimCreature(8.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Seal_Pup, new ValheimCreature(8.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.ShadowPerson, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_aspect, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_DeepNorth, new ValheimCreature(8.2f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.TrollFrost, new ValheimCreature(8.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.Wolf_spiritcaller, new ValheimCreature(8.0f, e.SpawnEffectSmall) },
 
                 // HILDIR'S CHEST BOSSES
-                { ValheimCreatureType.Skeleton_Hildir, new ValheimCreature(2.2f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.Skeleton_Hildir_nochest, new ValheimCreature(2.2f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.GoblinShaman_Hildir, new ValheimCreature(5.4f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.GoblinShaman_Hildir_nochest, new ValheimCreature(5.4f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.GoblinBrute_Hildir, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
-                { ValheimCreatureType.GoblinBruteBros, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
-                { ValheimCreatureType.GoblinBruteBros_nochest, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
                 { ValheimCreatureType.Fenring_Cultist_Hildir, new ValheimCreature(4.6f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Fenring_Cultist_Hildir_nochest, new ValheimCreature(4.6f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.GoblinBruteBros, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.GoblinBruteBros_nochest, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.GoblinBrute_Hildir, new ValheimCreature(5.6f, e.SpawnEffectMedium) },
+                { ValheimCreatureType.GoblinShaman_Hildir, new ValheimCreature(5.4f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.GoblinShaman_Hildir_nochest, new ValheimCreature(5.4f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_Hildir, new ValheimCreature(2.2f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.Skeleton_Hildir_nochest, new ValheimCreature(2.2f, e.SpawnEffectSmall) },
 
                 // ROOTS
-                { ValheimCreatureType.TentaRoot, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.TentaRoot_wild, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.SummonedRoot, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Tendril, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
                 { ValheimCreatureType.Tendril_back, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
-                { ValheimCreatureType.SummonedRoot, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.TentaRoot, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
+                { ValheimCreatureType.TentaRoot_wild, new ValheimCreature(3.0f, e.SpawnEffectSmall) },
 
                 // ASPECTS
                 { ValheimCreatureType.Aspect_Bonemass, new ValheimCreature(3.6f, e.SpawnEffectMedium) },
@@ -221,15 +253,22 @@ namespace WizshBoneTwitchIntegration.Helpers
                     throw new RedeemException("To many of the same spawned creatures", ExceptionType.Warning);
                 }
 
-                if (redeem.userInput)
-                    creature.talkMessage = chat.GetLastMessageOfUser(customRewardEvent.RedeemerName)?.message;
+                CreatureData toSpawn = creature;
 
-                if (creature.amount > 0)
-                    SpawnCreatures(creature, Player.m_localPlayer.transform, customRewardEvent, redeem.ignoreWard);
+                // The viewer's message only goes on the spawned creature, so the redeem keeps its own.
+                if (redeem.userInput)
+                {
+                    toSpawn = creature.DeepClone<CreatureData>();
+                    toSpawn.talkMessage = chat.GetLastMessageOfUser(customRewardEvent.RedeemerName)?.message;
+                }
+
+                if (toSpawn.amount > 0)
+                    SpawnCreatures(toSpawn, Player.m_localPlayer.transform, customRewardEvent, redeem.ignoreWard);
             }
         }
 
-        public static void SpawnCreature(CreatureData creatureData, Transform transform, CustomRewardEvent customRewardEvent, bool ignoreWard = false, float force = 0f)
+        // spawner is only passed when the creature comes from something another player may have spawned (a surprise chest).
+        public static void SpawnCreature(CreatureData creatureData, Transform transform, CustomRewardEvent customRewardEvent, bool ignoreWard = false, float force = 0f, SpawnerSettings spawner = null)
         {
             GameObject prefab = PrefabManager.Instance.GetPrefab(creatureData.prefabName);
 
@@ -285,7 +324,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             creatureClaim.Init(creatureData, customRewardEvent);
 
             TwitchCreaturePersistentData persistentData = creature.AddComponent<TwitchCreaturePersistentData>();
-            persistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId);
+            persistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId, spawner: spawner);
             RedeemerTagHelper.Apply(creature, customRewardEvent);
 
             if (force > 0f)
@@ -313,11 +352,11 @@ namespace WizshBoneTwitchIntegration.Helpers
             valheimCreature.spawnEffects.Create(creature.transform.position, creature.transform.rotation);
         }
 
-        public static void SpawnCreatures(CreatureData creatureData, Transform transform, CustomRewardEvent customRewardEvent, bool ignoreWard = false, float force = 0f)
+        public static void SpawnCreatures(CreatureData creatureData, Transform transform, CustomRewardEvent customRewardEvent, bool ignoreWard = false, float force = 0f, SpawnerSettings spawner = null)
         {
             for (int i = 0; i < creatureData.amount; i++)
             {
-                SpawnCreature(creatureData, transform, customRewardEvent, ignoreWard, force);
+                SpawnCreature(creatureData, transform, customRewardEvent, ignoreWard, force, spawner);
             }
         }
 
@@ -375,39 +414,30 @@ namespace WizshBoneTwitchIntegration.Helpers
         // scale, etc.) under the child's own real prefab identity.
 
         /// <summary>
-        /// Resolves the CreatureData the summoning creature's own redeem configured for it, so its
-        /// children can inherit the same settings. Returns false (nothing to inherit) when the
-        /// summoner isn't itself resolvable to a real redeem entry - e.g. a wild creature only
-        /// claim:-renamed via chat, or one spawned via a redeem type this doesn't cover.
+        /// Hands back the settings the summoning creature carries, so its children can inherit them.
+        /// Returns false (nothing to inherit) when it has none - e.g. a wild creature only
+        /// claim:-renamed via chat - or when it came from a redeem shower, which configures no creature.
         /// </summary>
-        public static bool TryResolveParentCreatureData(Character owner, out CreatureData parentCreatureData, out string redeemerName, out string redeemTitle, out string redeemId, out string lookupPrefabName)
+        public static bool TryResolveParentCreatureData(Character owner, out CreatureData parentCreatureData, out string redeemerName, out string redeemTitle, out string redeemId, out bool ignoreWard, out SpawnerSettings spawner)
         {
             parentCreatureData = null;
             redeemerName = null;
             redeemTitle = null;
             redeemId = null;
-            lookupPrefabName = null;
+            ignoreWard = false;
+            spawner = null;
 
             TwitchCreaturePersistentData ownerData = owner?.gameObject.GetComponent<TwitchCreaturePersistentData>();
 
-            if (ownerData == null || (string.IsNullOrEmpty(ownerData.RedeemTitle) && string.IsNullOrEmpty(ownerData.RedeemId)))
+            if (ownerData == null || string.IsNullOrEmpty(ownerData.Settings?.prefabName))
                 return false;
 
-            RedeemData redeem = RedeemHelper.FindRedeem(ownerData.RedeemId, ownerData.RedeemTitle);
-
-            if (redeem == null)
-                return false;
-
-            CreatureData found = RedeemHelper.FindRedeemCreatureData(redeem, ownerData.SavedPrefabName);
-
-            if (found == null)
-                return false;
-
-            parentCreatureData = found;
+            parentCreatureData = ownerData.Settings;
             redeemerName = ownerData.RedeemerName;
             redeemTitle = ownerData.RedeemTitle;
-            redeemId = redeem.id;
-            lookupPrefabName = ownerData.SavedPrefabName;
+            redeemId = ownerData.RedeemId;
+            ignoreWard = ownerData.m_ignoreWard;
+            spawner = ownerData.Spawner;
             return true;
         }
 
@@ -430,7 +460,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// SpawnAbility) inherit <paramref name="parentCreatureData"/> - clones it, swaps in the
         /// child's own real prefab identity, and applies it the same way a direct redeem spawn would.
         /// </summary>
-        public static void ApplyInheritedScaling(GameObject child, GameObject prefab, CreatureData parentCreatureData, string redeemerName, string redeemTitle, string redeemId, string lookupPrefabName)
+        public static void ApplyInheritedScaling(GameObject child, GameObject prefab, CreatureData parentCreatureData, string redeemerName, string redeemTitle, string redeemId, bool ignoreWard, SpawnerSettings spawner)
         {
             // SpawnAbility isn't creature-exclusive (e.g. an AOE puddle or projectile) - only
             // inherit onto actual creatures, same gate the redeem-shower Spawn2 overload uses.
@@ -440,29 +470,44 @@ namespace WizshBoneTwitchIntegration.Helpers
             CreatureData childCreatureData = CloneForChild(parentCreatureData, prefab.name);
 
             TwitchCreaturePersistentData childData = child.GetComponent<TwitchCreaturePersistentData>() ?? child.AddComponent<TwitchCreaturePersistentData>();
-            childData.SetInherited(redeemerName, redeemTitle, redeemId, lookupPrefabName, childCreatureData);
+            childData.SetInherited(redeemerName, redeemTitle, redeemId, ignoreWard, spawner, childCreatureData);
         }
 
         public static void SetFollowInRadius(bool value)
         {
             Collider[] found = Physics.OverlapSphere(Player.m_localPlayer.transform.position, ProfileSettingsHelper.Current.creaturesFollowRadius, LayerMask.GetMask("character"));
 
+            // A creature can have several colliders, but is asked once.
+            HashSet<GameObject> handled = new HashSet<GameObject>();
+
             foreach (var item in found)
             {
                 GameObject rootObject = item.transform.root.gameObject;
-                MonsterAI monsterAI = rootObject.GetComponent<MonsterAI>();
 
-                if (monsterAI == null)
+                if (!handled.Add(rootObject))
                     continue;
 
                 TwitchCreaturePersistentData persistentData = rootObject.GetComponent<TwitchCreaturePersistentData>();
 
                 if (persistentData != null)
-                {
-                    persistentData.SetFollowing(value);
-                    monsterAI.SetFollowTarget(value ? Player.m_localPlayer.gameObject : null);
-                }
+                    persistentData.RequestFollow(value);
             }
+        }
+
+        // For the staff limit (see UnsummonMaxInstances_Transpiler): all loaded characters except those from a redeem.
+        public static List<Character> GetCharactersForSummonLimit()
+        {
+            List<Character> characters = new List<Character>();
+
+            foreach (Character character in Character.GetAllCharacters())
+            {
+                TwitchCreaturePersistentData persistentData = character.GetComponent<TwitchCreaturePersistentData>();
+
+                if (persistentData == null || !persistentData.IsFromRedeem)
+                    characters.Add(character);
+            }
+
+            return characters;
         }
 
         public static bool CancelRedeemCauseOfDungeon(List<CreatureData> creatures)

@@ -28,6 +28,15 @@ namespace WizshBoneTwitchIntegration.Harmony
             freezeData.FreezeDamage();
         }
 
+        // A trap inside a running time stop zone doesn't fire. Trap.OnTriggerEnter (private - patched by string name) is
+        // where the game fires it; TwitchTrapTimeStopHold fires it once the zone ends for whoever is still standing on it.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Trap), "OnTriggerEnter")]
+        public static bool Trap_OnTriggerEnter_Prefix(Trap __instance, Collider collider)
+        {
+            return !TwitchTrapTimeStopHold.TryHold(__instance, collider);
+        }
+
         // Block player input while frozen so the movement system can't fight the frozen rigidbody.
         [HarmonyPrefix]
         [HarmonyPatch(typeof(PlayerController), nameof(PlayerController.FixedUpdate))]

@@ -208,13 +208,19 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public Toggle ToggleRow(string label, string description, bool value, Action<bool> onChanged, bool defaultValue = false)
         {
+            return ToggleRow(label, description, value, onChanged, () => defaultValue);
+        }
+
+        /// <summary>For a default that depends on another field: it is looked up when the reset button is clicked.</summary>
+        public Toggle ToggleRow(string label, string description, bool value, Action<bool> onChanged, Func<bool> getDefault)
+        {
             GameObject card = BeginFieldCard(label, out float fieldY);
 
             (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
             Toggle toggle = GuiFieldBuilder.CreateBoolField(card, new Vector2(fieldCenterX, fieldY), fieldWidth, value, onChanged);
             // Toggle.isOn is a no-op when already equal to the target value, so this only fires the
             // listener above (and persists) when a reset actually changes anything.
-            GuiHelper.CreateResetButton(card, resetCenterX, fieldY, () => toggle.isOn = defaultValue);
+            GuiHelper.CreateResetButton(card, resetCenterX, fieldY, () => toggle.isOn = getDefault());
 
             EndFieldCard(card, description);
             return toggle;

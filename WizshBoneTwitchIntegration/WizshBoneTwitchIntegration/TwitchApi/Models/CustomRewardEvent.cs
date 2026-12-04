@@ -44,6 +44,12 @@ namespace WizshBoneTwitchIntegration.TwitchApi.Models
         public bool ResolveFailed;
 
         /// <summary>
+        /// Twitch no longer had this redemption waiting when we completed or refunded it, so it is not known whether the
+        /// viewer got the points back; the status then only says what we asked for.
+        /// </summary>
+        public bool ClosedElsewhere;
+
+        /// <summary>
         /// Why the redeem was rejected, in words for the viewer ("the streamer is inside a Twitch safe zone!"). Set before
         /// the refund; the chat message that tells the viewer follows once the refund result is known.
         /// </summary>

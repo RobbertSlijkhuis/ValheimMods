@@ -1,6 +1,7 @@
 ### 1.0.3
 ---
 #### General
+- **Everyone on a server, the server included, now needs the mod with exactly the same version.** Joining is refused otherwise.
 - Added a death counter at the top of the screen that shows how many times the streamer has died. It has its own "Death counter" section in the Settings tab, with a "Show death counter" setting to turn it off.
 - Added a "Show top death causers" setting (off by default) that lists the three viewers who caused the most deaths in the current world under the death counter, in gold, silver and bronze.
 - Added a "Show total death count" setting (on by default). Turn it off to count only the deaths in the current world instead of all deaths of the character.
@@ -9,6 +10,8 @@
 - Logging in to Twitch no longer goes through the Twitch SDK. The mod now logs in itself with the same "authorize in your browser" page, so the first login after starting the game can no longer do nothing. The login is never saved: restarting the game always starts logged out. Logging out also ends the login on Twitch, Twitch is asked every hour whether the login still stands (disconnecting the app on twitch.tv logs you out within the hour), and the login now only asks for the permissions it uses (no bits and no subscriptions).
 - The mod no longer includes the Twitch SDK or its native library (R66_core.dll), so nothing native is needed for Twitch anymore. The mod now also ships its debug file (WizshBoneTwitchIntegration.pdb).
 - Removed the "Quick test redeem key" setting and the WBTISetQuickRedeem command. Redeems can still be tested with the Test button in the Redeems tab and the WBTIUseRedeem command.
+- A redeem that fails because of an unexpected error is now refunded automatically, and the viewer is told in chat ("something went wrong!"). Before, it was left unresolved in the redeem history.
+- Fixed number fields reading 1.5 as a different number when your PC uses a decimal comma. Both 1.5 and 1,5 now work.
 
 #### Twitch Ward
 - Added a "Max Twitch Wards" setting (0 means unlimited). Once the limit is reached, placing another ward is blocked with a message. Existing wards are kept if you lower the limit. On a dedicated server a client only counts the wards near it, so it can place more than the limit there.
@@ -18,8 +21,42 @@
 
 #### Monsters
 - "Mute idle sound" is now called "Mute sounds" and also mutes the creature's alert sound (like a roar when it notices you). Creatures in existing redeems that have it enabled will now be silent on alert too.
+- Creatures from a redeem now carry their own settings. They look and behave the same for everyone with the mod, also without the redeem, and later changes to the redeem no longer change creatures that have already spawned. Existing creatures are converted when a player who has their redeem loads them, which sets their health to full one last time.
+- Fixed creatures getting their level and full health back every time they were loaded. They now keep their health, and a custom max health survives a relog too.
+- Creatures now keep the health/damage scaling and "Same faction" settings they spawned with, for everyone, so a creature no longer changes when another player's game takes control of it. Changing these settings or killing a boss only affects new creatures.
+- Fixed creatures with the wrong settings after a relog when a redeem has the same creature twice, or has a "|" in its title.
+- Fixed creatures from redeem showers losing their name and dropping items after a relog.
+- Fixed `!heal` not working on creatures from redeem showers until they were reloaded.
+- `WBTIRemoveCreatures` now only removes creatures spawned by a redeem. Before, it also removed wild creatures and tames that were claimed with `!claim` or `claim:`.
+- **A creature from a redeem now always stays with the viewer who redeemed it**, until it dies or is removed. `!unclaim`, `WBTIUnclaim`, `unclaim:` and `claim:` do nothing on it. Before, a released one could be claimed by another viewer, and could then lose its redeem settings after a relog.
+- Claims made with `!claim` or `claim:` now have their own saved data. Existing claims are converted automatically. Fixed a `|` in a `claim:` name breaking the claim after a relog (also for existing claims), and a `claim:` rename that could overwrite the settings of an older redeem creature.
+- A claim now remembers the streamer by Twitch ID instead of name, so it keeps expiring and getting its number (`[2]`) after the streamer changes their Twitch name.
+- Fixed `claim:` on a tame that was already claimed keeping the old claim: the old viewer could still `!unclaim` it and its chat was handled twice. Fixed `claim:` without a name leaving a broken claim behind. Fixed a claimed tame keeping the viewer's name when released after a relog, and a Rocky losing its name when released.
+- Releasing a claim of a viewer with their own colour now plays the same effect as claiming. A Rocky now gets a small effect on claim and release too.
+- Creatures summoned by a redeem's creature now follow the "ignore safe zone" setting of the redeem too.
+- Fixed a viewer's chat message replacing the talk message of the redeem itself.
+- Fixed the damage of creatures still being scaled with the "Health/damage scaling" setting off. A health or damage scale set on the creature itself replaces the general one, and only applies with the setting on.
+- Fixed commandable creatures that were still following since they spawned, or since the "Come here" emote, no longer following after a relog. A creature also no longer starts following another player when that player's game loads it.
+- The "Come here" and "No no no" emotes now only affect friendly creatures. "Come here" only works on commandable ones, and skips creatures that follow another player. "No no no" only stops creatures that follow you, also when you told them to by hand, and they stay at that spot.
+- "Commandable" can now be turned off for friendly creatures that the game itself makes commandable, like wolves. Picking a creature sets it to what the game has for that creature. **Existing redeems with a friendly wolf need "Commandable" turned on to stay commandable.**
+- Creatures from a redeem are no longer removed by the game's rules for summoned creatures (staff limit, player offline or too far away), and don't count towards your staff limit.
+- Fixed the creature picker showing the first creature (Abomination) for a new entry, or after a reset, without saving it.
+- Fixed the same for the status effect picker. Picking the same status effect again now keeps the duration you set.
+- Fixed a surprise chest's loot list still showing "New item" after the first item was filled in.
 
 #### Redeems
+- Traps, shower objects, explosions, the fires they light and pieces placed by a redeem now keep their own settings. They deal the same damage for every player, also for players without the redeem and after the redeem is edited or deleted, and a piece with "Allow drops" off drops nothing for anyone. A redeem title with a `|` in it no longer makes them lose their settings after a relog.
+- Damage based on max health and armor is now worked out once, when the object spawns, from the streamer's stats at that moment. Before, every player's game worked it out from its own player, and it could be skipped after a relog. With only chop or pickaxe damage (or none) there is nothing to scale: the damage is now used as it is, with a warning in the log, instead of becoming invalid.
+- Timers of redeem objects (boats, traps, pieces, falling objects, weather zones, mist, time stop zones and timed terrain edits) now count in world time, which is the same for every player. Every player sees the same time left, and only one game removes the object. Before, each game counted from the spawner's PC clock, so a player in another time zone could make an object disappear at once. Sleeping now skips the timer ahead, and timers stand still while the game is paused in single player.
+- The despawn effect of a timed redeem object now also plays after a relog.
+- Only the newest weather zone is kept, for every player, also after a relog and when several streamers share a world. Before, every second replacement failed and a relog forgot the active zone, so weather zones stacked up.
+- A weather redeem with an empty weather list now gives clear weather without writing "Clear" into the redeem.
+- Weather zones from an older version, which lost their weather on a relog and did nothing anymore, are removed when they load.
+- A time stop now also pauses an object's timer for players who load it later, and the pause holds when the player whose game controls the object leaves.
+- A time stop now pauses the timer of every redeem object inside it. Before, only objects it froze were paused, so the boat you were steering, weather zones, mist, traps and pieces kept counting down.
+- Traps no longer fire inside a time stop. Whoever is still standing on one when the time stop ends sets it off then.
+- A redeem boat that runs out while another player's game controls it now credits a drowning to its redeemer too.
+- Falling objects from a shower (like logs) now deal the redeem's damage on their first real impact, scaled by how fast they hit (full damage from 30 m/s). After that first impact they act like a normal object of their kind, also after a relog and for every player. Before, their damage dropped after a fixed 2.5 seconds, a relog gave them their full damage back, and they could no longer hurt players.
 - Added the "Slippery Ground" status effect (pick it in a Status Effect redeem): the streamer slides on any terrain like on the Deep North ice sheets for the effect's duration. Boats and building floors keep their normal grip, and ice shoes still prevent sliding.
 - Added the `WBTIRemoveTerrainEdit` console command to undo Twitch terrain edits and restore the original terrain. Permanent terrain edits (no duration) can now be undone too, but only edits made from this version on. Timed terrain edits now also reset their whole area for Rectangle and Chevron shapes.
 - Fixed redeems showing up on Twitch but not being handled in the game after a Twitch session dropped. The connection for redemptions is now closed on every logout (including a lost game-server connection) and opened fresh on login, so logging out and back in fixes it.
@@ -38,6 +75,10 @@
 - Redeems are now received through our own connection to Twitch instead of the Twitch SDK. If the connection drops it reconnects by itself, and redeems that were made in the meantime are picked up when it is back.
 - Completing or refunding a redeem (also automatically) now only shows as done after Twitch has accepted it. Before, a refund that did not get through still showed as refunded while the viewer kept the points. When Twitch does not accept it (for example without a connection) the redeem stays in the history, with a message, so you can try again. Automatic completes and refunds are tried a second time after a few seconds, and a redeem that still failed keeps counting as waiting in the logout and disable warnings, also when auto-resolve is on. The chat message that tells a viewer their redeem was refunded is now sent after Twitch has done the refund; if the refund fails, chat says the streamer will refund it by hand.
 - The "Reject when paused" setting is now called "Reject when in menus" and also rejects (and refunds) redeems while the WizshBone window is open, not only while the game is paused or the game menu is open. It was never covered before, because that window does not pause the game.
+- Surprise chests now carry their own settings and loot. Everyone with the mod can open them, also without the redeem, and later changes to the redeem no longer change a chest that has already spawned. The loot is picked when the chest spawns, so reloading the world can't change it. A creature that is at its Max spawned limit when its turn comes is skipped.
+- Fixed surprise chests that could stay in the world forever after a relog, or when the player who opened them left. The chest now continues where it was, and old chests that are stuck open disappear by themselves.
+- Creatures from a surprise chest now follow the "ignore safe zone" setting of the redeem.
+- A surprise chest that has nothing to spawn is now refunded before its announcement is shown, and one that is about to spawn while the streamer is respawning is refunded too.
 
 ### 1.0.2
 ---

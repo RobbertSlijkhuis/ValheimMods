@@ -82,12 +82,22 @@ namespace WizshBoneTwitchIntegration.Components
                 return;
             }
 
+            if (IsRedeemCreature(gameObject))
+                return;
+
             // This creature already existed before being claimed (wild tame renamed, or an
             // auto-scanned offer accepted via !claim) so the local client isn't guaranteed to
             // already own its ZDO - claim it so the persistent-data write below actually takes
             // effect, regardless of who owned it up to this point.
             if (m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
                 m_netView.ClaimOwnership();
+
+            // A "claim:" rename of a claimed creature replaces the old claim, as ReInit does: the old viewer's
+            // assignment and chat listener go, so only the new viewer has it.
+            TwitchCreatureAssignment previousAssignment = m_assignment;
+
+            if (previousAssignment != null)
+                m_chatting.onNewMessage.RemoveListener(CheckChatForMessage);
 
             m_assignment = new TwitchCreatureAssignment(userName, gameObject, permanent ? 0 : ProfileSettingsHelper.Current.chattingClaimDuration);
 
@@ -103,7 +113,15 @@ namespace WizshBoneTwitchIntegration.Components
                 // the player sees once a creature has ever been claim:-renamed - captured here, before
                 // any pending claim:-rename gets persisted, so the true original can be restored later.
                 if (m_netView != null && m_netView.IsValid())
+                {
                     m_originalTamedName = m_netView.GetZDO().GetString(ZDOVars.s_tamedName, "");
+
+                    // A non-creature (e.g. a Rocky) shows its saved name, and only falls back to its piece name while
+                    // that key doesn't exist (Tameable.GetName). Saving an empty name back on release would leave it
+                    // nameless, so it gets its piece name, as in ReInit (localized when shown).
+                    if (m_character == null && m_originalTamedName == "")
+                        m_originalTamedName = m_originalName ?? "";
+                }
             }
 
             // Null for a non-creature claim (e.g. a Rocky) - its name lives only in the Tameable's ZDO
@@ -115,24 +133,34 @@ namespace WizshBoneTwitchIntegration.Components
             // the claim (TwitchBasePersistentData's claim watcher). A timed claim that is reloaded just
             // gets its expiry timer restarted (see ReInit). A "claim:" rename is left unstamped on
             // purpose - a streamer's client adopts it later, for numbering only (see SetDisplayIndex).
+            // Saved on every claim, not just the first, so a re-claim replaces the previous viewer.
+            // Not for something spawned by a redeem that isn't a creature (no creature settings to check).
             if (!(gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn ?? false))
             {
-                // Refresh persistent data on every manual claim, not just the first - otherwise
-                // re-claim:-renaming an already-claimed creature leaves the previous claimant's name
-                // (and color, on reload) stuck in the ZDO forever, since SetData() would never run again.
-                // Only skip this for a genuinely redeem-spawned creature (IsRedeemSpawn) - one that already
-                // has real persistent data (title/prefab/color) which this claim:-rename must not wipe.
                 TwitchCreaturePersistentData persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
-                persistentData.SetData(m_assignment.userName, claimChannel: permanent ? "" : m_chatting.ClaimChannel, claimPermanent: permanent);
+                persistentData.SetClaim(m_assignment.userName, permanent ? "" : m_chatting.ClaimChannel, permanent);
             }
 
             ApplyRecolor();
 
-            m_chatting.AddCreatureAssignment(m_assignment);
+            if (previousAssignment != null)
+                m_chatting.ReplaceCreatureAssignment(previousAssignment, m_assignment);
+            else
+                m_chatting.AddCreatureAssignment(m_assignment);
+
             SetupNpcTalk();
             m_chatting.onNewMessage.AddListener(CheckChatForMessage);
 
             StartExpiry();
+        }
+
+        /// <summary>
+        /// A creature from a redeem (also one whose redeem this client doesn't have) belongs to its redeemer until it
+        /// dies or is removed: it can't be released, claimed or renamed with "claim:", and claim code never touches its data.
+        /// </summary>
+        public static bool IsRedeemCreature(GameObject creature)
+        {
+            return creature.GetComponent<TwitchCreaturePersistentData>()?.IsFromRedeem ?? false;
         }
 
         // Re-claiming an already-claimed creature (claim:-renaming it again) reuses this same
@@ -145,17 +173,31 @@ namespace WizshBoneTwitchIntegration.Components
             if (RecolorHelper.IsPetRock(gameObject))
             {
                 if (RecolorHelper.CanRecolorPetRock(m_assignment.userName, gameObject))
+                {
                     RecolorHelper.RecolorPetRock(m_assignment.userName, gameObject);
+                    PlayClaimEffect(gameObject);
+                }
                 else
                     RecolorHelper.UnColorPetRock(gameObject);
             }
             else if (RecolorHelper.CanRecolorCreature(m_assignment.userName, m_assignment.creature.name))
             {
                 RecolorHelper.RecolorCreature(m_assignment.userName, gameObject);
-                CreatureHelper.GetValheimCreature(m_assignment.creature.name)?.spawnEffects.Create(transform.position, transform.rotation);
+                PlayClaimEffect(gameObject);
             }
             else if (RecolorHelper.IsCreatureInList(m_assignment.creature.name))
                 RecolorHelper.UnColorCreature(gameObject);
+        }
+
+        // Played when a viewer with their own colour claims the creature, and again when that claim is released:
+        // the creature's own spawn effect, or the small one for a Rocky.
+        private static void PlayClaimEffect(GameObject target)
+        {
+            EffectList effects = RecolorHelper.IsPetRock(target)
+                ? WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectSmall
+                : CreatureHelper.GetValheimCreature(target.name)?.spawnEffects;
+
+            effects?.Create(target.transform.position, target.transform.rotation);
         }
 
         // Duration == 0 means permanent - only self-expire timed claims. Runs on its own schedule
@@ -174,11 +216,10 @@ namespace WizshBoneTwitchIntegration.Components
                 InvokeRepeating(nameof(CheckExpiry), ProfileSettingsHelper.Current.chattingInterval, ProfileSettingsHelper.Current.chattingInterval);
         }
 
-        // isSpawn must be passed explicitly rather than inferred from creatureData - the SpawnAbility
-        // placeholder-redeem rehydration path (TwitchCreaturePersistentData.Awake, m_savedPrefabName
-        // == "") is a genuine spawn with no CreatureData to reapply, so "creatureData != null" isn't
-        // a reliable signal. Getting this wrong excludes/includes a claim from index/bracket numbering
-        // incorrectly (see TwitchChatting.NonSpawnSiblings).
+        // isSpawn must be passed explicitly rather than inferred from creatureData - a genuine spawn whose
+        // saved settings can't be read (TwitchCreaturePersistentData.LoadCreatureData) has none, so
+        // "creatureData != null" isn't a reliable signal. Getting this wrong excludes/includes a claim
+        // from index/bracket numbering incorrectly (see TwitchChatting.NonSpawnSiblings).
         //
         // displayName and permanent are only meaningful for a manual claim (!isSpawn): the numbered name
         // the managing streamer's client stored in the ZDO, and whether the claim never expires. Also
@@ -207,11 +248,13 @@ namespace WizshBoneTwitchIntegration.Components
             if (m_originalName == null)
                 m_originalName = GetOriginalName();
 
-            // A manually-claimed non-creature (e.g. a Rocky) has no Character.m_name to restore, only
-            // the Tameable's ZDO name - which is the claimed name by now. Its unclaimed default is
-            // empty, so restore that on release instead of leaving the claimant's name stuck.
-            if (!isSpawn && m_character == null)
-                m_originalTamedName = "";
+            // A manual claim set up from the ZDO: the Tameable's saved name is the claimed name by now, and
+            // what it was before the claim wasn't kept. Restore the species name on release instead of
+            // leaving the claimant's name stuck. A creature gets an empty saved name: the game then shows
+            // Character.m_name (Tameable.GetHoverName), which OnDestroy puts back. A non-creature (e.g. a
+            // Rocky) shows its saved name directly, so it gets its species name there.
+            if (!isSpawn && m_originalTamedName == null)
+                m_originalTamedName = m_character != null ? "" : (m_originalName ?? "");
 
             if (previousAssignment != null)
                 m_chatting.ReplaceCreatureAssignment(previousAssignment, m_assignment);
@@ -240,6 +283,22 @@ namespace WizshBoneTwitchIntegration.Components
                 return;
 
             m_character.m_name = string.IsNullOrEmpty(displayName) ? m_assignment.userName : displayName;
+        }
+
+        // The claim became permanent (or timed) without changing hands, e.g. another player renamed it with "claim:" to
+        // the same name. Keeps the assignment, so its place in the "[n]" numbering stays; only the expiry follows.
+        public void ApplyPermanent(bool permanent)
+        {
+            if (m_isSpawn || m_assignment == null)
+                return;
+
+            int duration = permanent ? 0 : ProfileSettingsHelper.Current.chattingClaimDuration;
+
+            if (m_assignment.duration == duration)
+                return;
+
+            m_assignment.duration = duration;
+            StartExpiry();
         }
 
         // Whether this client's streamer is the one this claim is stamped with - the only client that
@@ -287,10 +346,21 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_creatureInteract != null)
                     Destroy(m_creatureInteract);
 
+                // The claim effect plays again on a real release only, not when the creature just unloads or dies.
                 if (m_assignment?.creature != null && RecolorHelper.CanRecolorPetRock(m_assignment.userName, m_assignment.creature))
+                {
                     RecolorHelper.UnColorPetRock(m_assignment.creature);
+
+                    if (m_isUnclaimDestroy)
+                        PlayClaimEffect(m_assignment.creature);
+                }
                 else if (m_assignment?.creature != null && RecolorHelper.CanRecolorCreature(m_assignment.userName, m_assignment.creature.name))
+                {
                     RecolorHelper.UnColorCreature(m_assignment.creature);
+
+                    if (m_isUnclaimDestroy)
+                        PlayClaimEffect(m_assignment.creature);
+                }
 
                 if (m_assignment != null)
                     m_assignment.creature = null;
@@ -310,9 +380,9 @@ namespace WizshBoneTwitchIntegration.Components
                 // creature must also clear the persisted claim data, not just this component - otherwise
                 // TwitchCreaturePersistentData's ZDO string field (and the Creature flag that makes
                 // TwitchBasePersistentData re-add it) survive, and the next reload re-hydrates the claim
-                // right back into existence under the same name. Only for !m_isSpawn - a redeem-spawned
-                // creature that was also claim:-renamed keeps its own real persistent data intact.
-                if (m_isUnclaimDestroy && !m_isSpawn)
+                // right back into existence under the same name. Never for a creature from a redeem, which
+                // keeps its own settings (it can't be released, so this is only a safety net).
+                if (m_isUnclaimDestroy && !m_isSpawn && !IsRedeemCreature(gameObject))
                 {
                     TwitchCreaturePersistentData persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>();
 
@@ -542,6 +612,10 @@ namespace WizshBoneTwitchIntegration.Components
         // snapshot (see UnclaimForUser for why that matters).
         public void Release()
         {
+            // A creature from a redeem stays its redeemer's claim until it dies or is removed.
+            if (IsRedeemCreature(gameObject))
+                return;
+
             m_isUnclaimDestroy = true;
             Unassign();
         }
@@ -627,6 +701,11 @@ namespace WizshBoneTwitchIntegration.Components
             if (m_isSpawn || channel == "" || persistentData == null)
                 return;
 
+            // Another game may have given the creature to another viewer since this game last read the claim: then
+            // nothing is written, also not the shown name, and OnZdoChanged sets the new claim up here shortly.
+            if (!persistentData.IsClaimedInZdoBy(m_assignment.userName))
+                return;
+
             if (persistentData.ClaimChannel == "")
             {
                 // An unstamped claim ("claim:" rename) - adopt it so it gets numbered. Needs the ZDO owned
@@ -635,7 +714,8 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
                     m_netView.ClaimOwnership();
 
-                persistentData.SetClaimChannel(channel);
+                if (!persistentData.SetClaimChannel(channel))
+                    return;
             }
             else if (persistentData.ClaimChannel != channel)
                 return;

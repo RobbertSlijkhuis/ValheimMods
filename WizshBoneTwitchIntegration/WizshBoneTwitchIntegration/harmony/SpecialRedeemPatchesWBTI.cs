@@ -1,7 +1,9 @@
 using HarmonyLib;
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Harmony
 {
@@ -65,6 +67,18 @@ namespace WizshBoneTwitchIntegration.Harmony
             Traverse.Create(__instance).Method("MoveTo", dt, go.transform.position, 0f, run).GetValue();
 
             return false;
+        }
+
+        // Summoning with a staff removes the player's oldest summons above the limit, and counts every creature with the
+        // same name that follows that player. Creatures from a redeem are left out: never removed, and they don't push
+        // out the player's own summons.
+        [HarmonyTranspiler]
+        [HarmonyPatch(typeof(Tameable), "UnsummonMaxInstances")]
+        public static IEnumerable<CodeInstruction> UnsummonMaxInstances_Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            return instructions.MethodReplacer(
+                AccessTools.Method(typeof(Character), nameof(Character.GetAllCharacters)),
+                AccessTools.Method(typeof(CreatureHelper), nameof(CreatureHelper.GetCharactersForSummonLimit)));
         }
     }
 }

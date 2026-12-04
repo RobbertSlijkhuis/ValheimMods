@@ -75,6 +75,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                 // come first or it'd be misread as a claim for a garbled "un<name>" username.
                 if (text.Contains("unclaim:"))
                 {
+                    // Does nothing on a creature from a redeem.
                     __instance.gameObject.GetComponent<TwitchCreatureClaim>()?.Release();
 
                     // Skip the vanilla rename entirely - Release()'s own teardown already restores
@@ -85,12 +86,21 @@ namespace WizshBoneTwitchIntegration.Harmony
                 if (!text.Contains("claim:"))
                     return true;
 
+                // A creature from a redeem stays its redeemer's: no claim, and no rename either.
+                if (TwitchCreatureClaim.IsRedeemCreature(__instance.gameObject))
+                    return false;
+
+                text = text.Replace("claim:", "");
+
+                // No name: just the rename, without an empty claim component that other code would take for a claim.
+                if (text == "")
+                    return true;
+
                 TwitchCreatureClaim creatureClaim = __instance.gameObject.GetComponent<TwitchCreatureClaim>();
 
                 if (creatureClaim == null)
                     creatureClaim = __instance.gameObject.AddComponent<TwitchCreatureClaim>();
 
-                text = text.Replace("claim:", "");
                 // A rename can be typed by any player, with or without chat - it never expires.
                 creatureClaim.Init(text, permanent: true);
                 return true;

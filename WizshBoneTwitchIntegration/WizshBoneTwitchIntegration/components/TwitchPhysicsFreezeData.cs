@@ -119,20 +119,14 @@ namespace WizshBoneTwitchIntegration.Components
                     m_aoes[i].m_initiateEffect.m_effectPrefabs = Array.Empty<EffectList.EffectData>();
                 }
 
-                // A redeem's own duration-based expiry (TwitchPersistentDestruction) is paused via
-                // Pause()/Resume() instead of the blanket TimedDestruction handling below, since it
-                // needs to remember and resume from the remaining time rather than just stopping/
-                // restarting - see TwitchPersistentDestruction.Pause() for why both its possible
-                // destruction paths (own coroutines, not TimedDestruction - see its DestroyAfterDelay/
-                // BreakAfterDelay) need this.
-                gameObject.GetComponent<TwitchPersistentDestruction>()?.Pause();
+                // A redeem's own timer (TwitchPersistentDestruction) pauses itself: its owner sees the
+                // object is inside a running time stop zone and saves the time left in the ZDO.
 
                 // TimedDestruction schedules its destroy call via InvokeRepeating, which keeps
                 // firing on schedule regardless of the component's enabled state - it has to be
                 // explicitly cancelled to stop the object from being destroyed while frozen. Every
                 // TimedDestruction found here is unrelated to TwitchPersistentDestruction (which
-                // no longer uses TimedDestruction at all, precisely so it isn't at the mercy of this
-                // blanket cancel - see its DestroyAfterDelay), so no exclusion is needed - e.g. the
+                // doesn't use TimedDestruction at all), so no exclusion is needed - e.g. the
                 // Smite rod's own short-lived TimedDestruction.
                 // Re-scanned on every call (not just the first) rather than cached, because some
                 // hazards (e.g. the Smite rod) get a TimedDestruction attached a few lines after
@@ -239,13 +233,10 @@ namespace WizshBoneTwitchIntegration.Components
                     }
                 }
 
-                // Same split as FreezeDamage(): TwitchPersistentDestruction resumes itself from the
-                // remaining time Pause() captured (it doesn't use TimedDestruction at all), other
-                // TimedDestruction uses just restart as-is, from scratch, with no exclusion needed.
+                // Same split as FreezeDamage(): TwitchPersistentDestruction resumes itself once the
+                // time stop zone is gone, other TimedDestruction uses just restart as-is, from scratch.
                 foreach (TimedDestruction timedDestruction in GetComponentsInChildren<TimedDestruction>(true))
                     timedDestruction.Trigger();
-
-                gameObject.GetComponent<TwitchPersistentDestruction>()?.Resume();
 
                 if (m_frozeRigidbody && m_rigidbody != null)
                     m_rigidbody.isKinematic = false;

@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Components
 {
@@ -23,6 +24,7 @@ namespace WizshBoneTwitchIntegration.Components
         ShipIdlePhysics   = 1 << 8,
         SpawnScale        = 1 << 9,
         RagdollRecolor    = 1 << 10,
+        ImpactSettings    = 1 << 11,
     }
 
     internal class TwitchBasePersistentData : MonoBehaviour
@@ -37,6 +39,13 @@ namespace WizshBoneTwitchIntegration.Components
         // type-specific component (Door, Ship, ImpactEffect, etc.) to narrow down what kind of object it is.
         private bool m_isRedeemSpawn;
         public bool IsRedeemSpawn => m_isRedeemSpawn;
+
+        /// <summary>The redeem marker straight from the ZDO, for code that runs before or without this component.</summary>
+        public static bool HasRedeemSpawnMark(ZDO zdo)
+        {
+            var flags = (PersistentComponentFlags)zdo.GetInt(s_activeComponentsHash, 0);
+            return flags.HasFlag(PersistentComponentFlags.RedeemSpawn);
+        }
 
         public void MarkRedeemSpawn()
         {
@@ -156,34 +165,37 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
 
                 if (flags.HasFlag(PersistentComponentFlags.Freeze))
-                    gameObject.AddComponent<TwitchFreezeData>();
+                    AddIfMissing<TwitchFreezeData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.ToggleDoor))
-                    gameObject.AddComponent<TwitchDoorPersistentData>();
+                    AddIfMissing<TwitchDoorPersistentData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.Piece))
-                    gameObject.AddComponent<TwitchPiecePersistentData>();
+                    AddIfMissing<TwitchPiecePersistentData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.HazardDamage))
-                    gameObject.AddComponent<TwitchPersistentDamage>();
+                    AddIfMissing<TwitchPersistentDamage>();
 
                 if (flags.HasFlag(PersistentComponentFlags.ShipSafeZone))
                     TwitchSafeZone.AttachToShip(gameObject);
 
                 if (flags.HasFlag(PersistentComponentFlags.Creature))
-                    gameObject.AddComponent<TwitchCreaturePersistentData>();
+                    AddIfMissing<TwitchCreaturePersistentData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.Destruction))
-                    gameObject.AddComponent<TwitchPersistentDestruction>();
+                    AddIfMissing<TwitchPersistentDestruction>();
 
                 if (flags.HasFlag(PersistentComponentFlags.ShipIdlePhysics))
-                    gameObject.AddComponent<TwitchShipIdlePhysicsData>();
+                    AddIfMissing<TwitchShipIdlePhysicsData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.SpawnScale))
-                    gameObject.AddComponent<TwitchScaledSpawn>();
+                    AddIfMissing<TwitchScaledSpawn>();
 
                 if (flags.HasFlag(PersistentComponentFlags.RagdollRecolor))
-                    gameObject.AddComponent<TwitchRagdollRecolor>();
+                    AddIfMissing<TwitchRagdollRecolor>();
+
+                if (flags.HasFlag(PersistentComponentFlags.ImpactSettings) || TwitchImpactSettings.IsOldShowerObject(gameObject, m_netView.GetZDO()))
+                    AddIfMissing<TwitchImpactSettings>();
             }
             catch (Exception e)
             {
@@ -191,21 +203,30 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // A component can already be on the prefab (e.g. TwitchPersistentDestruction on the weather and time stop zones),
+        // and a second one would run everything twice.
+        private void AddIfMissing<T>() where T : Component
+        {
+            if (gameObject.GetComponent<T>() == null)
+                gameObject.AddComponent<T>();
+        }
+
         // A manual creature claim is made (or renamed/released) by whichever client owns the chat, long
         // after other clients loaded the creature - and a ZDO has no change event, while Awake-time
         // rehydration only covers creatures that load afterwards. So every claimable instance (anything
         // with a BaseAI, or a Tameable for non-creature claims like a Rocky) polls its claim field and
         // hands any change to TwitchCreaturePersistentData. The first read here is the baseline, so a
-        // creature that rehydrates normally in Awake isn't applied twice.
+        // creature that rehydrates normally in Awake isn't applied twice. An old claim moved to its own
+        // keys reads the same, so that move is no change.
         private const float ClaimWatchInterval = 1f;
-        private string m_lastClaimData;
+        private ClaimData m_lastClaimData;
 
         private void StartClaimWatcher()
         {
             if (gameObject.GetComponent<BaseAI>() == null && gameObject.GetComponent<Tameable>() == null)
                 return;
 
-            m_lastClaimData = m_netView.GetZDO().GetString(TwitchCreaturePersistentData.s_creatureDataHash, "");
+            m_lastClaimData = ClaimData.Read(m_netView.GetZDO());
 
             // Randomized start so every creature loaded in the same frame doesn't poll in the same frame.
             InvokeRepeating(nameof(WatchClaim), ClaimWatchInterval + UnityEngine.Random.value, ClaimWatchInterval);
@@ -218,9 +239,9 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_netView == null || !m_netView.IsValid())
                     return;
 
-                string current = m_netView.GetZDO().GetString(TwitchCreaturePersistentData.s_creatureDataHash, "");
+                ClaimData current = ClaimData.Read(m_netView.GetZDO());
 
-                if (current == m_lastClaimData)
+                if (current.SameAs(m_lastClaimData))
                     return;
 
                 m_lastClaimData = current;
@@ -229,7 +250,7 @@ namespace WizshBoneTwitchIntegration.Components
 
                 if (creatureData != null)
                     creatureData.OnZdoChanged();
-                else if (current != "")
+                else if (current.IsClaimed)
                     gameObject.AddComponent<TwitchCreaturePersistentData>(); // its Awake rehydrates from the ZDO
             }
             catch (Exception e)

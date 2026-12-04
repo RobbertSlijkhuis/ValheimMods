@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
@@ -17,14 +16,27 @@ namespace WizshBoneTwitchIntegration.Components
 
         private ZNetView m_netView;
 
-        // Time.time at which the reset fires, or -1 before the countdown starts. Read by RedeemTimerLabel.
-        private float m_resetAt = -1f;
+        private const float CheckInterval = 0.25f;
 
-        public float RemainingSeconds => m_resetAt < 0f ? -1f : Mathf.Max(0f, m_resetAt - Time.time);
+        // Whether this edit has a countdown. Read by RedeemTimerLabel through RemainingSeconds.
+        private bool m_counting;
+
+        // An edit from 1.0.2, not converted yet: its reset time worked out from the old text on this game's clock.
+        private bool m_isOld;
+        private long m_oldResetAtMs;
+
+        private static long NowMs => (long)(ZNet.instance.GetTimeSeconds() * 1000.0);
+
+        public float RemainingSeconds => m_counting ? Mathf.Max(0f, (ResetAtMs() - NowMs) / 1000f) : -1f;
 
         public bool IsPaused => false;
 
+        // World time in ms when the edit is reset, so every game counts down the same.
+        private const string KeyResetAt = "WBTI_TerrainReset_EndAt";
+
+        // Saved by 1.0.2 (and the builds before this one) as the spawner's PC clock text. Only read, to convert those edits.
         private const string KeyStarted  = "TerrainReset_Started_WBTI";
+
         private const string KeyDuration = "TerrainReset_Duration_WBTI";
         private const string KeyPosX     = "TerrainReset_PosX_WBTI";
         private const string KeyPosY     = "TerrainReset_PosY_WBTI";
@@ -42,34 +54,39 @@ namespace WizshBoneTwitchIntegration.Components
 
                 Instances.Add(this);
 
-                string started = m_netView.GetZDO().GetString(KeyStarted, "");
-                if (started == "")
+                ZDO zdo = m_netView.GetZDO();
+
+                // Not set up yet: Initialize follows at spawn.
+                if (!zdo.GetFloat(KeyRadius, out float radius))
                     return;
 
-                float duration = m_netView.GetZDO().GetFloat(KeyDuration, 0f);
+                if (zdo.GetLong(KeyResetAt, 0L) != 0L)
+                {
+                    StartCountdown(radius);
+                    return;
+                }
+
+                float duration = zdo.GetFloat(KeyDuration, 0f);
 
                 // Permanent edit: nothing to count down, the marker just waits for WBTIRemoveTerrainEdit.
                 if (duration <= 0f)
                 {
-                    RegisterDebugOutline(m_netView.GetZDO().GetFloat(KeyRadius, 8f));
+                    RegisterDebugOutline(radius);
                     return;
                 }
 
-                float timePassed = (float)DateTime.Now.Subtract(DateTime.Parse(started)).TotalSeconds;
-                float remaining  = duration - timePassed;
+                string started = zdo.GetString(KeyStarted, "");
 
-                if (remaining <= 0f)
-                {
-                    ApplyResetAndDestroy();
-                }
-                else
-                {
-                    StartCountdown(remaining, m_netView.GetZDO().GetFloat(KeyRadius, 8f));
-                }
+                if (started == "")
+                    return;
+
+                m_isOld = true;
+                m_oldResetAtMs = OldResetAtMs(started, duration);
+                StartCountdown(radius);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchTerrainReset.Start failed: " + e);
+                Jotunn.Logger.LogError("TwitchTerrainReset.Awake failed: " + e);
             }
         }
 
@@ -77,7 +94,6 @@ namespace WizshBoneTwitchIntegration.Components
         {
             ZDO zdo = m_netView.GetZDO();
 
-            zdo.Set(KeyStarted,  DateTime.Now.ToString());
             zdo.Set(KeyDuration, duration);
             zdo.Set(KeyPosX,     targetPos.x);
             zdo.Set(KeyPosY,     targetPos.y);
@@ -85,9 +101,31 @@ namespace WizshBoneTwitchIntegration.Components
             zdo.Set(KeyRadius,   radius);
 
             if (duration > 0f)
-                StartCountdown(duration, radius);
+            {
+                zdo.Set(KeyResetAt, NowMs + (long)(duration * 1000.0));
+                StartCountdown(radius);
+            }
             else
                 RegisterDebugOutline(radius);
+        }
+
+        // The old start is the spawner's PC clock: the time left is worked out on this game's clock, between 0 and the
+        // full duration. Text this game can't read (another date format) gives the full duration.
+        private static long OldResetAtMs(string started, float duration)
+        {
+            double left = duration;
+
+            if (DateTime.TryParse(started, out DateTime startTime))
+                left = Math.Max(0.0, Math.Min(duration, duration - DateTime.Now.Subtract(startTime).TotalSeconds));
+
+            return NowMs + (long)(left * 1000.0);
+        }
+
+        // The saved reset time, or for an old edit not converted yet the one worked out on this game.
+        private long ResetAtMs()
+        {
+            long resetAt = m_netView != null && m_netView.IsValid() ? m_netView.GetZDO().GetLong(KeyResetAt, 0L) : 0L;
+            return resetAt == 0L && m_isOld ? m_oldResetAtMs : resetAt;
         }
 
         // Debug-mode visuals (client-local): the area that will be reset. The marker has no
@@ -97,15 +135,52 @@ namespace WizshBoneTwitchIntegration.Components
             ColliderBoundsHelper.RegisterCylinder(gameObject, ColliderBoundsHelper.TerrainEditColor, radius, DebugOutlineHeight);
         }
 
-        private void StartCountdown(float delay, float radius)
+        private void StartCountdown(float radius)
         {
-            m_resetAt = Time.time + delay;
+            m_counting = true;
 
             // ...and, for timed edits, the time left.
             RegisterDebugOutline(radius);
             RedeemTimerHelper.Register(this);
 
-            StartCoroutine(ResetAfterDelay(delay));
+            InvokeRepeating(nameof(CheckReset), UnityEngine.Random.value * CheckInterval, CheckInterval);
+        }
+
+        // The owner resets the terrain when the time comes; every game shows the countdown. An old edit is converted by
+        // its owner first.
+        private void CheckReset()
+        {
+            try
+            {
+                if (m_netView == null || !m_netView.IsValid())
+                    return;
+
+                ZDO zdo = m_netView.GetZDO();
+
+                if (zdo.GetLong(KeyResetAt, 0L) == 0L)
+                {
+                    if (!m_isOld || !m_netView.IsOwner())
+                        return;
+
+                    zdo.Set(KeyResetAt, Math.Max(1L, m_oldResetAtMs));
+                }
+
+                if (NowMs < zdo.GetLong(KeyResetAt, 0L))
+                    return;
+
+                // Only the owner resets and removes the marker. Other games get the terrain change through TerrainComp's
+                // own sync (CheckLoad reloads, redraws and resets the grass) and the removal through the ZDO's destroy.
+                // A non-owner removing it would only remove its own copy, which the game then creates again.
+                if (!m_netView.IsOwner())
+                    return;
+
+                CancelInvoke(nameof(CheckReset));
+                ApplyResetAndDestroy();
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchTerrainReset.CheckReset failed: " + e);
+            }
         }
 
         public void OnDestroy()
@@ -113,12 +188,6 @@ namespace WizshBoneTwitchIntegration.Components
             Instances.Remove(this);
             ColliderBoundsHelper.Unregister(gameObject);
             RedeemTimerHelper.Unregister(this);
-        }
-
-        private IEnumerator ResetAfterDelay(float delay)
-        {
-            yield return new WaitForSeconds(delay);
-            ApplyResetAndDestroy();
         }
 
         // Undoes the edit immediately and removes the marker, from any client (claims ownership of

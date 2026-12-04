@@ -51,6 +51,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         private bool m_validating;
         // The revoke of the last deliberate logout; the logout and quit steps give it a moment to finish.
         private Task m_revokeTask;
+        // The cleanup after a lost game connection (see OnDestroy). Static: it outlives the component that started it,
+        // and the login in the next world waits for it, or it could remove the rewards that login just made.
+        private static Task s_lostConnectionCleanup = Task.CompletedTask;
 
         // LogoutProgressHUD is the one Gui.* panel that still lives here - Show/UpdateMessage/Hide
         // are called directly from this class's own logout/quit sequence below, unlike
@@ -74,8 +77,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
         // A login that is still waiting (for Twitch, or for the player) must not finish on a component that is gone.
         // Destroyed while still logged in means the game connection was lost: Game.Logout() skips every logout path
-        // above, so the login is ended here instead - on Twitch's side too, and nothing of it is carried to the next
-        // world, which logs in again.
+        // below, so the login is ended here instead - the rewards are removed and the token is revoked in the
+        // background, and nothing of it is carried to the next world, which logs in again.
         private void OnDestroy()
         {
             m_loginGeneration++;
@@ -85,8 +88,35 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 return;
 
             m_loggedIn = false;
-            _ = TwitchOAuthClient.RevokeAsync(TwitchSession.AccessToken);
+
+            // Started before the session is wiped: the clear takes its token and channel id when it is asked for.
+            s_lostConnectionCleanup = RemoveRewardsAndRevokeAsync(m_customRewards, TwitchSession.AccessToken);
             TwitchSession.Clear();
+        }
+
+        // The token is revoked last, since removing the rewards needs it. Never throws.
+        private static async Task RemoveRewardsAndRevokeAsync(TwitchCustomRewards customRewards, string token)
+        {
+            try
+            {
+                Jotunn.Logger.LogWarning("[WBTI] The game connection was lost, removing the redeems from Twitch.");
+
+                if (!await customRewards.ClearRewards())
+                    Jotunn.Logger.LogWarning("[WBTI] Not all redeems could be removed from Twitch. Any left are cleaned up the next time redeems are enabled.");
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not remove the redeems after the game connection was lost: {e}");
+            }
+
+            try
+            {
+                await TwitchOAuthClient.RevokeAsync(token);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not revoke the Twitch login: {e.Message}");
+            }
         }
 
         private void OnGUIAvailable()
@@ -153,8 +183,17 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
                 TwitchOAuthClient.PollResult granted = await WaitForAuthorizationAsync(device, generation);
 
+                // Usually long done by now; it always ends, since every Twitch request has its own time limit.
+                await s_lostConnectionCleanup;
+
                 if (generation != m_loginGeneration)
+                {
+                    // Authorized just as the login was replaced: nobody will use the token, so it is ended on Twitch too.
+                    if (granted != null)
+                        _ = TwitchOAuthClient.RevokeAsync(granted.AccessToken);
+
                     return;
+                }
 
                 m_waitingForCode = false;
                 m_device = null;
@@ -199,7 +238,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
                 TwitchOAuthClient.PollResult result = await TwitchOAuthClient.PollAsync(device.Code, TwitchApp.LoginScopes);
 
-                if (generation != m_loginGeneration)
+                // A token that was granted anyway still goes back to LoginAsync, which revokes it.
+                if (generation != m_loginGeneration && result.Status != TwitchOAuthClient.PollStatus.Granted)
                     return null;
 
                 // Twitch answered (even if only "not yet"): the connection is fine.
@@ -275,7 +315,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
             m_userInfo = user;
 
-            // The channel name is only known now, and claim ownership (TwitchChatting.ClaimChannel)
+            // The channel ID is only known now, and claim ownership (TwitchChatting.ClaimChannel)
             // depends on it - number the claims this client already holds / can adopt.
             gameObject.GetComponent<TwitchChatting>()?.RefreshAllDisplayIndexes();
 

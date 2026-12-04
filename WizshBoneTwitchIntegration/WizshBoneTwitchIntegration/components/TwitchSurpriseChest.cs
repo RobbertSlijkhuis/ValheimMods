@@ -1,5 +1,4 @@
-﻿using System.Collections;
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
@@ -7,28 +6,61 @@ using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Components
 {
+    /// <summary>
+    /// A surprise chest carries everything it needs in its own ZDO: its settings with the loot that was picked when it
+    /// spawned (YAML), whether it is open, and which loot entry is next. No client needs the redeem. Only the owner
+    /// opens it, hands out the loot and removes it, and any later owner continues from what the ZDO says.
+    /// </summary>
     internal class TwitchSurpriseChest : MonoBehaviour
     {
-        ZNetView m_netView;
-        private readonly int chestDataHash = "SurpriseChestData_WBTI".GetStableHashCode();
-        private readonly int openedHash = "WBTI_SurpriseChest_Opened".GetStableHashCode();
+        private const string RequestOpenRpc = "WBTI_SurpriseChest_RequestOpen";
+
+        private static readonly int s_dataHash         = "WBTI_SurpriseChest_Data".GetStableHashCode();
+        private static readonly int s_redeemerNameHash = "WBTI_SurpriseChest_RedeemerName".GetStableHashCode();
+        private static readonly int s_redeemTitleHash  = "WBTI_SurpriseChest_RedeemTitle".GetStableHashCode();
+        private static readonly int s_ignoreWardHash   = "WBTI_SurpriseChest_IgnoreWard".GetStableHashCode();
+        private static readonly int s_openedHash       = "WBTI_SurpriseChest_Opened".GetStableHashCode();
+        private static readonly int s_nextItemHash     = "WBTI_SurpriseChest_NextItem".GetStableHashCode();
+
+        // "redeemer|title" of a chest saved before it carried its own settings. Only read, to migrate it.
+        private static readonly int s_legacyDataHash = "SurpriseChestData_WBTI".GetStableHashCode();
+
+        // How long a chest that needs no interaction stays closed.
+        private const float AutoOpenDelay = 1.5f;
+
+        // From opening to the first piece of loot, so the open animation can finish.
+        private const float FirstItemDelay = 4f;
+
+        // How long the chest lingers after its last piece of loot has come out, before removing itself.
+        private const float DespawnDelayAfterLoot = 10f;
+
+        // What the owner is waiting to do (see GetNextStep). Zero and up is the index of the loot entry to hand out.
+        private const int StepNone = -1;
+        private const int StepAutoOpen = -2;
+        private const int StepDespawn = -3;
+
+        private ZNetView m_netView;
 
         // Dedupes this client's own reaction to the ZDO "opened" flag (see Update()) so the open
         // animation/effect fires exactly once locally, no matter which client actually set the flag.
         private bool m_openHandledLocally;
 
-        // How long the chest lingers after its last piece of loot has come out, before removing itself.
-        private const float DespawnDelayAfterLoot = 10f;
+        // The settings were read from the ZDO. Failed: they are there, but can't be read.
+        private bool m_loaded;
+        private bool m_loadFailed;
+
+        private bool m_wasOwner;
+        private bool m_migrationTried;
+        private int m_step = StepNone;
+        private float m_stepStartedAt;
 
         private string m_redeemerName;
         private string m_redeemTitle;
-        private int m_amount;
+        private bool m_ignoreWard;
         private float m_force;
         private List<SurpriseChestSpawnData> m_items;
-        private float m_openDelay = 1.5f;
         // TODO: implement mimic behaviour
         private bool m_mimic;
-        private bool m_random;
         private int m_yeetChance = 5;
         private float m_spawnDelay = 0.7f;
         private Transform m_spawnPoint;
@@ -38,7 +70,7 @@ namespace WizshBoneTwitchIntegration.Components
         public TwitchSurpriseChestInteract m_surpriseChestInteract;
         public string m_type;
 
-        public bool IsOpened => m_netView != null && m_netView.IsValid() && m_netView.GetZDO().GetBool(openedHash, false);
+        public bool IsOpened => m_netView != null && m_netView.IsValid() && m_netView.GetZDO().GetBool(s_openedHash, false);
 
         EffectList chestOpeningEffects = new EffectList();
         EffectList despawnEffect = new EffectList();
@@ -61,32 +93,7 @@ namespace WizshBoneTwitchIntegration.Components
                 m_spawnPoint = transform.Find("spawnpoint");
                 m_spawnPointOriginalRotation = m_spawnPoint.rotation;
 
-                if (m_netView == null || !m_netView.IsValid())
-                    return;
-
-                string chestDataString = m_netView.GetZDO().GetString(chestDataHash, "");
-
-                if (chestDataString == "")
-                    return;
-
-                string[] chestRedeemData = chestDataString.Split('|');
-                m_redeemerName = chestRedeemData[0];
-                m_redeemTitle = chestRedeemData[1];
-
-                TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
-                RedeemData redeem = RedeemHelper.FindRedeem(baseData?.RedeemId, m_redeemTitle);
-
-                if (redeem == null || redeem.chestData == null)
-                {
-                    Jotunn.Logger.LogError("Could not find redeem or chestdata is null!");
-                    return;
-                }
-
-                // A chest saved before ids were stored gets its id written now (by its owner).
-                baseData?.SetRedeemId(redeem.id);
-
-                ApplyChestData(redeem.chestData);
-                m_mapPin = Minimap.instance.AddPin(transform.position, Minimap.PinType.Icon3, "Surprise Chest", false, false);
+                m_netView?.Register(RequestOpenRpc, RPC_RequestOpen);
             }
             catch (System.Exception e)
             {
@@ -94,58 +101,140 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        public void Init(SurpriseChestData chestData, CustomRewardEvent customRewardEvent)
+        /// <summary>
+        /// Called on the client that spawns the chest. <paramref name="chestData"/> is the chest's own copy with its
+        /// loot already picked (<see cref="SurpriseChestHelper.RollLoot"/>), never the redeem's.
+        /// </summary>
+        public void Init(SurpriseChestData chestData, CustomRewardEvent customRewardEvent, bool ignoreWard)
         {
-            m_redeemerName = customRewardEvent.RedeemerName;
-            m_redeemTitle = customRewardEvent.CustomRewardTitle;
-
-            ApplyChestData(chestData);
-
-            m_netView.GetZDO().Set(chestDataHash, $"{m_redeemerName}|{m_redeemTitle}");
+            WriteData(chestData, customRewardEvent.RedeemerName, customRewardEvent.CustomRewardTitle, ignoreWard);
             gameObject.GetComponent<TwitchBasePersistentData>()?.SetRedeemId(customRewardEvent.RedeemId);
             RedeemerTagHelper.Apply(gameObject, customRewardEvent);
-            m_mapPin = Minimap.instance.AddPin(transform.position, Minimap.PinType.Icon3, "Surprise Chest", false, false);
 
+            TryLoad();
             TriggerSpawnEffects();
+        }
 
-            if (!m_interact)
-                StartCoroutine(OpenDelay());
+        // One-time config, written by the chest's owner: the spawner, or whoever migrates an old chest.
+        private void WriteData(SurpriseChestData chestData, string redeemerName, string redeemTitle, bool ignoreWard)
+        {
+            ZDO zdo = m_netView.GetZDO();
+
+            zdo.Set(s_redeemerNameHash, redeemerName ?? "");
+            zdo.Set(s_redeemTitleHash, redeemTitle ?? "");
+            zdo.Set(s_ignoreWardHash, ignoreWard);
+
+            // For the creatures that come out: another player's game can be the one that hands out the loot.
+            SpawnerSettings.Local().Write(zdo);
+
+            zdo.Set(s_dataHash, DataYamlHelper.ToYaml(chestData));
+        }
+
+        // Called from Update until it succeeds: an old chest only gets its settings once its owner migrates it.
+        private void TryLoad()
+        {
+            if (m_loaded || m_loadFailed)
+                return;
+
+            ZDO zdo = m_netView.GetZDO();
+            string yaml = zdo.GetString(s_dataHash, "");
+
+            if (yaml == "")
+                return;
+
+            SurpriseChestData chestData = DataYamlHelper.FromYaml<SurpriseChestData>(yaml);
+
+            if (chestData == null)
+            {
+                m_loadFailed = true;
+                return;
+            }
+
+            m_redeemerName = zdo.GetString(s_redeemerNameHash, "");
+            m_redeemTitle = zdo.GetString(s_redeemTitleHash, "");
+            m_ignoreWard = zdo.GetBool(s_ignoreWardHash, false);
+            ApplyChestData(chestData);
+            m_loaded = true;
+
+            if (Minimap.instance != null)
+                m_mapPin = Minimap.instance.AddPin(transform.position, Minimap.PinType.Icon3, "Surprise Chest", false, false);
         }
 
         private void ApplyChestData(SurpriseChestData chestData)
         {
-            m_amount = chestData.amount;
             m_force = chestData.force;
             m_items = chestData.items;
             m_interact = chestData.interact;
             m_mimic = chestData.mimicChance == 0 ? false : Random.Range(0, 100) <= chestData.mimicChance;
-            m_random = chestData.random;
             m_spawnDelay = chestData.spawnDelay;
             m_type = chestData.type;
             m_yeetChance = chestData.yeetChance;
         }
 
-        // Claims the one-time right to actually open this chest: whichever client (owner or not -
-        // any player can walk up and interact) gets its ZDO write in first wins, closing most of
-        // the window where two players interacting near-simultaneously would otherwise each spawn
-        // their own copy of the loot. The open animation/effect itself is NOT played from here -
-        // every client (including this one) picks that up uniformly from Update() reading the same
-        // ZDO flag back, so a late-joining/late-rendering client sees the same thing everyone else
-        // does instead of a chest that silently already spawned its items.
+        // A closed chest saved before it carried its own settings: its owner picks the loot now and writes everything,
+        // if it has the redeem. Without the redeem nothing is written, and the next load or owner tries again.
+        private void MigrateOldChest()
+        {
+            if (m_migrationTried)
+                return;
+
+            m_migrationTried = true;
+
+            string legacyData = m_netView.GetZDO().GetString(s_legacyDataHash, "");
+
+            if (legacyData == "")
+                return;
+
+            int separator = legacyData.IndexOf('|');
+            string redeemerName = separator < 0 ? legacyData : legacyData.Substring(0, separator);
+            string redeemTitle = separator < 0 ? "" : legacyData.Substring(separator + 1);
+
+            TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
+            RedeemData redeem = RedeemHelper.FindRedeem(baseData?.RedeemId, redeemTitle);
+
+            if (redeem == null || redeem.chestData == null)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not find the redeem of an old surprise chest ('{redeemTitle}'), so it can't be opened.");
+                return;
+            }
+
+            // A chest saved before ids were stored gets its id written now.
+            baseData?.SetRedeemId(redeem.id);
+
+            WriteData(SurpriseChestHelper.RollLoot(redeem.chestData), redeemerName, redeemTitle, redeem.ignoreWard);
+            TryLoad();
+        }
+
+        // Asks the owner to open the chest. Only the owner writes the "opened" flag, so two players interacting at the
+        // same time can't each spawn the loot. A request that gets lost leaves the chest closed, to be tried again. The
+        // open animation/effect is NOT played from here - every client (including this one) picks that up from Update()
+        // reading the flag back, so a late-joining client sees the same thing as everyone else.
         public bool TryTriggerOpen()
         {
-            if (m_netView == null || !m_netView.IsValid())
+            if (m_netView == null || !m_netView.IsValid() || IsOpened)
                 return false;
 
-            if (m_netView.GetZDO().GetBool(openedHash, false))
-                return false;
-
-            if (!m_netView.IsOwner())
-                m_netView.ClaimOwnership();
-
-            m_netView.GetZDO().Set(openedHash, true);
-            StartCoroutine(SpawnItemsDelay());
+            m_netView.InvokeRPC(RequestOpenRpc);
             return true;
+        }
+
+        // Without an owner the request goes to everyone, hence the owner check.
+        private void RPC_RequestOpen(long sender)
+        {
+            try
+            {
+                if (!m_netView.IsValid() || !m_netView.IsOwner() || IsOpened)
+                    return;
+
+                TryLoad();
+
+                if (m_loaded)
+                    m_netView.GetZDO().Set(s_openedHash, true);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchSurpriseChest.RPC_RequestOpen failed: " + e);
+            }
         }
 
         private void PlayOpenEffects()
@@ -156,7 +245,7 @@ namespace WizshBoneTwitchIntegration.Components
 
         // The despawn effect is NOT played from here: OnDestroy also runs when the chest merely
         // unloads (owner walks away) or is deleted by WBTIRemoveChests, and by this point the ZDO is
-        // already reset so ownership can't be checked. DespawnAfterDelay plays it on a real despawn.
+        // already reset so ownership can't be checked. RunStep plays it on a real despawn.
         public void OnDestroy()
         {
             try
@@ -177,15 +266,20 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_mapPin != null)
                     m_mapPin.m_pos = transform.position;
 
-                // Every replicated instance of this chest (owner, the interacting client, and
-                // anyone else who has it loaded) reacts identically to the shared "opened" ZDO
-                // flag instead of only the client that happened to call TryTriggerOpen() - see the
-                // no-RPC ZDO pattern in CLAUDE.md.
-                if (!m_openHandledLocally && m_netView != null && m_netView.IsValid() && m_netView.GetZDO().GetBool(openedHash, false))
+                if (m_netView == null || !m_netView.IsValid())
+                    return;
+
+                TryLoad();
+
+                // Every replicated instance of this chest reacts identically to the shared "opened" ZDO
+                // flag instead of only the client that set it - see the no-RPC ZDO pattern in CLAUDE.md.
+                if (!m_openHandledLocally && IsOpened)
                 {
                     m_openHandledLocally = true;
                     PlayOpenEffects();
                 }
+
+                UpdateAsOwner();
             }
             catch (System.Exception e)
             {
@@ -193,172 +287,103 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        public IEnumerator OpenDelay()
+        // The owner runs the chest: what to do next follows from the ZDO alone, so a new owner (or this one after a
+        // reload) simply continues. Only the wait isn't saved; it starts over with every new step and every new owner.
+        private void UpdateAsOwner()
         {
-            yield return new WaitForSeconds(m_openDelay);
-            TryTriggerOpen();
-        }
-
-        private IEnumerator SpawnItemsDelay()
-        {
-            yield return new WaitForSeconds(4f);
-            SpawnItems();
-        }
-
-        private void SpawnItems()
-        {
-            try
+            if (!m_netView.IsOwner())
             {
-                if (m_items == null)
-                {
-                    Jotunn.Logger.LogError("No items to spawn!");
-                    return;
-                }
-
-                List<SurpriseChestSpawnData> eligibleItems = SurpriseChestHelper.GetEligibleItems(m_items);
-
-                if (eligibleItems.Count == 0)
-                {
-                    Jotunn.Logger.LogWarning("No eligible surprise chest items to spawn (all filtered out for this dungeon)");
-                    return;
-                }
-
-                // Everything that will come out is decided first, with the Max spawned check removing
-                // entries from the eligible list as the picks add up; only then is any of it spawned.
-                List<SurpriseChestSpawnData> picks = PickLoot(eligibleItems);
-
-                if (picks.Count == 0)
-                {
-                    Jotunn.Logger.LogWarning("No surprise chest items left to spawn (every entry is at its max spawned limit)");
-                    StartCoroutine(DespawnAfterDelay(DespawnDelayAfterLoot));
-                    return;
-                }
-
-                float timeOffset = 0f;
-                float lastSpawnAt = 0f;
-
-                for (int index = 0; index < picks.Count; index++)
-                {
-                    float angleChange = ChangeAngleByIndex(index);
-                    float force = m_yeetChance > 0 && Random.Range(0, 100) <= m_yeetChance ? 1000f : m_force;
-                    SurpriseChestSpawnData spawnData = picks[index];
-
-                    StartCoroutine(SpawnItem(spawnData, force, angleChange, timeOffset));
-                    lastSpawnAt = timeOffset;
-                    timeOffset += m_spawnDelay;
-                }
-
-                // Counted from when the last item comes out, so a long Amount x Spawn delay can't
-                // remove the chest (and the loot coroutines living on it) before everything spawned.
-                StartCoroutine(DespawnAfterDelay(lastSpawnAt + DespawnDelayAfterLoot));
+                m_wasOwner = false;
+                return;
             }
-            catch (System.Exception e)
+
+            if (!m_wasOwner)
             {
-                Jotunn.Logger.LogError("Something went wrong in spawning suprise chest items " + e);
+                m_wasOwner = true;
+                m_migrationTried = false;
+                m_step = StepNone;
             }
+
+            // Respawning or still loading: spawning loot (and picking it, for an old chest) needs the local player.
+            if (Player.m_localPlayer == null)
+                return;
+
+            int step = GetNextStep(out float wait);
+
+            if (step != m_step)
+            {
+                m_step = step;
+                m_stepStartedAt = Time.time;
+            }
+
+            if (step == StepNone || Time.time - m_stepStartedAt < wait)
+                return;
+
+            // Restarted up front, so a step that fails is tried again after its wait instead of every frame.
+            m_stepStartedAt = Time.time;
+            RunStep(step);
         }
 
-        // Runs on the client that opened the chest (TryTriggerOpen made it the owner). Plays the
-        // despawn effect while the ZDO still exists, then removes the chest for everyone.
-        private IEnumerator DespawnAfterDelay(float delay)
+        private int GetNextStep(out float wait)
         {
-            yield return new WaitForSeconds(delay);
+            wait = 0f;
 
-            try
+            if (!IsOpened)
+            {
+                if (!m_loaded && !m_loadFailed)
+                    MigrateOldChest();
+
+                if (!m_loaded || m_interact)
+                    return StepNone;
+
+                wait = AutoOpenDelay;
+                return StepAutoOpen;
+            }
+
+            int nextItem = m_netView.GetZDO().GetInt(s_nextItemHash, 0);
+
+            if (m_loaded && m_items != null && nextItem < m_items.Count)
+            {
+                wait = nextItem == 0 ? FirstItemDelay : m_spawnDelay;
+                return nextItem;
+            }
+
+            // Also an open chest without settings: an old one that got stuck open, with nothing left to hand out.
+            wait = DespawnDelayAfterLoot;
+            return StepDespawn;
+        }
+
+        private void RunStep(int step)
+        {
+            if (step == StepAutoOpen)
+            {
+                m_netView.GetZDO().Set(s_openedHash, true);
+                return;
+            }
+
+            if (step == StepDespawn)
             {
                 TriggerDespawnEffects();
                 ZNetViewHelper.Destroy(gameObject);
+                return;
             }
-            catch (System.Exception e)
-            {
-                Jotunn.Logger.LogError("TwitchSurpriseChest.DespawnAfterDelay failed: " + e);
-            }
+
+            // Raised before the entry spawns: an error then loses this one entry at most, and never repeats it.
+            m_netView.GetZDO().Set(s_nextItemHash, step + 1);
+
+            // A creature can have reached its Max spawned limit since the loot was picked; it is skipped then.
+            if (new SurpriseChestHelper.LootDraw().IsSpawnable(m_items[step]))
+                SpawnItem(m_items[step], step);
         }
 
-        /// <summary>
-        /// Decides what comes out of the chest: m_amount weighted picks when random is on, otherwise
-        /// every eligible entry once. A creature entry is taken out of the eligible list once its Max
-        /// spawned limit is reached - by the creatures already alive near the player plus the creatures
-        /// earlier picks of this same draw will spawn (they don't exist yet, as spawning is delayed).
-        /// Item entries have no limit. Entries that would spawn nothing (creature amount or item stack of 0)
-        /// are never picked. With random on, the draw stops early if nothing eligible is left.
-        /// </summary>
-        private List<SurpriseChestSpawnData> PickLoot(List<SurpriseChestSpawnData> eligibleItems)
+        private void SpawnItem(SurpriseChestSpawnData spawnData, int index)
         {
-            List<SurpriseChestSpawnData> picks = new List<SurpriseChestSpawnData>();
-            SurpriseChestHelper.LootDraw draw = new SurpriseChestHelper.LootDraw();
-
-            if (!m_random)
-            {
-                foreach (SurpriseChestSpawnData entry in eligibleItems)
-                {
-                    if (!draw.IsSpawnable(entry))
-                        continue;
-
-                    picks.Add(entry);
-                    draw.AddPlanned(entry);
-                }
-
-                return picks;
-            }
-
-            List<SurpriseChestSpawnData> pool = new List<SurpriseChestSpawnData>(eligibleItems);
-
-            for (int i = 0; i < m_amount; i++)
-            {
-                pool.RemoveAll(entry => !draw.IsSpawnable(entry));
-
-                if (pool.Count == 0)
-                    break;
-
-                SurpriseChestSpawnData pick = PickWeighted(pool);
-                picks.Add(pick);
-                draw.AddPlanned(pick);
-            }
-
-            return picks;
-        }
-
-        /// <summary>
-        /// Picks one entry with probability proportional to its <see cref="SurpriseChestSpawnData.weight"/>
-        /// (weights &lt;= 0 are never picked). Falls back to a uniform pick if every weight is 0, so a
-        /// misconfigured chest still spawns something instead of nothing.
-        /// </summary>
-        private static SurpriseChestSpawnData PickWeighted(List<SurpriseChestSpawnData> candidates)
-        {
-            float total = 0f;
-            foreach (SurpriseChestSpawnData candidate in candidates)
-                total += Mathf.Max(0f, candidate.weight);
-
-            if (total <= 0f)
-                return candidates[Random.Range(0, candidates.Count)];
-
-            float roll = Random.value * total;
-            SurpriseChestSpawnData lastPickable = null;
-
-            foreach (SurpriseChestSpawnData candidate in candidates)
-            {
-                if (candidate.weight <= 0f)
-                    continue;
-
-                lastPickable = candidate;
-                roll -= candidate.weight;
-                if (roll < 0f)
-                    return candidate;
-            }
-
-            // Float rounding can leave the roll just above zero after the last entry.
-            return lastPickable;
-        }
-
-        private IEnumerator SpawnItem(SurpriseChestSpawnData spawnData, float force, float deviation, float delay)
-        {
-            yield return new WaitForSeconds(delay);
-
             try
             {
+                float force = m_yeetChance > 0 && Random.Range(0, 100) <= m_yeetChance ? 1000f : m_force;
+
                 m_spawnPoint.rotation = m_spawnPointOriginalRotation;
-                m_spawnPoint.Rotate(Vector3.up, deviation);
+                m_spawnPoint.Rotate(Vector3.up, ChangeAngleByIndex(index));
 
                 if (spawnData.creatureData != null)
                 {
@@ -372,7 +397,7 @@ namespace WizshBoneTwitchIntegration.Components
                             continue;
 
                         if (creature.amount > 0)
-                            CreatureHelper.SpawnCreatures(creature, m_spawnPoint, new CustomRewardEvent() { RedeemerName = m_redeemerName, RedeemerId = chestRedeemerId, CustomRewardTitle = m_redeemTitle, RedeemId = chestTag?.RedeemId }, false, force);
+                            CreatureHelper.SpawnCreatures(creature, m_spawnPoint, new CustomRewardEvent() { RedeemerName = m_redeemerName, RedeemerId = chestRedeemerId, CustomRewardTitle = m_redeemTitle, RedeemId = chestTag?.RedeemId }, m_ignoreWard, force, SpawnerSettings.Read(m_netView.GetZDO()));
                     }
                 }
 

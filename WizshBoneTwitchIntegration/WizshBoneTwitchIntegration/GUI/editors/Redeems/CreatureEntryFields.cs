@@ -73,26 +73,52 @@ namespace WizshBoneTwitchIntegration.Gui
             for (int i = 0; i < roots.Length; i++)
                 layouts[i] = new Step2RowLayout(roots[i], list.CardContentTopY, list.CardContentWidth);
 
+            Toggle commandable = null;
+
             generalHead?.Invoke(layouts[0]);
-            BuildGeneralTab(layouts[0], creature, onLabelChanged, allowDropsDefault);
+            BuildGeneralTab(layouts[0], creature, onLabelChanged, allowDropsDefault, onPrefabPicked: () =>
+            {
+                // A newly picked creature starts with what the base game has for it.
+                creature.commandable = RedeemPrefabCatalog.IsCommandableCreature(creature.prefabName);
+
+                // Not built yet while the General tab picks the first creature for a new entry.
+                if (commandable != null)
+                    commandable.isOn = creature.commandable;
+            });
             BuildAppearanceTab(layouts[1], creature);
-            BuildBehaviorTab(layouts[2], creature);
+            commandable = BuildBehaviorTab(layouts[2], creature);
             BuildSpawnTab(layouts[3], creature);
 
             for (int i = 0; i < layouts.Length; i++)
                 list.SetTabContentHeight(i, Mathf.Abs(layouts[i].CurrentY));
         }
 
-        private static void BuildGeneralTab(Step2RowLayout layout, CreatureData creature, Action onLabelChanged, bool allowDropsDefault)
+        private static void BuildGeneralTab(Step2RowLayout layout, CreatureData creature, Action onLabelChanged, bool allowDropsDefault, Action onPrefabPicked)
         {
+            string firstPrefab = RedeemPrefabCatalog.CreaturePrefabs.Count > 0 ? RedeemPrefabCatalog.CreaturePrefabs[0].Value : null;
+
+            // The dropdown shows its first option when no prefab is saved, so save that option too - otherwise it would
+            // display a creature that was never actually stored.
+            if (string.IsNullOrEmpty(creature.prefabName) && firstPrefab != null)
+            {
+                creature.prefabName = firstPrefab;
+                onPrefabPicked();
+                onLabelChanged?.Invoke();
+            }
+
             List<DropdownOption> prefabOptions = RedeemPrefabCatalog.EnsureIncludesCurrentValue(RedeemPrefabCatalog.CreaturePrefabs, creature.prefabName);
             layout.DropdownRow("Prefab name", "Which creature prefab gets spawned.",
                 prefabOptions, creature.prefabName, v =>
                 {
+                    // Picking the same creature again keeps the settings.
+                    if (v == creature.prefabName)
+                        return;
+
                     creature.prefabName = v;
+                    onPrefabPicked();
                     onLabelChanged?.Invoke();
                 },
-                defaultValue: null);
+                defaultValue: firstPrefab);
 
             layout.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
                 creature.announceMessage ?? "", "Optional announcement", v => creature.announceMessage = v, defaultValue: "");
@@ -117,7 +143,7 @@ namespace WizshBoneTwitchIntegration.Gui
             layout.PairRow(
                 () => layout.FloatRow("Health scale", "Overrides how strongly this creature's health scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
                     creature.healthScale, v => creature.healthScale = v, defaultValue: 0f, min: 0f),
-                () => layout.FloatRow("Damage scale", "Overrides how strongly this creature's damage scales with the player's progression. 0 = use the profile setting.",
+                () => layout.FloatRow("Damage scale", "Overrides how strongly this creature's damage scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
                     creature.damageScale, v => creature.damageScale = v, defaultValue: 0f, min: 0f));
 
             layout.PairRow(
@@ -160,13 +186,16 @@ namespace WizshBoneTwitchIntegration.Gui
                 RemoveEquipmentOptions, removeValues, v => creature.removeEquipment = v);
         }
 
-        private static void BuildBehaviorTab(Step2RowLayout layout, CreatureData creature)
+        // Returns the Commandable toggle, which changes along with the prefab.
+        private static Toggle BuildBehaviorTab(Step2RowLayout layout, CreatureData creature)
         {
+            Toggle commandable = null;
+
             layout.PairRow(
                 () => layout.ToggleRow("Friendly", "Whether the creature is friendly toward the player.",
                     creature.friendly, v => creature.friendly = v, defaultValue: false),
-                () => layout.ToggleRow("Commandable", $"Requires {Emphasis.Of("Friendly")} to be enabled. Whether the player can command this creature.",
-                    creature.commandable, v => creature.commandable = v, defaultValue: false));
+                () => commandable = layout.ToggleRow("Commandable", $"Requires {Emphasis.Of("Friendly")} to be enabled. Whether the player can command this creature. Picking a creature sets this to what the game itself has for it.",
+                    creature.commandable, v => creature.commandable = v, getDefault: () => RedeemPrefabCatalog.IsCommandableCreature(creature.prefabName)));
 
             layout.PairRow(
                 () => layout.ToggleRow("Fully passive", "The creature never targets anything and nothing targets it, not even wild monsters. Players can still kill it manually.",
@@ -197,6 +226,8 @@ namespace WizshBoneTwitchIntegration.Gui
 
             layout.FloatRow("Speed multiplier", "Multiplies the creature's walking and running speed (1 = normal speed).",
                 creature.speedMultiplier, v => creature.speedMultiplier = v, defaultValue: 1f, min: 0f);
+
+            return commandable;
         }
 
         private static void BuildSpawnTab(Step2RowLayout layout, CreatureData creature)

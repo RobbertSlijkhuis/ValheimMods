@@ -330,6 +330,15 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     throw new RedeemException("No local player", ExceptionType.Warning);
                 }
 
+                // The same check as the game's disconnect icon: the server hasn't answered for 5 seconds. It can still
+                // come back, so the rewards stay on Twitch until the game drops the connection (TwitchAuth.OnDestroy).
+                // Clients only: a host has no server to lose.
+                if (ZNet.instance != null && !ZNet.instance.IsServer() && ZNet.instance.HasBadConnection())
+                {
+                    customRewardEvent.RejectReason = "the streamer has lost connection to the game server!";
+                    throw new RedeemException("No answer from the game server", ExceptionType.Warning);
+                }
+
                 if (m_playerIsInSafeZone && !redeem.ignoreWard)
                 {
                     customRewardEvent.RejectReason = "the streamer is inside a Twitch safe zone!";
@@ -417,6 +426,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                         throw new RedeemException("Could not find chest data for SurpriseChest", ExceptionType.Error);
                     }
 
+                    // Before the announcement, so a chest that can't come isn't announced. SpawnSurpriseChestWithDelay
+                    // checks again when the chest is about to spawn.
+                    CheckChestCanSpawn(redeem, customRewardEvent);
+
                     GameObject chestPrefab = WizshBoneTwitchIntegration.Instance.prefabs.ChestIron;
 
                     if (redeem.chestData.type == ChestType.Gold)
@@ -468,6 +481,20 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             {
                 HandleRedeemException(e, customRewardEvent);
             }
+            catch (Exception e)
+            {
+                HandleUnexpectedRedeemError(e, customRewardEvent);
+            }
+        }
+
+        // An error the redeem's own checks didn't expect (a bug, a missing game object): refunded like a redeem that
+        // couldn't be carried out, instead of being left unresolved in the history.
+        private void HandleUnexpectedRedeemError(Exception e, CustomRewardEvent customRewardEvent)
+        {
+            if (string.IsNullOrEmpty(customRewardEvent.RejectReason))
+                customRewardEvent.RejectReason = "something went wrong!";
+
+            HandleRedeemException(new RedeemException(e.ToString(), ExceptionType.Error), customRewardEvent);
         }
 
         /// <summary>
@@ -515,7 +542,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             {
                 await ResolveWithRetryAsync(entry, CustomRewardRedemptionState.Canceled);
 
-                if (string.IsNullOrEmpty(entry.RejectReason))
+                // Closed elsewhere: it may have been completed instead of refunded, so chat must not promise the points back.
+                if (string.IsNullOrEmpty(entry.RejectReason) || entry.ClosedElsewhere)
                     return;
 
                 string redeem = $"Your redeem {entry.CustomRewardTitle} of {entry.CustomRewardCost} points";
@@ -596,6 +624,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 if (response.Status == 404)
                 {
                     Jotunn.Logger.LogWarning($"[WBTI] Twitch no longer has a waiting redemption for '{entry.CustomRewardTitle}' to {verb}: {response}");
+                    entry.ClosedElsewhere = true;
                     ResolveDone(entry, state);
                     return true;
                 }
@@ -733,24 +762,47 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             return false;
         }
 
+        // Throws (and so refunds) when a surprise chest can't come right now. Checked before the announcement, so a
+        // chest that won't come isn't announced, and again when the chest is about to spawn.
+        private static void CheckChestCanSpawn(RedeemData redeem, CustomRewardEvent customRewardEvent)
+        {
+            // Null from the moment the game removes the dead player (10 seconds after the death) until the respawn.
+            // Before that the chest still spawns, like every other redeem.
+            if (Player.m_localPlayer == null)
+            {
+                customRewardEvent.RejectReason = "the streamer is not alive at the moment!";
+                throw new RedeemException("Player is not alive", ExceptionType.Warning);
+            }
+
+            // The dungeon filter and the Max spawned limits can leave nothing for the chest to spawn.
+            if (!SurpriseChestHelper.HasEligibleLoot(redeem.chestData))
+            {
+                customRewardEvent.RejectReason = "the surprise chest has nothing it can spawn right now!";
+                throw new RedeemException("Surprise chest has no eligible loot", ExceptionType.Warning);
+            }
+        }
+
         public IEnumerator SpawnSurpriseChestWithDelay(GameObject prefab, RedeemData redeem, CustomRewardEvent customRewardEvent)
         {
             yield return new WaitForSeconds(3f);
 
-            if (!IsPlayerInSafeZone(customRewardEvent, redeem.ignoreWard))
-            {
-                // Same last-chance cancel/refund as the safe-zone check above, while the redeem isn't
-                // fulfilled yet: if the dungeon filter and the Max spawned limits leave nothing for
-                // the chest to spawn, refund instead of handing out an empty chest.
-                if (!SurpriseChestHelper.HasEligibleLoot(redeem.chestData))
-                {
-                    customRewardEvent.RejectReason = "the surprise chest has nothing it can spawn right now!";
-                    HandleRedeemException(new RedeemException("Surprise chest has no eligible loot", ExceptionType.Warning), customRewardEvent);
-                    yield break;
-                }
+            if (IsPlayerInSafeZone(customRewardEvent, redeem.ignoreWard))
+                yield break;
 
-                SurpriseChestHelper.SpawnSupriseChest(prefab, redeem.chestData, customRewardEvent);
+            // Same last-chance cancel/refund as the safe-zone check above, while the redeem isn't fulfilled yet.
+            try
+            {
+                CheckChestCanSpawn(redeem, customRewardEvent);
+                SurpriseChestHelper.SpawnSupriseChest(prefab, redeem.chestData, customRewardEvent, redeem.ignoreWard);
                 FinishRedeem(customRewardEvent, redeem);
+            }
+            catch (RedeemException e)
+            {
+                HandleRedeemException(e, customRewardEvent);
+            }
+            catch (Exception e)
+            {
+                HandleUnexpectedRedeemError(e, customRewardEvent);
             }
         }
 
@@ -991,7 +1043,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             SetPushBlocked(false);
 
             TwitchRewardSync.Result result = await TwitchRewardSync.SyncAsync(
-                m_auth?.m_userInfo?.channelId, wanted, new Dictionary<string, string>(m_rewardIds), cancel, counts?.OwnRewards);
+                m_auth?.m_userInfo?.channelId, wanted, new Dictionary<string, string>(m_rewardIds), cancel, counts?.OwnRewards, LinkReward);
 
             if (result.LookupFailed)
             {
@@ -999,16 +1051,16 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 return;
             }
 
+            // LinkReward has already added what a cancelled sync found.
+            if (result.Cancelled)
+                return;
+
             // A finished sync knows the reward of every redeem that is on Twitch, so it replaces what was known (the
-            // rewards it removed drop out); a cancelled one only adds what it found.
-            if (!result.Cancelled)
-                m_rewardIds.Clear();
+            // rewards it removed drop out).
+            m_rewardIds.Clear();
 
             foreach (KeyValuePair<string, string> link in result.RewardIds)
                 m_rewardIds[link.Key] = link.Value;
-
-            if (result.Cancelled)
-                return;
 
             Jotunn.Logger.LogWarning($"[WBTI] Twitch rewards updated: {result}.");
 
@@ -1131,6 +1183,14 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 Jotunn.Logger.LogWarning($"[WBTI] Could not remove the redeems from Twitch: {e.Message}");
                 return false;
             }
+        }
+
+        // Called by a running sync for each reward it matches or creates, so it is recognised before the sync is done.
+        // A reward belongs to one redeem: a link another redeem still had to it is dropped.
+        private void LinkReward(string redeemId, string rewardId)
+        {
+            RemoveRewardLinks(new[] { rewardId });
+            m_rewardIds[redeemId] = rewardId;
         }
 
         private void RemoveRewardLinks(ICollection<string> rewardIds)

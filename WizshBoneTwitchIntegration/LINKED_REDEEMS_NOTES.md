@@ -1,7 +1,7 @@
 # Linked redeems - design notes
 
-Status: **paused, no code written, no plan file written.** Gathered 2026-10-28 on branch `feature/twitch-helix-migration`.
-The user wants to fix other problems first (see "Blocker" below) before continuing this feature.
+Status: **SHELVED by the user on 2026-12-02: too complicated for now. Do not continue or propose it unless the user asks.** The linked-redeem feature itself has no code and no plan file. Its prerequisite, identity by redeem id instead of title, is written and committed (`a66be185`), not yet tested in-game (see "Progress" below).
+Gathered 2026-10-28 on branch `feature/twitch-helix-migration`; notes brought up to date with the code on 2026-12-02.
 Everything under "Decided" was decided by the user. Everything under "Proposed / open" was not.
 
 ## Goal
@@ -21,7 +21,7 @@ A linked redeem has no reward of its own and does not manage or touch the target
   - `m_rewardIds` (redeem id -> Twitch reward id): **session-only**, rebuilt every sync, cleared at logout.
   - `IsPushedToTwitch` decides what is sent (enabled, not `Undefined`, global keys allow). `CountPushedRedeems` feeds the slots counter.
   - `PushAsync` blocks the whole push if `wanted.Count + others > 50`.
-  - `FindRedeemFor` (line ~227): matches a redemption to a redeem by reward id via `m_rewardIds`, then **falls back to a title match across all redeems**.
+  - `FindRedeemFor` (line ~222): matches a redemption to a redeem by reward id via `m_rewardIds` only. The title fallback it used to have is removed.
   - `HandleRedeem` (line ~269): global gates (banned user, no local player, paused, sleeping, teleporting) -> per-redeem gates (safe zone / `ignoreWard`, dungeon restriction for TerrainEdit + SpawnAbility types) -> big per-type `if` chain -> `FinishRedeem` (leaderboard + auto-resolve). `RedeemException` -> `HandleRedeemException` -> refund.
   - `Update()` dequeues **one redemption per frame**, so a burst of different redemptions keeps some spacing.
   - `ClearAsync` deletes all of *our* rewards at logout.
@@ -63,7 +63,7 @@ A linked redeem has no reward of its own and does not manage or touch the target
 
 **Leaderboard and death credit**
 - The leaderboard records **only the target** (points added once, +1 use under the target's title; the reward's Twitch title for an external reward). `LeaderboardHelper.RecordRedeem(event, RedeemData)` therefore needs a variant that takes a plain title.
-- Death credit: the redeemer's id/name come from the shared event, so the right viewer is credited. Deaths are credited under the same title the leaderboard uses (target's title; Twitch title for an external reward). `RedeemerTagHelper.TryResolve` (line 46) currently returns false when no redeem of ours matches the event's title, so external rewards would get no credit - needs a fallback to the event's reward title.
+- Death credit: the redeemer's id/name come from the shared event, so the right viewer is credited. Deaths are credited under the same title the leaderboard uses (target's title; Twitch title for an external reward). `RedeemerTagHelper.TryResolve` (line ~34) resolves the redeem by the event's `RedeemId` and credits that redeem's title. With a linked redeem's id on the event that would be the linked redeem's title, not the target's, so the credit title needs its own source (the target's title, or the Twitch title for an external reward).
 
 **Redeems tab**
 - Points column shows **"Linked"** instead of `{points} pts`; the redeem's name uses the same blue as the type text.
@@ -75,6 +75,8 @@ A linked redeem has no reward of its own and does not manage or touch the target
 - Synced profile: linked redeems are view-only, like every other redeem.
 
 ## Title lookups - findings and the user's conclusion
+
+**History:** this section describes the code before stages 1 and 2 (see "Progress" below) and why they were done. Only the last implication (the credit title) is still open.
 
 The title fallback in `FindRedeemFor` is used for:
 1. The Trigger button and the `WBTIUseRedeem` console command (`commands/UseRedeemCommand.cs:67`): they build a fake event with only a title and no reward id (`helpers/TestRedeemEventHelper.cs`).
@@ -100,8 +102,7 @@ Implications (not yet designed):
 
 ## Proposed / open (not decided)
 
-- Whether to remove the `FindRedeemFor` title fallback entirely. The user leans yes ("too risky"), tied to the ID-based identity work above; the alternatives offered were skipping only linked redeems, or skipping all unpushed redeems.
-- Exact shape of the ID-based identity change (which components, ZDO format, migration for old worlds, how the original reward title travels for credit).
+- How the target's (or external reward's) title travels for death credit while the event carries the linked redeem's id.
 - Step 3 UI: where the "new redeem / link to another" choice sits, how the picker lists our redeems and the channel's external rewards (needs the full reward list kept from `FetchAsync`), and how it blocks duplicates/invalid targets. **Not examined yet.**
 - Persisting the link: a new field(s) on `RedeemData` saved in `profile.yaml` (target redeem id, or reward id + title for external). Not designed.
 - The 50-limit math: linked redeems must not count (`wanted.Count` only covers pushed redeems, so this should follow from `IsPushedToTwitch`; to confirm during planning).
@@ -125,6 +126,6 @@ Implications (not yet designed):
 - `RedeemerTagHelper.TryResolve` is id-only; the chest's loot creatures get `RedeemId` from the chest.
 - Still title-based on purpose: leaderboard and death-credit keys. Removable later: the title fallback in `FindRedeem`, `GetRedeemByTitle`, and the title written into the strings, once old worlds are migrated and older versions are gone.
 
-## Blocker
+## State when shelved (2026-12-02)
 
-The user wanted to fix the title-as-identity problem first (stage 2 above) before continuing. Resume with: read this file, then continue with the Step 3 UI and the identity design, and only then write a plan. The user wants to be told explicitly before a plan is written ("I'll tell you when").
+Stages 1 and 2 (id instead of title) are in the code and stay; they still need an in-game test. Nothing of the linked-redeem feature itself was built. The points under "Proposed / open" were never decided.

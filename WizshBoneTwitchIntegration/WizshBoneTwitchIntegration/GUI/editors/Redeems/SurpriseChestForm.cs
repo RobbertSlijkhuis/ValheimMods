@@ -236,7 +236,10 @@ namespace WizshBoneTwitchIntegration.Gui
             // The dropdown shows its first option when the saved value is missing, so save that
             // option too - otherwise it would display an item that was never actually stored.
             if (string.IsNullOrEmpty(item.prefabName) && RedeemPrefabCatalog.ItemPrefabs.Count > 0)
+            {
                 item.prefabName = RedeemPrefabCatalog.ItemPrefabs[0].Value;
+                m_list.RefreshListLabels();
+            }
 
             // The amount is limited to one stack of the chosen item (the game caps it at spawn anyway).
             int maxStack = RedeemPrefabCatalog.GetItemMaxStack(item.prefabName);

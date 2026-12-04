@@ -158,6 +158,19 @@ namespace WizshBoneTwitchIntegration.Components
             return false;
         }
 
+        // Whether a position is inside any running zone, whatever its settings. Timers pause there
+        // (TwitchPersistentDestruction) and traps don't fire (TwitchTrapTimeStopHold).
+        public static bool IsInsideAnyZone(Vector3 position)
+        {
+            foreach (TwitchTimeStopZone zone in s_activeZones)
+            {
+                if (zone != null && Vector3.Distance(zone.transform.position, position) <= zone.m_radius)
+                    return true;
+            }
+
+            return false;
+        }
+
         public void FixedUpdate()
         {
             if (!m_freezeProjectiles && !m_freezeEnemies && !m_freezePlayer)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
 
@@ -9,10 +10,19 @@ namespace WizshBoneTwitchIntegration.Components
     /// force flag, size and optionally the player it follows. EnvZone's own fields and the capsule collider
     /// aren't networked, so without this only the spawning client's copy would have the redeem's settings.
     /// A single weather is just a one-entry list.
+    /// Only the newest weather zone stays, whichever streamer it belongs to: every game removes the older ones it has
+    /// loaded, by the same rule, so they all keep the same zone.
     /// </summary>
     internal class TwitchWeatherZone : MonoBehaviour
     {
         private const float MinInterval = 0.1f;
+
+        // Every set-up weather zone loaded on this game, to keep only the newest.
+        private static readonly List<TwitchWeatherZone> s_zones = new List<TwitchWeatherZone>();
+
+        // What decides which zone is newest: its start time (world time in ms), then its ZDOID on a tie.
+        private long m_startMs;
+        private ZDOID m_zdoid = ZDOID.None;
 
         private ZNetView m_netView;
         private EnvZone m_envZone;
@@ -56,8 +66,13 @@ namespace WizshBoneTwitchIntegration.Components
 
                 ZDO zdo = m_netView.GetZDO();
 
+                // Being spawned: Initialize follows in the same frame. Otherwise it is a zone from 1.0.2, which never
+                // saved its weather and does nothing (see RemoveIfNotSetUp). Invoke also runs while disabled.
                 if (!zdo.GetBool(s_configuredHash, false))
+                {
+                    Invoke(nameof(RemoveIfNotSetUp), 0f);
                     return;
+                }
 
                 ApplyConfig(
                     zdo.GetString(s_weathersHash, "").Split('|'),
@@ -103,6 +118,75 @@ namespace WizshBoneTwitchIntegration.Components
             {
                 Jotunn.Logger.LogError("TwitchWeatherZone.Initialize failed: " + e);
             }
+        }
+
+        // A zone from 1.0.2 only had its weather on the spawner's game, never saved. Loaded now it has the prefab's empty,
+        // unforced weather, which does nothing, but it can take turns with a newer unforced zone as the zone the player is
+        // in (EnvZone.s_triggered), making the weather flicker. Any game that loads one removes it.
+        private void RemoveIfNotSetUp()
+        {
+            try
+            {
+                if (m_netView == null || !m_netView.IsValid() || m_netView.GetZDO().GetBool(s_configuredHash, false))
+                    return;
+
+                Jotunn.Logger.LogWarning("[WBTI] Removing a weather zone from an older version, it has no weather saved.");
+                ZNetViewHelper.Destroy(gameObject);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchWeatherZone.RemoveIfNotSetUp failed: " + e);
+            }
+        }
+
+        // Runs once the zone is set up (it is enabled only then): at spawn after Initialize, and when it loads.
+        public void Start()
+        {
+            try
+            {
+                if (m_netView == null || !m_netView.IsValid())
+                    return;
+
+                ZDO zdo = m_netView.GetZDO();
+                m_startMs = zdo.GetLong(s_startHash, 0L);
+                m_zdoid = zdo.m_uid;
+
+                s_zones.Add(this);
+                KeepNewest();
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchWeatherZone.Start failed: " + e);
+            }
+        }
+
+        // Removes every older zone loaded here, or this one if another is newer. Two games removing the same zone is
+        // harmless: ZNetViewHelper.Destroy takes ownership first, and a second destroy finds nothing.
+        private void KeepNewest()
+        {
+            foreach (TwitchWeatherZone other in new List<TwitchWeatherZone>(s_zones))
+            {
+                if (other == null || other == this)
+                    continue;
+
+                TwitchWeatherZone older = IsNewer(this, other) ? other : this;
+                s_zones.Remove(older);
+                ZNetViewHelper.Destroy(older.gameObject);
+
+                if (older == this)
+                    return;
+            }
+        }
+
+        private static bool IsNewer(TwitchWeatherZone a, TwitchWeatherZone b)
+        {
+            if (a.m_startMs != b.m_startMs)
+                return a.m_startMs > b.m_startMs;
+
+            if (a.m_zdoid.UserID != b.m_zdoid.UserID)
+                return a.m_zdoid.UserID > b.m_zdoid.UserID;
+
+            return a.m_zdoid.ID > b.m_zdoid.ID;
         }
 
         private void ApplyConfig(string[] weathers, float interval, double startTime, bool force, float height, float radius, ZDOID followTarget, bool frostResist)
@@ -161,16 +245,34 @@ namespace WizshBoneTwitchIntegration.Components
 
             m_nextFrostCheck = Time.time + FrostCheckInterval;
 
+            if (ContainsLocalPlayer())
+                FrostWardHelper.Apply(Player.m_localPlayer);
+        }
+
+        private bool ContainsLocalPlayer()
+        {
             Player player = Player.m_localPlayer;
 
             if (player == null || m_capsule == null)
-                return;
+                return false;
 
             Vector3 position = player.transform.position;
 
             // ClosestPoint returns the point itself when it's inside the collider.
-            if ((m_capsule.ClosestPoint(position) - position).sqrMagnitude < 0.0001f)
-                FrostWardHelper.Apply(player);
+            return (m_capsule.ClosestPoint(position) - position).sqrMagnitude < 0.0001f;
+        }
+
+        // Whether another loaded zone also holds the local player and sets the same thing, so its own trigger and frost
+        // check keep it going: then clearing it here would only make it flicker.
+        private bool OtherZoneHoldsPlayer(Func<TwitchWeatherZone, bool> setsIt)
+        {
+            foreach (TwitchWeatherZone other in s_zones)
+            {
+                if (other != null && other != this && setsIt(other) && other.ContainsLocalPlayer())
+                    return true;
+            }
+
+            return false;
         }
 
         // Keeps the zone centered on the player who redeemed it. Every client moves its own copy, since a
@@ -198,16 +300,17 @@ namespace WizshBoneTwitchIntegration.Components
                 m_netView.GetZDO().SetPosition(transform.position);
         }
 
-        // Only the spawning client has WeatherHelper's onEnd delegate, so a forced environment would
-        // otherwise stay stuck on every other client once the zone is gone.
+        // Every game clears what this zone set for its own player, or a forced environment would stay stuck once the zone
+        // is gone. Not while another zone holds the player and sets the same thing (a newer zone replacing this one).
         public void OnDestroy()
         {
+            s_zones.Remove(this);
             ColliderBoundsHelper.Unregister(gameObject);
 
-            if (m_frostResist)
+            if (m_frostResist && !OtherZoneHoldsPlayer(zone => zone.m_frostResist))
                 FrostWardHelper.Remove(Player.m_localPlayer);
 
-            if (m_force && EnvMan.instance != null)
+            if (m_force && EnvMan.instance != null && !OtherZoneHoldsPlayer(zone => zone.m_force))
                 EnvMan.instance.SetForceEnvironment("");
         }
     }

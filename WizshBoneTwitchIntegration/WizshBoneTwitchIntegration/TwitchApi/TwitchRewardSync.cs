@@ -71,7 +71,9 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         /// <param name="rewardIds">Redeem id -> id of the reward the last sync made for it. A reward found by its id is
         /// edited whatever its title is now, so a renamed redeem keeps its reward; anything else is paired by title.</param>
         /// <param name="knownRewards">Our rewards as just read from Twitch, to save reading them again; null reads them here.</param>
-        public static async Task<Result> SyncAsync(string broadcasterId, IList<Desired> wanted, IDictionary<string, string> rewardIds, CancellationToken cancel, List<HelixReward> knownRewards = null)
+        /// <param name="onLinked">Called with a redeem id and its reward id as soon as the reward is matched or created, so
+        /// a redemption made while the rest is still being sent is recognised. The same links end up in the result.</param>
+        public static async Task<Result> SyncAsync(string broadcasterId, IList<Desired> wanted, IDictionary<string, string> rewardIds, CancellationToken cancel, List<HelixReward> knownRewards = null, Action<string, string> onLinked = null)
         {
             Result result = new Result();
             List<HelixReward> existing = knownRewards ?? await ListAsync(broadcasterId, onlyOwn: true);
@@ -88,7 +90,10 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             foreach (KeyValuePair<Desired, HelixReward> match in matches)
             {
                 if (!string.IsNullOrEmpty(match.Key.RedeemId))
+                {
                     result.RewardIds[match.Key.RedeemId] = match.Value.id;
+                    onLinked?.Invoke(match.Key.RedeemId, match.Value.id);
+                }
             }
 
             // The titles the rewards on Twitch hold right now. Twitch compares them ignoring capitals.
@@ -146,7 +151,10 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                     string createdId = ReadCreatedId(response.Body);
 
                     if (createdId != null && !string.IsNullOrEmpty(d.RedeemId))
+                    {
                         result.RewardIds[d.RedeemId] = createdId;
+                        onLinked?.Invoke(d.RedeemId, createdId);
+                    }
                 }
                 else
                     result.Failed += Fail("create", d.Title, response);

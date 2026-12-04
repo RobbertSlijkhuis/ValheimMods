@@ -88,8 +88,15 @@ namespace WizshBoneTwitchIntegration.Helpers
             damages.m_pickaxe = 0f;
 
             float totalDamage = damages.GetTotalDamage();
-            damages.Modify(maxDamage / totalDamage);
-            damages.IncreaseEqually(armor * damageData.armorPercentage);
+
+            // Nothing to scale (only chop/pickaxe, or no damage at all): dividing by 0 would make every damage NaN.
+            if (totalDamage > 0f)
+            {
+                damages.Modify(maxDamage / totalDamage);
+                damages.IncreaseEqually(armor * damageData.armorPercentage);
+            }
+            else
+                Jotunn.Logger.LogWarning("[WBTI] Damage based on max health and armor has no damage to scale (only chop/pickaxe or none), using it unscaled.");
 
             damages.m_chop = originalChop;
             damages.m_pickaxe = originalPickaxe;

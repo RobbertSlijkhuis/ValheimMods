@@ -88,11 +88,13 @@ namespace WizshBoneTwitchIntegration.Extensions
 
                 if (monsterAI != null && humanoid2 != null)
                 {
-                    TwitchCreaturePersistentData creaturePersistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
-                    creaturePersistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, false, redeemId: customRewardEvent.RedeemId);
-
+                    // ReInit before SetData: it stores the species name, which SetData replaces with the redeemer's
+                    // (see CreatureHelper.SpawnCreature).
                     TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
                     creatureClaim.ReInit(customRewardEvent.RedeemerName, isSpawn: true, creatureData);
+
+                    TwitchCreaturePersistentData creaturePersistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
+                    creaturePersistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, false, redeemId: customRewardEvent.RedeemId);
                 }
 
                 if (monsterAI == null && impactEffect != null)
@@ -110,15 +112,11 @@ namespace WizshBoneTwitchIntegration.Extensions
                     if (spawnAbilityData.duration > 0)
                     {
                         TwitchPersistentDestruction persistentDestruction = gameObject.GetComponent<TwitchPersistentDestruction>() ?? gameObject.AddComponent<TwitchPersistentDestruction>();
-                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? null : WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectMedium, spawnAbilityData.breakOnDestroy);
+                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? DestructionEffect.None : DestructionEffect.Medium, spawnAbilityData.breakOnDestroy);
                     }
 
-                    impactEffect.m_damagePlayers = true;
-
-                    DamageData resetDamage = new DamageData();
-                    resetDamage.blunt = 50f;
-                    resetDamage.chop = 30f;
-                    impactEffect.StartCoroutine(impactEffect.ResetShowerSettings(resetDamage));
+                    // Can hurt players, and its damage drops once it has landed; saved, so it holds everywhere.
+                    gameObject.AddComponent<TwitchImpactSettings>().Initialize();
                 }
 
                 if (trap != null)
@@ -128,7 +126,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                     if (spawnAbilityData.duration > 0)
                     {
                         TwitchPersistentDestruction persistentDestruction = gameObject.GetComponent<TwitchPersistentDestruction>() ?? gameObject.AddComponent<TwitchPersistentDestruction>();
-                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? null : WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectSmall);
+                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? DestructionEffect.None : DestructionEffect.Small);
                     }
 
                     trap.StartCoroutine(trap.ArmTrapAfterDelay(1f));
@@ -153,7 +151,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                     if (spawnAbilityData.duration > 0)
                     {
                         TwitchPersistentDestruction persistentDestruction = gameObject.GetComponent<TwitchPersistentDestruction>() ?? gameObject.AddComponent<TwitchPersistentDestruction>();
-                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? null : WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectSmall, spawnAbilityData.breakOnDestroy);
+                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? DestructionEffect.None : DestructionEffect.Small, spawnAbilityData.breakOnDestroy);
                     }
 
                     Door door = gameObject.GetComponent<Door>();
@@ -193,7 +191,7 @@ namespace WizshBoneTwitchIntegration.Extensions
         {
             int toSpawn = UnityEngine.Random.Range(spawnAbility.m_minToSpawn, spawnAbility.m_maxToSpawn);
 
-            bool hasParentData = CreatureHelper.TryResolveParentCreatureData(owner, out CreatureData parentCreatureData, out string redeemerName, out string redeemTitle, out string redeemId, out string lookupPrefabName);
+            bool hasParentData = CreatureHelper.TryResolveParentCreatureData(owner, out CreatureData parentCreatureData, out string redeemerName, out string redeemTitle, out string redeemId, out bool ignoreWard, out SpawnerSettings spawner);
 
             Func<int, int, GameObject> selectPrefab = (i, spawnCount) => spawnAbility.m_spawnPrefab[UnityEngine.Random.Range(0, spawnAbility.m_spawnPrefab.Length)];
 
@@ -202,7 +200,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                 if (!hasParentData)
                     return;
 
-                CreatureHelper.ApplyInheritedScaling(gameObject, prefab, parentCreatureData, redeemerName, redeemTitle, redeemId, lookupPrefabName);
+                CreatureHelper.ApplyInheritedScaling(gameObject, prefab, parentCreatureData, redeemerName, redeemTitle, redeemId, ignoreWard, spawner);
                 RedeemerTagHelper.Copy(owner.gameObject, gameObject); // the child credits its summoner's redeemer
             };
 
