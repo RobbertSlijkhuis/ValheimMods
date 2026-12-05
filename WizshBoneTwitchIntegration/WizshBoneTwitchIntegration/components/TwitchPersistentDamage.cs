@@ -116,7 +116,9 @@ namespace WizshBoneTwitchIntegration.Components
             ApplyDamageData(m_damageData);
         }
 
-        // A fire lit by this object deals the same damage. The fire was just created by this client, which owns it.
+        // A fire lit by this object deals the same damage. The callers pass every fire near the hit; only one this game
+        // owns is taken. A fire this game just lit is always its own (Projectile.OnHit and Fire.HitTerrain create it
+        // here), while one that already burned there, or another player's, is not this redeem's and isn't ours to write.
         public void PropagateToFire(Fire fire)
         {
             if (m_appliedData == null || fire.gameObject.GetComponent<TwitchPersistentDamage>() != null)
@@ -124,7 +126,7 @@ namespace WizshBoneTwitchIntegration.Components
 
             ZNetView fireNetView = fire.gameObject.GetComponent<ZNetView>();
 
-            if (fireNetView == null || !fireNetView.IsValid())
+            if (fireNetView == null || !fireNetView.IsValid() || !fireNetView.IsOwner())
                 return;
 
             fireNetView.GetZDO().Set(s_dataHash, DataYamlHelper.ToYaml(m_appliedData));

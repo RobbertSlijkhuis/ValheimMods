@@ -16,7 +16,8 @@ namespace WizshBoneTwitchIntegration.Components
     /// The timer of a redeem object (boat, trap, piece, falling object, weather zone, mist, time stop zone). The end time
     /// is kept in its ZDO in world time (ZNet.GetTimeSeconds, sent by the server to everyone), so every game shows the
     /// same countdown. Only the owner pauses, resumes and ends it; without an owner the game gives the object to a player
-    /// in range.
+    /// in range. Sleeping skips world time to the morning (EnvMan.SkipToMorning), so a timer loses that time and can run
+    /// out during the sleep; accepted on purpose, like the game's own world-time processes (a fermenter, for example).
     /// </summary>
     internal class TwitchPersistentDestruction : MonoBehaviour, IRedeemTimer
     {

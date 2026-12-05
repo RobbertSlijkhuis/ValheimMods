@@ -65,6 +65,10 @@ namespace WizshBoneTwitchIntegration.Components
         // The "same faction" setting of the streamer when the creature spawned.
         private bool m_sameFaction;
 
+        // Only on the game that spawns the creature: the player it starts out following (see ClaimFollowTargetWhenPlayerReady),
+        // null for the local player. A surprise chest's loot follows whoever opened the chest.
+        private string m_followPlayerName;
+
         // The general settings this creature spawned with. One that has none saved uses this client's own.
         public SpawnerSettings Spawner => SpawnerSettings.Read(m_netView != null ? m_netView.GetZDO() : null) ?? SpawnerSettings.Local();
 
@@ -82,10 +86,17 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        // The prefab's native root scale, read in Awake for every instance (including claimed wild
-        // creatures that never run ApplyVariables) so attack/ragdoll scaling is always relative to it.
+        // The prefab's own root scale (e.g. TrollFrost is 4), and the creature's natural size in this world: that times
+        // what the game applies for the world settings (CreatureHelper.GetWorldScaleFactor). Read in Awake for every
+        // instance (including claimed wild creatures that never run ApplyVariables). Attack scaling is relative to the
+        // native scale, so the world settings don't change attacks, like they don't for vanilla creatures; the death
+        // effects follow the visual scale, so a ragdoll matches the body.
+        private Vector3 m_prefabScale = Vector3.one; // replaced in Awake
         private Vector3 m_nativeScale = Vector3.one; // replaced in Awake
         public float NativeScale => m_nativeScale.x;
+
+        // How much bigger than its prefab the creature is right now: the world settings and its size together.
+        public float VisualScale => m_prefabScale.x > 0f ? transform.localScale.x / m_prefabScale.x : 1f;
 
         // Permanent feature (see CreatureData.fullyPassive). Read by
         // harmony/SpecialRedeemPatchesWBTI.cs's IsEnemy prefix.
@@ -124,7 +135,7 @@ namespace WizshBoneTwitchIntegration.Components
             try
             {
                 m_netView = gameObject.GetComponent<ZNetView>();
-                m_nativeScale = GetPrefabRootScale();
+                ReadNativeScale();
 
                 if (m_netView == null || !m_netView.IsValid())
                     return;
@@ -490,8 +501,9 @@ namespace WizshBoneTwitchIntegration.Components
             zdo.Set(s_maxHealthHash, maxHealth);
         }
 
-        // A creature from a redeem. Without spawner, the creature gets this client's general settings.
-        public void SetData(string name, CreatureData creatureData, string redeemTitle = "", bool ignoreWard = false, string redeemId = "", SpawnerSettings spawner = null)
+        // A creature from a redeem. Without spawner, the creature gets this client's general settings. followPlayerName: the
+        // player a commandable or "always follow owner" creature starts out following, null for the local player.
+        public void SetData(string name, CreatureData creatureData, string redeemTitle = "", bool ignoreWard = false, string redeemId = "", SpawnerSettings spawner = null, string followPlayerName = null)
         {
             spawner ??= SpawnerSettings.Local();
 
@@ -500,6 +512,7 @@ namespace WizshBoneTwitchIntegration.Components
             m_redeemTitle      = redeemTitle;
             m_ignoreWard       = ignoreWard;
             m_sameFaction      = spawner.sameFaction;
+            m_followPlayerName = followPlayerName;
 
             WriteCreatureData(spawner);
 
@@ -511,7 +524,7 @@ namespace WizshBoneTwitchIntegration.Components
             ApplySpawnStats();
 
             // A commandable creature starts out following.
-            FollowLocalPlayer();
+            FollowOnSpawn();
         }
 
         // A manual claim, made by TwitchCreatureClaim.Init(string). channelId is the managing streamer's Twitch ID, empty
@@ -615,7 +628,8 @@ namespace WizshBoneTwitchIntegration.Components
                 claim = gameObject.AddComponent<TwitchCreatureClaim>();
 
             claim.ReInit(claimData.userName, isSpawn: false, displayName: claimData.displayName, permanent: claimData.permanent);
-            claim.ApplyRecolor();
+            // Another game made this claim and played its effect.
+            claim.ApplyRecolor(playEffect: false);
         }
 
         /// <summary>Asks the owner of this creature to let it follow the local player, or to let it stay. Friendly creatures only, and following only when commandable.</summary>
@@ -711,24 +725,29 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        // The prefab's own root scale (e.g. TrollFrost is 4). CreatureData.size is a multiplier on
-        // it (size 1 = vanilla size), and attack ranges, spawn offsets and ragdoll sizes are all
-        // authored against this native scale, so attack/ragdoll scaling is current / native - which
-        // works out to just size (see AttackScaleHelper.GetAttackScale). Read from the prefab rather
-        // than the instance so it doesn't depend on whether something already changed the
-        // instance's scale; when the prefab can't be found the instance's own scale stands in, so the
-        // factor is 1 rather than the raw root scale.
-        private Vector3 GetPrefabRootScale()
+        // Sets m_prefabScale and m_nativeScale. CreatureData.size is a multiplier on the native scale
+        // (size 1 = the size a wild one has in this world), and attack ranges and spawn offsets are
+        // authored against the prefab scale, so attack scaling is current / native - which works out
+        // to just size (see AttackScaleHelper.GetAttackScale). Read from the prefab rather than the
+        // instance so it doesn't depend on whether something already changed the instance's scale;
+        // when the prefab can't be found the instance's own scale stands in for both, so the factors
+        // are 1 rather than the raw root scale.
+        private void ReadNativeScale()
         {
             if (m_netView != null && m_netView.IsValid() && ZNetScene.instance != null)
             {
                 GameObject prefab = ZNetScene.instance.GetPrefab(m_netView.GetZDO().GetPrefab());
 
                 if (prefab != null && prefab.transform.localScale.x > 0f)
-                    return prefab.transform.localScale;
+                {
+                    m_prefabScale = prefab.transform.localScale;
+                    m_nativeScale = m_prefabScale * CreatureHelper.GetWorldScaleFactor(gameObject.GetComponent<Character>());
+                    return;
+                }
             }
 
-            return transform.localScale;
+            m_prefabScale = transform.localScale;
+            m_nativeScale = transform.localScale;
         }
 
         // Runs on every load. The level is only set at spawn (ApplySpawnStats); for the health see RestoreMaxHealth.
@@ -858,17 +877,17 @@ namespace WizshBoneTwitchIntegration.Components
             // relog/zone-reload this Awake()-driven rehydration can easily run before that happens, so a
             // one-shot null check here silently drops the follow target. Retry briefly instead.
             if (creatureData.alwaysFollowOwner)
-                StartCoroutine(ClaimFollowTargetWhenPlayerReady(tameable.m_monsterAI));
+                StartCoroutine(ClaimFollowTargetWhenPlayerReady(tameable.m_monsterAI, m_followPlayerName));
 
             WantsToCloseDistance = creatureData.alwaysFollowOwner;
         }
 
         // Only for a creature that just spawned. After a reload an empty "follow" field means that a
         // commandable creature was told to stay.
-        private void FollowLocalPlayer()
+        private void FollowOnSpawn()
         {
             if (m_creatureData.friendly && m_creatureData.commandable)
-                StartCoroutine(ClaimFollowTargetWhenPlayerReady(gameObject.GetComponent<MonsterAI>()));
+                StartCoroutine(ClaimFollowTargetWhenPlayerReady(gameObject.GetComponent<MonsterAI>(), m_followPlayerName));
         }
 
         // The player to follow is stored by name in the ZDO's vanilla "follow" field
@@ -882,7 +901,11 @@ namespace WizshBoneTwitchIntegration.Components
         //
         // Bounded wait (10s) rather than an indefinite one, in case Player.m_localPlayer genuinely never
         // shows up (e.g. this instance rehydrating in a context with no local player at all).
-        private IEnumerator ClaimFollowTargetWhenPlayerReady(MonsterAI monsterAI)
+        //
+        // playerName: the player to follow, null or empty for the local player. When that player isn't
+        // loaded on this game, only the name is saved and Tameable.UpdateSavedFollowTarget sets the target
+        // once they are.
+        private IEnumerator ClaimFollowTargetWhenPlayerReady(MonsterAI monsterAI, string playerName)
         {
             float timeout = 10f;
 
@@ -900,8 +923,15 @@ namespace WizshBoneTwitchIntegration.Components
             if (!string.IsNullOrEmpty(zdo.GetString(ZDOVars.s_follow)))
                 yield break;
 
-            zdo.Set(ZDOVars.s_follow, Player.m_localPlayer.GetPlayerName());
-            monsterAI.SetFollowTarget(Player.m_localPlayer.gameObject);
+            if (string.IsNullOrEmpty(playerName))
+                playerName = Player.m_localPlayer.GetPlayerName();
+
+            zdo.Set(ZDOVars.s_follow, playerName);
+
+            Player player = Player.GetAllPlayers().FirstOrDefault(p => p.GetPlayerName() == playerName);
+
+            if (player != null)
+                monsterAI.SetFollowTarget(player.gameObject);
         }
     }
 }

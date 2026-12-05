@@ -263,8 +263,8 @@ namespace WizshBoneTwitchIntegration.Gui
                         m_list.RefreshListLabels();
                     },
                     defaultValue: 1, min: 1, max: maxStack),
-                () => layout.IntRow("Quality", "Quality level of the item, up to 10. Items that can't be upgraded past their normal max quality are capped at it, and items without quality levels stay at 1.",
-                    item.quality, v => item.quality = v, defaultValue: 1, min: 1, max: ItemData.MaxQuality));
+                () => layout.IntRow("Quality", $"Quality level of the item ({ItemData.MinQuality}-{ItemData.MaxQuality}). Items that can't be upgraded past their normal max quality are capped at it, and items without quality levels stay at 1.",
+                    item.quality, v => item.quality = v, defaultValue: 1, min: ItemData.MinQuality, max: ItemData.MaxQuality));
         }
 
         // ── lifecycle ────────────────────────────────────────────────────────

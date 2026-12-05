@@ -79,7 +79,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             // Sent to Target, waiting for its reply.
             Sent,
 
-            // Target applied it; waiting until the server's own copy shows it.
+            // Target applied it; waiting until the server's own copy shows it, or has Target's data from that write on.
             AwaitCopy,
         }
 
@@ -91,6 +91,10 @@ namespace WizshBoneTwitchIntegration.Helpers
             public State State = State.Waiting;
             public long Target;
             public long Ticket;
+
+            // Target's DataRevision right after it applied the request: any copy of Target's data at this revision or
+            // later holds the write, also when a later write (a vanilla rename) changed the values again.
+            public uint AppliedRevision;
 
             // The owner turned it down (the Display/Release checks in Apply).
             public bool TurnedDown;
@@ -218,6 +222,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 long ticket = pkg.ReadLong();
                 Outcome outcome = (Outcome)pkg.ReadInt();
+                uint appliedRevision = pkg.ReadUInt();
 
                 if (!s_queues.TryGetValue(id, out List<Entry> queue) || queue.Count == 0)
                     return;
@@ -232,6 +237,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 {
                     case Outcome.Applied:
                         entry.State = State.AwaitCopy;
+                        entry.AppliedRevision = appliedRevision;
                         break;
 
                     case Outcome.NotOwner:
@@ -307,9 +313,13 @@ namespace WizshBoneTwitchIntegration.Helpers
                     if (IsDone(entry.Request, zdo))
                         return true;
 
-                    // The owner's data is still on its way.
                     if (owner == entry.Target && IsReachable(entry.Target))
-                        return false;
+                    {
+                        // The server's copy keeps the higher DataRevision (ZDOMan.RPC_ZDOData): at the applied one or
+                        // later it holds the owner's write, even if the values changed again since. Otherwise the owner's
+                        // data is still on its way.
+                        return zdo.DataRevision >= entry.AppliedRevision;
+                    }
 
                     // It left or handed the creature over before its data arrived: the next owner applies it again
                     // (the same values, so twice does no harm).
@@ -329,6 +339,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 entry.Target = owner;
                 entry.State = State.AwaitCopy;
+                entry.AppliedRevision = zdo.DataRevision;
                 return IsDone(entry.Request, zdo);
             }
 
@@ -377,6 +388,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 ZPackage reply = new ZPackage();
                 reply.Write(ticket);
                 reply.Write((int)outcome);
+                reply.Write(zdo != null ? zdo.DataRevision : 0u);
                 ZRoutedRpc.instance.InvokeRoutedRPC(sender, RpcResult, id, reply);
             }
             catch (System.Exception e)

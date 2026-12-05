@@ -126,17 +126,22 @@ namespace WizshBoneTwitchIntegration.Components
                 InvokeRepeating(nameof(WriteRedeemIdWhenOwner), RedeemIdRetryInterval, RedeemIdRetryInterval);
         }
 
-        // Runs until the id is in the ZDO: written here once this client owns the object, or by its owner meanwhile.
+        // Runs until the id is in the ZDO: written here once this client owns the object, or by its owner meanwhile. The
+        // owner's id wins: another game can have found a different redeem by title, so this game takes the saved one.
         private void WriteRedeemIdWhenOwner()
         {
             ZDO zdo = m_netView != null && m_netView.IsValid() ? m_netView.GetZDO() : null;
 
-            if (zdo != null && zdo.GetString(s_redeemIdHash, "") == "")
+            if (zdo != null)
             {
-                if (!m_netView.IsOwner())
-                    return;
+                string saved = zdo.GetString(s_redeemIdHash, "");
 
-                zdo.Set(s_redeemIdHash, m_redeemId);
+                if (saved != "")
+                    m_redeemId = saved;
+                else if (!m_netView.IsOwner())
+                    return;
+                else
+                    zdo.Set(s_redeemIdHash, m_redeemId);
             }
 
             CancelInvoke(nameof(WriteRedeemIdWhenOwner));

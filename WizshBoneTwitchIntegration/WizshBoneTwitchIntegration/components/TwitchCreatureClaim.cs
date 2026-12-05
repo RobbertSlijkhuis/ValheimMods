@@ -148,7 +148,8 @@ namespace WizshBoneTwitchIntegration.Components
             else
                 gameObject.GetComponent<Tameable>()?.SetText(userName);
 
-            ApplyRecolor();
+            // This game makes the claim, so it plays the effect.
+            ApplyRecolor(playEffect: true);
 
             if (previousAssignment != null)
                 m_chatting.ReplaceCreatureAssignment(previousAssignment, m_assignment);
@@ -175,14 +176,19 @@ namespace WizshBoneTwitchIntegration.Components
         // stick around if the new name isn't a special viewer - reset to original in that case.
         // RecolorCreature always replaces the material outright, so no reset is needed when the
         // new name does recolor.
-        public void ApplyRecolor()
+        //
+        // playEffect: only on the game that makes the claim. The effect is networked, so a game that only applies
+        // another game's claim (from the ZDO) would show everyone a second one.
+        public void ApplyRecolor(bool playEffect)
         {
             if (RecolorHelper.IsPetRock(gameObject))
             {
                 if (RecolorHelper.CanRecolorPetRock(m_assignment.userName, gameObject))
                 {
                     RecolorHelper.RecolorPetRock(m_assignment.userName, gameObject);
-                    PlayClaimEffect(gameObject);
+
+                    if (playEffect)
+                        PlayClaimEffect(gameObject);
                 }
                 else
                     RecolorHelper.UnColorPetRock(gameObject);
@@ -190,7 +196,9 @@ namespace WizshBoneTwitchIntegration.Components
             else if (RecolorHelper.CanRecolorCreature(m_assignment.userName, m_assignment.creature.name))
             {
                 RecolorHelper.RecolorCreature(m_assignment.userName, gameObject);
-                PlayClaimEffect(gameObject);
+
+                if (playEffect)
+                    PlayClaimEffect(gameObject);
             }
             else if (RecolorHelper.IsCreatureInList(m_assignment.creature.name))
                 RecolorHelper.UnColorCreature(gameObject);
@@ -353,19 +361,23 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_creatureInteract != null)
                     Destroy(m_creatureInteract);
 
-                // The claim effect plays again on a real release only, not when the creature just unloads or dies.
+                // The claim effect plays again on a real release only, not when the creature just unloads or dies, and
+                // only on the game that releases it: the effect is networked, and every other game gets the release
+                // from the ZDO (a remote release).
+                bool playReleaseEffect = m_isUnclaimDestroy && !m_isRemoteRelease;
+
                 if (m_assignment?.creature != null && RecolorHelper.CanRecolorPetRock(m_assignment.userName, m_assignment.creature))
                 {
                     RecolorHelper.UnColorPetRock(m_assignment.creature);
 
-                    if (m_isUnclaimDestroy)
+                    if (playReleaseEffect)
                         PlayClaimEffect(m_assignment.creature);
                 }
                 else if (m_assignment?.creature != null && RecolorHelper.CanRecolorCreature(m_assignment.userName, m_assignment.creature.name))
                 {
                     RecolorHelper.UnColorCreature(m_assignment.creature);
 
-                    if (m_isUnclaimDestroy)
+                    if (playReleaseEffect)
                         PlayClaimEffect(m_assignment.creature);
                 }
 

@@ -20,7 +20,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             ItemDrop itemDrop = spawned.GetComponent<ItemDrop>();
             Rigidbody rigidBody = spawned.GetComponent<Rigidbody>();
 
-            int quality = Mathf.Clamp(itemData.quality, 1, ItemData.MaxQuality);
+            int quality = Mathf.Clamp(itemData.quality, ItemData.MinQuality, ItemData.MaxQuality);
             if (quality > 1)
                 itemDrop.SetQuality(quality);
 

@@ -5,6 +5,10 @@ namespace WizshBoneTwitchIntegration.Models
 {
     internal class SpawnAbilityData : CloneableData
     {
+        // The windmill rotation speed limits, used by the editor and by the windmill itself (TwitchWindmillPersistentData).
+        public const float MinWindmillRotationSpeed = 0f;
+        public const float MaxWindmillRotationSpeed = 10f;
+
         public float? accuracy;
         public bool allowDrops = true;
         public string announceMessage;

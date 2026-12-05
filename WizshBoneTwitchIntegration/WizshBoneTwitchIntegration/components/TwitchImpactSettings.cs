@@ -138,7 +138,7 @@ namespace WizshBoneTwitchIntegration.Components
             return zdo.GetBool(s_landedHash, false) || zdo.GetString(s_oldDamageHash, "") != "";
         }
 
-        // The prefab's own damage and max velocity, read from the prefab itself: the same on every game, and untouched,
+        // The prefab's own damage, max velocity and whether it hurts players, read from the prefab itself: the same on every game, and untouched,
         // unlike this instance, whose damage TwitchPersistentDamage may already have overwritten (on load it is added first).
         private void Land()
         {
@@ -158,6 +158,9 @@ namespace WizshBoneTwitchIntegration.Components
 
             m_impactEffect.m_damages = prefabImpact.m_damages;
             m_impactEffect.m_maxVelocity = prefabImpact.m_maxVelocity;
+
+            // Awake turns hurting players on for the fall; a landed object only does so if its prefab does.
+            m_impactEffect.m_damagePlayers = prefabImpact.m_damagePlayers;
         }
     }
 }

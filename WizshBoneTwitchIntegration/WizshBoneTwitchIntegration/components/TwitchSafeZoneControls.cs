@@ -31,6 +31,10 @@ namespace WizshBoneTwitchIntegration.Components
         private float m_appliedRadius;
         private float radius;
         private readonly int radiusHash = "SafeZoneRadius_WBTI".GetStableHashCode();
+
+        // The radius limits, in meters, used by the text box and wherever the radius is applied or written.
+        private const float MinRadius = 3f;
+        private const float MaxRadius = 100f;
         private readonly int visualModeHash = "SafeZoneVisualMode_WBTI".GetStableHashCode();
 
         // A player who doesn't own the ward asks the owner to write the change (see "Never take ownership to write" in
@@ -84,7 +88,7 @@ namespace WizshBoneTwitchIntegration.Components
                 // Clamped the same way ApplyRadius does: m_appliedRadius holds the clamped value, so
                 // comparing the raw ZDO value would never match an out-of-range one and re-apply
                 // (and rebuild the dome) on every check.
-                float zdoRadius = Mathf.Clamp(zdo.GetFloat(radiusHash, radius), 3f, 1000f);
+                float zdoRadius = Mathf.Clamp(zdo.GetFloat(radiusHash, radius), MinRadius, MaxRadius);
 
                 if (!Mathf.Approximately(zdoRadius, m_appliedRadius))
                     ApplyRadius(zdoRadius);
@@ -134,7 +138,7 @@ namespace WizshBoneTwitchIntegration.Components
                 if (float.IsNaN(value))
                     return;
 
-                m_netView.GetZDO().Set(radiusHash, Mathf.Clamp(value, 3f, 1000f));
+                m_netView.GetZDO().Set(radiusHash, Mathf.Clamp(value, MinRadius, MaxRadius));
             }
             catch (Exception e)
             {
@@ -201,7 +205,7 @@ namespace WizshBoneTwitchIntegration.Components
                     return true;
                 }
 
-                TextInput.instance.RequestText(this, "Enter radius", 3);
+                TextInput.instance.RequestText(this, $"Enter radius ({MinRadius:G}-{MaxRadius:G})", 3);
                 return true;
             }
             catch (Exception e)
@@ -216,9 +220,10 @@ namespace WizshBoneTwitchIntegration.Components
             return false;
         }
 
+        // The radius the ward has, within the limits: a ward saved with a larger one shows the size it really is.
         public string GetText()
         {
-            return $"{m_netView.GetZDO().GetFloat(radiusHash, radius)}";
+            return $"{m_appliedRadius}";
         }
 
         public void SetText(string value)
@@ -226,7 +231,7 @@ namespace WizshBoneTwitchIntegration.Components
             if (string.IsNullOrEmpty(value) || !IsDigitsOnly(value))
                 return;
 
-            float floatValue = Mathf.Clamp(float.Parse(value), 3f, 1000f);
+            float floatValue = Mathf.Clamp(float.Parse(value), MinRadius, MaxRadius);
 
             // Any player can change the radius, not just the owner. The owner writes it and applies it right away;
             // CheckSyncedState() applies it on every other client. A non-owner doesn't apply it itself: until the
@@ -246,7 +251,7 @@ namespace WizshBoneTwitchIntegration.Components
             if (colliderTrans == null || projectorTransform == null || parentTrans == null)
                 throw new Exception("Transform is null");
 
-            value = Mathf.Clamp(value, 3f, 1000f);
+            value = Mathf.Clamp(value, MinRadius, MaxRadius);
             m_appliedRadius = value;
             radius = value;
 
@@ -272,7 +277,7 @@ namespace WizshBoneTwitchIntegration.Components
             projectorTransform.gameObject.SetActive(visualMode == VisualMode.Projector);
 
             if (visualMode == VisualMode.Shield)
-                ShieldDomeHelper.ShowDome(this, parentTrans.position, m_netView.GetZDO().GetFloat(radiusHash, radius), ShieldColors.Ward);
+                ShieldDomeHelper.ShowDome(this, parentTrans.position, m_appliedRadius, ShieldColors.Ward);
             else
                 ShieldDomeHelper.HideDome(this);
         }

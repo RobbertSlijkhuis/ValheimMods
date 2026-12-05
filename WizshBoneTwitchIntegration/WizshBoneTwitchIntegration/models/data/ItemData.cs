@@ -3,8 +3,9 @@ namespace WizshBoneTwitchIntegration.Models
 {
     internal class ItemData : CloneableData
     {
-        // Upper bound for quality, enforced both in the editor and when spawning - a hand-edited or
+        // Bounds for quality, enforced both in the editor and when spawning - a hand-edited or
         // synced profile.yaml could otherwise hand out absurdly strong items.
+        public const int MinQuality = 1;
         public const int MaxQuality = 10;
 
         public string prefabName;

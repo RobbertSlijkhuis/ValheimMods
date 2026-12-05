@@ -22,6 +22,10 @@ namespace WizshBoneTwitchIntegration.Components
         private static readonly int s_openedHash       = "WBTI_SurpriseChest_Opened".GetStableHashCode();
         private static readonly int s_nextItemHash     = "WBTI_SurpriseChest_NextItem".GetStableHashCode();
 
+        // The player the loot creatures follow (when commandable or "always follow owner"): the streamer, written at
+        // spawn, replaced by whoever opens the chest. Empty for a chest without one: they follow the owner that hands them out.
+        private static readonly int s_followPlayerHash = "WBTI_SurpriseChest_FollowPlayer".GetStableHashCode();
+
         // "redeemer|title" of a chest saved before it carried its own settings. Only read, to migrate it.
         private static readonly int s_legacyDataHash = "SurpriseChestData_WBTI".GetStableHashCode();
 
@@ -93,7 +97,7 @@ namespace WizshBoneTwitchIntegration.Components
                 m_spawnPoint = transform.Find("spawnpoint");
                 m_spawnPointOriginalRotation = m_spawnPoint.rotation;
 
-                m_netView?.Register(RequestOpenRpc, RPC_RequestOpen);
+                m_netView?.Register<string>(RequestOpenRpc, RPC_RequestOpen);
             }
             catch (System.Exception e)
             {
@@ -108,6 +112,11 @@ namespace WizshBoneTwitchIntegration.Components
         public void Init(SurpriseChestData chestData, CustomRewardEvent customRewardEvent, bool ignoreWard)
         {
             WriteData(chestData, customRewardEvent.RedeemerName, customRewardEvent.CustomRewardTitle, ignoreWard);
+
+            // The streamer, who is the local player here: a chest that opens by itself has no opener.
+            if (Player.m_localPlayer != null)
+                m_netView.GetZDO().Set(s_followPlayerHash, Player.m_localPlayer.GetPlayerName());
+
             gameObject.GetComponent<TwitchBasePersistentData>()?.SetRedeemId(customRewardEvent.RedeemId);
             RedeemerTagHelper.Apply(gameObject, customRewardEvent);
 
@@ -211,15 +220,16 @@ namespace WizshBoneTwitchIntegration.Components
         // reading the flag back, so a late-joining client sees the same thing as everyone else.
         public bool TryTriggerOpen()
         {
-            if (m_netView == null || !m_netView.IsValid() || IsOpened)
+            if (m_netView == null || !m_netView.IsValid() || IsOpened || Player.m_localPlayer == null)
                 return false;
 
-            m_netView.InvokeRPC(RequestOpenRpc);
+            m_netView.InvokeRPC(RequestOpenRpc, Player.m_localPlayer.GetPlayerName());
             return true;
         }
 
-        // Without an owner the request goes to everyone, hence the owner check.
-        private void RPC_RequestOpen(long sender)
+        // Without an owner the request goes to everyone, hence the owner check. The opener is saved with the flag, so
+        // the loot creatures follow them whichever game hands the loot out.
+        private void RPC_RequestOpen(long sender, string openerName)
         {
             try
             {
@@ -228,8 +238,13 @@ namespace WizshBoneTwitchIntegration.Components
 
                 TryLoad();
 
-                if (m_loaded)
-                    m_netView.GetZDO().Set(s_openedHash, true);
+                if (!m_loaded)
+                    return;
+
+                if (!string.IsNullOrEmpty(openerName))
+                    m_netView.GetZDO().Set(s_followPlayerHash, openerName);
+
+                m_netView.GetZDO().Set(s_openedHash, true);
             }
             catch (System.Exception e)
             {
@@ -333,6 +348,8 @@ namespace WizshBoneTwitchIntegration.Components
                 if (!m_loaded && !m_loadFailed)
                     MigrateOldChest();
 
+                // A closed chest whose settings can't be read (m_loadFailed) stays closed on purpose, not removed: a
+                // later version of the mod may read them again, and then the chest still opens with its loot.
                 if (!m_loaded || m_interact)
                     return StepNone;
 
@@ -390,6 +407,7 @@ namespace WizshBoneTwitchIntegration.Components
                     // The loot creatures credit the chest redeem's redeemer (tag read from this chest's base data).
                     TwitchBasePersistentData chestTag = gameObject.GetComponent<TwitchBasePersistentData>();
                     string chestRedeemerId = chestTag != null && chestTag.HasRedeemer ? chestTag.RedeemerId : null;
+                    string followPlayerName = m_netView.GetZDO().GetString(s_followPlayerHash, "");
 
                     foreach (CreatureData creature in spawnData.creatureData)
                     {
@@ -397,7 +415,7 @@ namespace WizshBoneTwitchIntegration.Components
                             continue;
 
                         if (creature.amount > 0)
-                            CreatureHelper.SpawnCreatures(creature, m_spawnPoint, new CustomRewardEvent() { RedeemerName = m_redeemerName, RedeemerId = chestRedeemerId, CustomRewardTitle = m_redeemTitle, RedeemId = chestTag?.RedeemId }, m_ignoreWard, force, SpawnerSettings.Read(m_netView.GetZDO()));
+                            CreatureHelper.SpawnCreatures(creature, m_spawnPoint, new CustomRewardEvent() { RedeemerName = m_redeemerName, RedeemerId = chestRedeemerId, CustomRewardTitle = m_redeemTitle, RedeemId = chestTag?.RedeemId }, m_ignoreWard, force, SpawnerSettings.Read(m_netView.GetZDO()), followPlayerName);
                     }
                 }
 

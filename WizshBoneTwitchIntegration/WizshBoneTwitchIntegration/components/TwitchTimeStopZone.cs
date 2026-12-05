@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
+using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Components
 {
@@ -103,6 +104,8 @@ namespace WizshBoneTwitchIntegration.Components
         {
             try
             {
+                radius = ClampRadius(radius);
+
                 if (m_netView != null && m_netView.IsValid())
                 {
                     ZDO zdo = m_netView.GetZDO();
@@ -124,8 +127,16 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // Also applied to zones saved with another radius, and in Covers, so every game uses the same radius.
+        private static float ClampRadius(float radius)
+        {
+            return Mathf.Clamp(radius, TimeStopData.MinRadius, TimeStopData.MaxRadius);
+        }
+
         private void ApplyConfig(float radius, bool freezeEnemies, bool freezePlayer, bool freezeProjectiles, float duration, ZDOID attachTarget)
         {
+            radius = ClampRadius(radius);
+
             m_freezeEnemies      = freezeEnemies;
             m_freezePlayer       = freezePlayer;
             m_freezeProjectiles  = freezeProjectiles;
@@ -177,7 +188,7 @@ namespace WizshBoneTwitchIntegration.Components
         public static bool Covers(ZDO zoneZdo, Vector3 position)
         {
             return zoneZdo.GetBool(s_configuredHash, false)
-                && Vector3.Distance(zoneZdo.GetPosition(), position) <= zoneZdo.GetFloat(s_radiusHash, 0f);
+                && Vector3.Distance(zoneZdo.GetPosition(), position) <= ClampRadius(zoneZdo.GetFloat(s_radiusHash, 0f));
         }
 
         // Whether any zone runs on this game. A cheap first check for code that runs very often (BlocksTriggerDamage).

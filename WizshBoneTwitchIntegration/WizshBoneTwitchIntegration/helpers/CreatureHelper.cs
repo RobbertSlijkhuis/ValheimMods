@@ -267,8 +267,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
         }
 
-        // spawner is only passed when the creature comes from something another player may have spawned (a surprise chest).
-        public static void SpawnCreature(CreatureData creatureData, Transform transform, CustomRewardEvent customRewardEvent, bool ignoreWard = false, float force = 0f, SpawnerSettings spawner = null)
+        // spawner and followPlayerName are only passed when the creature comes from something another player may have
+        // spawned (a surprise chest). followPlayerName: the player a following creature follows, null for the local one.
+        public static void SpawnCreature(CreatureData creatureData, Transform transform, CustomRewardEvent customRewardEvent, bool ignoreWard = false, float force = 0f, SpawnerSettings spawner = null, string followPlayerName = null)
         {
             GameObject prefab = PrefabManager.Instance.GetPrefab(creatureData.prefabName);
 
@@ -324,7 +325,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             creatureClaim.Init(creatureData, customRewardEvent);
 
             TwitchCreaturePersistentData persistentData = creature.AddComponent<TwitchCreaturePersistentData>();
-            persistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId, spawner: spawner);
+            persistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId, spawner: spawner, followPlayerName: followPlayerName);
             RedeemerTagHelper.Apply(creature, customRewardEvent);
 
             if (force > 0f)
@@ -352,11 +353,32 @@ namespace WizshBoneTwitchIntegration.Helpers
             valheimCreature.spawnEffects.Create(creature.transform.position, creature.transform.rotation);
         }
 
-        public static void SpawnCreatures(CreatureData creatureData, Transform transform, CustomRewardEvent customRewardEvent, bool ignoreWard = false, float force = 0f, SpawnerSettings spawner = null)
+        /// <summary>
+        /// What Character.Awake multiplies a creature's root scale by for the world settings: EnemySpeedSize (not in a
+        /// dungeon) and WorldLevel. 1 on a world with the default settings. Computed the same way, so it doesn't matter
+        /// whether Character.Awake has run yet.
+        /// </summary>
+        public static float GetWorldScaleFactor(Character character)
+        {
+            float factor = 1f;
+
+            if (character == null || character.IsPlayer())
+                return factor;
+
+            if (Game.m_enemySpeedSize != 1f && !character.InInterior())
+                factor *= Game.m_enemySpeedSize;
+
+            if (Game.m_worldLevel > 0 && Game.instance != null)
+                factor *= 1f + Game.m_worldLevel * Game.instance.m_worldLevelEnemyMoveSpeedMultiplier;
+
+            return factor;
+        }
+
+        public static void SpawnCreatures(CreatureData creatureData, Transform transform, CustomRewardEvent customRewardEvent, bool ignoreWard = false, float force = 0f, SpawnerSettings spawner = null, string followPlayerName = null)
         {
             for (int i = 0; i < creatureData.amount; i++)
             {
-                SpawnCreature(creatureData, transform, customRewardEvent, ignoreWard, force, spawner);
+                SpawnCreature(creatureData, transform, customRewardEvent, ignoreWard, force, spawner, followPlayerName);
             }
         }
 

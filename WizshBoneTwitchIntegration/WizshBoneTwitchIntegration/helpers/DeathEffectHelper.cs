@@ -33,10 +33,14 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             try
             {
-                if (character != null && !character.IsPlayer() && character.GetComponent<TwitchCreaturePersistentData>() != null)
+                TwitchCreaturePersistentData creatureData = character != null && !character.IsPlayer() ? character.GetComponent<TwitchCreaturePersistentData>() : null;
+
+                if (creatureData != null)
                 {
                     entry.character = character;
-                    entry.scale = AttackScaleHelper.GetAttackScale(character);
+
+                    // Relative to the prefab, not the native scale: the world settings make the body bigger too.
+                    entry.scale = creatureData.VisualScale;
                 }
             }
             finally

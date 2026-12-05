@@ -57,11 +57,14 @@ Verified:
 
 Decision (user): the flag is set on the prefab, not in code.
 
-Still to check:
-- Whether the near loading area (`FindSectorObjects` with `NearSimulationDistance`) and the ownership area
-  (`InActiveArea`) are exactly the same size.
-- Whether a zone radius above 64 m (more than one zone between centre and creature) is still inside the distant ring.
-  This depends on the server's simulation distance setting.
+Checked (2026-12-05):
+- The near loading area and the ownership area are not the same size, but the ownership area (up to 1.5 zones from
+  the centre of the game's own zone, as a square; 1 zone at the lowest setting, `ZNetScene.PointInsideActiveArea`)
+  always lies inside the near loading area (`ZDOMan.FindSectorObjects`), for every simulation distance setting.
+- Distant objects load up to near + 2 zones (`SimulationDistance.TotalSimulationDistance`, far is always 2). Worked
+  out per setting, the owner of a creature inside a zone has the zone loaded up to a radius of about 150 m (worst
+  case, setting 1: near 2 / far 2, circle). The editor allowed 1000 m, so the radius is now limited to 1-50 m
+  (`TimeStopData.MinRadius`/`MaxRadius`, applied in the editor, to saved zones and in `Covers`).
 - Right after casting, before the zone has reached the owner's game, a creature can still take a step there (normal
   network delay).
 
@@ -191,6 +194,19 @@ stays a child, so it still goes along if the object is removed during the freeze
   to wait and see whether it shows up.
 - **Effect rotation:** we create the effect with the `Aoe`'s rotation, vanilla `Aoe.Initiate` uses
   `Quaternion.identity` (`Aoe.cs:420`). Minor.
+- **Creature freeze, one-frame cases** (accepted 2026-12-05, chance almost zero, never seen in-game):
+  - `TwitchFreezeData.Unfreeze` and `Start` remove the component with `Destroy(this)`, which Unity applies at the end
+    of the frame. A zone that touches the creature for the first time in that same frame (just cast, just loaded, or
+    moving onto it) holds the dying component and freezes the creature on it. Unlike hazards, the creature then stays
+    frozen until it reloads (AI off if this game owns it): the zone registers a creature once, by ZDOID
+    (`TwitchTimeStopZone.HandleCharacterEnter`), and its `Release` finds no component. A zone that already covered the
+    creature holds it, so `Release` keeps it frozen; only a first touch in that frame hits this.
+  - A creature restored on load is frozen one frame later (`RestoreAnimAndFreeze`). If `Poll` unfreezes it in that
+    frame (its zone's end time passes exactly then), `Unfreeze` sets the rigidbody constraints to the not yet saved
+    `m_originalConstraints` (`None`). Effect not verified (depends on the prefab's constraints).
+  - Fix if it ever shows up: keep the component (`m_frozen` as the state, like `TwitchPhysicsFreezeData`), apply and
+    undo only what `ApplyFreeze` changed, stop `Poll` while unfrozen; `FreezeSyncHelper.ClearStaleRecord` (`:94`) and
+    `TwitchPhysicsFreezeData` (`:238`) then must check "frozen" instead of "has the component".
 - **`CharacterTimedDestruction`** (a creature's lifetime) is not paused while frozen. Left out on purpose: no game code
   adds or calls it (prefabs not checked), and its `Trigger()` picks a random time we can't see.
 
@@ -213,7 +229,7 @@ stays a child, so it still goes along if the object is removed during the freeze
   `Hold`, every zone searches every frozen object's children for timers every 0.1 s.
   - Edge case, also in the creature version: `Unfreeze` uses `Destroy(this)`, which Unity only applies at the end of
     the frame; a zone that picks the object up for the first time in that same frame holds a dying component, and the
-    object is unfrozen until that zone's next poll.
+    object is unfrozen until that zone's next poll. For creatures it is worse: they stay frozen (see section 7).
 - **Search for timers only until `VisualFrozen`.** Cheaper, but would miss a timer added to an already fully frozen
   object. Rejected by the user as not a proper fix.
 - **Proposed, not built: patch `TimedDestruction.Trigger`** (both overloads, `Trigger()` and `Trigger(float)`), so no

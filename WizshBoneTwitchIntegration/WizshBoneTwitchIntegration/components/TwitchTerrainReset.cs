@@ -212,8 +212,15 @@ namespace WizshBoneTwitchIntegration.Components
                 ZDO zdo = m_netView.GetZDO();
                 bool isOwner = m_netView.IsOwner();
 
-                if (m_isOld && isOwner && zdo.GetLong(KeyResetAt, 0L) == 0L)
+                // An old edit is converted by its owner; until then other games only show its countdown, worked out on
+                // their own PC clock, and don't reset by it. An old edit has no edit to apply.
+                if (m_isOld && zdo.GetLong(KeyResetAt, 0L) == 0L)
+                {
+                    if (!isOwner)
+                        return;
+
                     zdo.Set(KeyResetAt, Math.Max(1L, m_oldResetAtMs));
+                }
 
                 long resetAt = ResetAtMs();
                 bool expired = resetAt != 0L && NowMs >= resetAt;
