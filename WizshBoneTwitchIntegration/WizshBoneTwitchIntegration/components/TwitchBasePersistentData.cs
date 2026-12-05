@@ -94,7 +94,9 @@ namespace WizshBoneTwitchIntegration.Components
         }
 
         // The id of the redeem that spawned this object (RedeemData.id), which the persistent components resolve
-        // their config by. Unlike the redeemer tag above it is stored for every redeem, test and streamer ones too.
+        // their config by. Only those components store it (TwitchPersistentDamage, TwitchPiecePersistentData,
+        // TwitchCreaturePersistentData, TwitchSurpriseChest); other redeem objects, e.g. the time stop zone, have none.
+        // Unlike the redeemer tag above it is also stored for test and streamer redeems.
         // Absent on objects saved before ids were stored; those resolve by title and get the id written on load.
         private static readonly int s_redeemIdHash = "WBTI_RedeemId".GetStableHashCode();
         private string m_redeemId;
