@@ -105,8 +105,9 @@ namespace WizshBoneTwitchIntegration.Components
 
         // Set once: an object keeps the id it was first given, so one whose redeem was deleted is never rebound to
         // another redeem. At spawn the spawner owns the object and the id is written at once. An object saved before
-        // ids were stored is migrated by whoever loads it: this client claims it when nobody owns it yet (what ZDOMan
-        // does for the first client in range anyway), and otherwise waits for its owner to write the id.
+        // ids were stored is migrated by its owner: every game that loads it runs this, and one that isn't the owner
+        // waits until it is (the server hands out an owner within 2 s when there is none) or the owner has written it.
+        // Never takes ownership (see "Never take ownership to write" in CLAUDE.md).
         public void SetRedeemId(string id)
         {
             if (string.IsNullOrEmpty(id) || !string.IsNullOrEmpty(m_redeemId))
@@ -116,9 +117,6 @@ namespace WizshBoneTwitchIntegration.Components
 
             if (m_netView == null || !m_netView.IsValid())
                 return;
-
-            if (!m_netView.IsOwner() && !m_netView.HasOwner())
-                m_netView.ClaimOwnership();
 
             if (m_netView.IsOwner())
                 m_netView.GetZDO().Set(s_redeemIdHash, id);
@@ -266,14 +264,23 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_netView == null || !m_netView.IsValid() || !m_netView.IsOwner())
                     return;
 
-                var current = (PersistentComponentFlags)m_netView.GetZDO().GetInt(s_activeComponentsHash, 0);
-                var updated = active ? (current | flag) : (current & ~flag);
-                m_netView.GetZDO().Set(s_activeComponentsHash, (int)updated);
+                SetFlag(m_netView.GetZDO(), flag, active);
             }
             catch (Exception e)
             {
                 Jotunn.Logger.LogError("TwitchBasePersistentData.SetFlag failed: " + e);
             }
+        }
+
+        /// <summary>The same on a ZDO directly, for an owner that may not have the object loaded. Owner only.</summary>
+        public static void SetFlag(ZDO zdo, PersistentComponentFlags flag, bool active)
+        {
+            if (zdo == null || !zdo.IsOwner())
+                return;
+
+            var current = (PersistentComponentFlags)zdo.GetInt(s_activeComponentsHash, 0);
+            var updated = active ? (current | flag) : (current & ~flag);
+            zdo.Set(s_activeComponentsHash, (int)updated);
         }
     }
 }

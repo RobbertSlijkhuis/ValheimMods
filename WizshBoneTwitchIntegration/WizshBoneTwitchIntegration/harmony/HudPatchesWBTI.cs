@@ -101,9 +101,11 @@ namespace WizshBoneTwitchIntegration.Harmony
                 if (creatureClaim == null)
                     creatureClaim = __instance.gameObject.AddComponent<TwitchCreatureClaim>();
 
-                // A rename can be typed by any player, with or without chat - it never expires.
+                // A rename can be typed by any player, with or without chat - it never expires. Init writes the saved
+                // name itself (the plain one, or the numbered one on a streamer's game), so vanilla's rename is
+                // skipped: a second write could arrive after the numbered name and replace it.
                 creatureClaim.Init(text, permanent: true);
-                return true;
+                return false;
             }
             catch (Exception e)
             {

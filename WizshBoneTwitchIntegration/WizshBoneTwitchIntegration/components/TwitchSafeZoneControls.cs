@@ -33,6 +33,13 @@ namespace WizshBoneTwitchIntegration.Components
         private readonly int radiusHash = "SafeZoneRadius_WBTI".GetStableHashCode();
         private readonly int visualModeHash = "SafeZoneVisualMode_WBTI".GetStableHashCode();
 
+        // A player who doesn't own the ward asks the owner to write the change (see "Never take ownership to write" in
+        // CLAUDE.md), once, with the exact value. No game applies a change before the ZDO shows it (CheckSyncedState),
+        // so a request lost to an owner that has just left changes nothing anywhere: the player sees it didn't work and
+        // tries again. Never resent, so an older request can't arrive after a newer one.
+        private const string SetModeRpc = "WBTI_Ward_SetMode";
+        private const string SetRadiusRpc = "WBTI_Ward_SetRadius";
+
         public void Awake()
         {
             try
@@ -51,6 +58,9 @@ namespace WizshBoneTwitchIntegration.Components
 
                 ApplyRadius(radius);
                 ApplyVisualMode();
+
+                m_netView.Register<int>(SetModeRpc, RPC_SetMode);
+                m_netView.Register<float>(SetRadiusRpc, RPC_SetRadius);
 
                 // The mode and radius only ever change from a player interacting (see Interact()),
                 // so a twice-a-second check is plenty responsive without paying a per-frame Update() cost.
@@ -94,6 +104,51 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // The owner writes the change; CheckSyncedState then applies it on every game, the sender's included.
+        private void RPC_SetMode(long sender, int mode)
+        {
+            try
+            {
+                if (!m_netView.IsValid() || !m_netView.IsOwner())
+                    return;
+
+                if (mode < (int)VisualMode.Shield || mode > (int)VisualMode.None)
+                    return;
+
+                m_netView.GetZDO().Set(visualModeHash, mode);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchSafeZoneControls.RPC_SetMode failed: " + e);
+            }
+        }
+
+        private void RPC_SetRadius(long sender, float value)
+        {
+            try
+            {
+                if (!m_netView.IsValid() || !m_netView.IsOwner())
+                    return;
+
+                // The sender may be a modified game: the owner clamps, the same as SetText.
+                if (float.IsNaN(value))
+                    return;
+
+                m_netView.GetZDO().Set(radiusHash, Mathf.Clamp(value, 3f, 1000f));
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchSafeZoneControls.RPC_SetRadius failed: " + e);
+            }
+        }
+
+        // Any other game than the owner asks the owner, once. Without an owner the request goes to everyone and nobody
+        // writes it (the owner check in the handlers): nothing changes, and the player tries again.
+        private void Request(string rpc, object value)
+        {
+            m_netView.InvokeRPC(rpc, value);
+        }
+
         public string GetHoverText()
         {
             string title = "Twitch Ward (Active)\n";
@@ -125,20 +180,24 @@ namespace WizshBoneTwitchIntegration.Components
                     if (projectorTransform == null)
                         throw new Exception("Could not find projector gameObject");
 
-                    VisualMode nextMode = visualMode switch
+                    // Cycles on from the mode in the ZDO. Two presses before the first change has arrived ask for the same
+                    // next mode twice, so they move one step.
+                    VisualMode currentMode = (VisualMode)m_netView.GetZDO().GetInt(visualModeHash, (int)VisualMode.Shield);
+
+                    VisualMode nextMode = currentMode switch
                     {
                         VisualMode.Shield => VisualMode.Projector,
                         VisualMode.Projector => VisualMode.None,
                         _ => VisualMode.Shield,
                     };
 
-                    // Any player can interact with this ward, not just its owner - claim
-                    // ownership first so the write actually propagates (see CLAUDE.md).
-                    // Update() then applies the change uniformly on every client, including this one.
-                    if (!m_netView.IsOwner())
-                        m_netView.ClaimOwnership();
+                    // Any player can interact with this ward, not just its owner. CheckSyncedState then applies the
+                    // change on every client, including this one.
+                    if (m_netView.IsOwner())
+                        m_netView.GetZDO().Set(visualModeHash, (int)nextMode);
+                    else
+                        Request(SetModeRpc, (int)nextMode);
 
-                    m_netView.GetZDO().Set(visualModeHash, (int)nextMode);
                     return true;
                 }
 
@@ -169,13 +228,16 @@ namespace WizshBoneTwitchIntegration.Components
 
             float floatValue = Mathf.Clamp(float.Parse(value), 3f, 1000f);
 
-            // Any player can change the radius, not just the owner - claim ownership first so the
-            // ZDO write actually propagates, then CheckSyncedState() applies it on every other client.
-            if (!m_netView.IsOwner())
-                m_netView.ClaimOwnership();
-
-            m_netView.GetZDO().Set(radiusHash, floatValue);
-            ApplyRadius(floatValue);
+            // Any player can change the radius, not just the owner. The owner writes it and applies it right away;
+            // CheckSyncedState() applies it on every other client. A non-owner doesn't apply it itself: until the
+            // owner's write arrives, CheckSyncedState would set the old radius back.
+            if (m_netView.IsOwner())
+            {
+                m_netView.GetZDO().Set(radiusHash, floatValue);
+                ApplyRadius(floatValue);
+            }
+            else
+                Request(SetRadiusRpc, floatValue);
         }
 
         // Local-only: applies the radius to this client's copy of the ward. Never writes the ZDO.

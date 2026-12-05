@@ -54,6 +54,12 @@ namespace WizshBoneTwitchIntegration.Components
 
         private static long NowMs => (long)(ZNet.instance.GetTimeSeconds() * 1000.0);
 
+        /// <summary>The saved end time (world time in ms), 0 without one or while paused. A time stop zone never pauses.</summary>
+        public static long ReadEndAtMs(ZDO zdo)
+        {
+            return zdo != null ? zdo.GetLong(s_endAtHash, 0L) : 0L;
+        }
+
         public void Awake()
         {
             try

@@ -26,6 +26,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         {
             try
             {
+                // Claim changes (ClaimRequestHelper): on the server, hands queued requests to a creature's new owner.
+                // First, so nothing in the chat setup below can skip it.
+                InvokeRepeating(nameof(TickClaimRequests), 0.5f, 0.5f);
+
                 m_auth = Game.instance.gameObject.GetComponent<TwitchAuth>();
                 m_chat = Game.instance.gameObject.GetComponent<TwitchChat>();
                 m_enabled = ProfileSettingsHelper.Current.chattingEnabled;
@@ -37,6 +41,18 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             catch (System.Exception e)
             {
                 Jotunn.Logger.LogError("TwitchChatting.Awake failed: " + e);
+            }
+        }
+
+        private void TickClaimRequests()
+        {
+            try
+            {
+                ClaimRequestHelper.Tick();
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchChatting.TickClaimRequests failed: " + e);
             }
         }
 

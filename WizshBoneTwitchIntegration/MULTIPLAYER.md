@@ -145,9 +145,16 @@ game depends on its own profile. Later redeem edits don't change objects that ar
   game only fires a trap in the game of the player or creature standing on it, and that game checks its own zones.
 - **Boat death credit:** every game calls `DeathCreditHelper.NoteBoatExpiring` once less than 1 s is left. It can
   still miss when a game's world time runs more than about 0.75 s behind the owner's (decided to leave it).
-- **Timed terrain edits:** only the marker's owner resets the terrain and removes the marker. Other games get the
-  terrain change through the game's own sync (verified: `TerrainComp.CheckLoad` reloads, redraws and resets the grass
-  when the data changes) and the removal through the ZDO's destroy.
+- **Terrain edits:** the marker carries the edit itself (`WBTI_TerrainEdit_Data`: settings and stamps). Only the owner
+  of a piece of terrain can save it (`TerrainComp.Save`), so every game applies the edit to the pieces it owns, and
+  records the marker's ZDOID in that piece's ZDO (`WBTI_TerrainEdits_Applied`) in the same step, so an edit is never
+  applied twice or missed. Only the spawning game creates a `TerrainComp` where there is none, at the redeem. Once the
+  reset time has passed, every game resets the pieces it owns within the radius and records it
+  (`WBTI_TerrainEdits_Reset`, the last 32); the marker's owner removes the marker once every piece in the area,
+  loaded on its game, has. Other games get the terrain change through the game's own sync (verified:
+  `TerrainComp.CheckLoad` reloads, redraws and resets the grass when the data changes) and the removal through the
+  ZDO's destroy. `WBTIRemoveTerrainEdit` sets the reset time to now (from another game: asked of the owner by RPC,
+  once; a lost request changes nothing anywhere, and the command can be run again).
 - **Old timers (1.0.2 PC clock text):** converted once by the owner, on its own clock. Until then other games show
   the countdown but don't remove the object or reset the terrain.
 
@@ -170,16 +177,33 @@ game depends on its own profile. Later redeem edits don't change objects that ar
   Any game that loads one removes it.
 - An empty weather list uses "Clear" for that spawn only; the redeem isn't changed.
 
-## To fix later
+## Writes through the owner
 
-- **Claim changes can still be lost over the network** (found 2026-12-04). Every game writes the claim keys itself
-  (`TwitchCreatureClaim.Init(string)`, `SetDisplayIndex`, `ClearClaimData`), after claiming ownership. Before writing,
-  `SetClaimDisplayName`, `SetClaimChannel` and `SetDisplayIndex` check that the ZDO still holds the same claimant
-  (`IsClaimedInZdoBy`, `ReadOwnClaim`). That check only sees another game's change once it has arrived over the
-  network. Example: another player renames a tame to `claim:Bob` while the streamer's game is renumbering Anna's
-  claims. If the streamer's write arrives last, Anna's claim and her numbered name ("Anna [2]") replace Bob's.
-  Proper fix: send every claim change as an RPC to the game that controls the creature, and let only that game write
-  the claim keys. That is a larger rework of the claims.
+No game takes ownership to write (see "Never take ownership to write" in `CLAUDE.md`).
+
+- **Claims** (`helpers/ClaimRequestHelper.cs`): a claim, the numbered name (with the adoption of an unstamped claim)
+  and a release are sent once to the server (global RPCs with the ZDOID), also by the owner itself. The server keeps
+  one queue per creature and hands only the first request to the owner, which checks it against its own ZDO, writes
+  the claim keys, the Creature flag and the Tameable's saved name in one step, and replies. A request the owner did
+  not apply (it left, or said it isn't the owner) goes again to the next owner once the server sees one; after
+  "applied" the server waits until its own copy shows the change (an owner that crashed first gets replaced), then
+  hands out the next request. Nothing is resent by the sender, so an older request can't overwrite a newer one. A game
+  goes by its own view of the claim (`HoldsClaim` reads `m_claim`); a request based on an outdated view is turned
+  down by the owner. A request for a creature the server doesn't know yet waits up to 10 s (a game that spawned
+  it sends its ZDO later than an RPC). A "claim:" rename skips vanilla's own rename: `Init` writes the name (plain,
+  or numbered on a streamer's game).
+- **Twitch Ward** (`TwitchSafeZoneControls`): the mode and radius are sent to the owner once (exact values), never
+  resent. No game applies a change before the ZDO shows it, so a request lost to an owner that has just left changes
+  nothing anywhere; the player tries again. Alt+use cycles on from the ZDO's mode.
+- **Time stop freezes** (`TwitchFreezeData`, `TwitchPhysicsFreezeData`, `helpers/FreezeSyncHelper.cs`): every game
+  freezes its own copy. The AI, `Aoe` hits and moving the object happen only on the owner's game, so the owner must
+  freeze it itself: the zone prefab (`TimeStopZone_WBTI`) is a distant object, loaded further out than a game's own
+  area, so every game that owns something inside a zone has that zone. No ownership changes hands. A creature's freeze record names its zone and
+  that zone's end time; only the owner writes and removes it. On load a creature with a record is frozen at once in
+  its saved pose, and its zone takes it over. Until then the record decides: unfrozen once the end time has passed, or
+  once the owner removed the record after asking the server whether the zone still exists and covers the creature.
+  A record left behind (no owner when it should have been removed) is removed by the owner before the AI acts
+  (`BaseAI.UpdateAI` prefix). Records from before this (no zone) unfreeze.
 
 ## Not checked yet
 
@@ -197,8 +221,8 @@ game depends on its own profile. Later redeem edits don't change objects that ar
     the boat, so a hit from a trap or creature owned by another player's game is missed.
   - Boat running out: every game notes it once less than 1 s is left, which misses when that game's world time runs
     more than about 0.75 s behind the owner's.
-  - Terrain reset: `NoteTerrainReset` is called in `TwitchTerrainReset.ApplyReset`, which since the code review only
-    runs on the marker's owner, so it misses when that isn't the streamer's game.
+  - Terrain reset: `NoteTerrainReset` is called in `TwitchTerrainReset.Poll` on a game that resets a piece of the
+    terrain (the owner of that piece), so it misses when that isn't the streamer's game.
 
 ## Test checklist (two clients)
 

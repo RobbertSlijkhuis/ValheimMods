@@ -514,96 +514,68 @@ namespace WizshBoneTwitchIntegration.Components
             FollowLocalPlayer();
         }
 
-        // A manual claim, made by TwitchCreatureClaim.Init(string) as the owner. channelId is the managing streamer's
-        // Twitch ID, empty for a "claim:" rename.
-        public void SetClaim(string userName, string channelId, bool permanent)
+        // A manual claim, made by TwitchCreatureClaim.Init(string). channelId is the managing streamer's Twitch ID, empty
+        // for a "claim:" rename. This game's copy is set up at once; the ZDO is written by the creature's owner
+        // (ClaimRequestHelper), and the Creature flag with it. tamedName: the Tameable name to save with it, null to leave it.
+        public void SetClaim(string userName, string channelId, bool permanent, string tamedName)
         {
             m_creatureData = null;
             m_redeemerName = userName;
             m_redeemTitle  = "";
             m_claim = new ClaimData { userName = userName, channelId = channelId, permanent = permanent };
 
-            WriteClaimData();
+            if (m_netView == null || !m_netView.IsValid())
+                return;
 
-            gameObject.GetComponent<TwitchBasePersistentData>()?.SetFlag(PersistentComponentFlags.Creature, true);
+            ClaimRequestHelper.RequestClaim(m_netView.GetZDO(), userName, channelId, permanent, tamedName);
         }
 
         // Called by TwitchCreatureClaim.OnDestroy() when a manual claim is released - without this, the
         // claim keys (and the Creature flag that makes TwitchBasePersistentData re-add this component at all)
-        // would still be set, so the next reload would bring the claim right back.
-        public void ClearClaimData()
+        // would still be set, so the next reload would bring the claim right back. The owner clears it, and puts
+        // tamedName back as the saved name (null leaves it), only while the creature is still userName's.
+        public void ClearClaimData(string userName, string tamedName)
+        {
+            m_claim = new ClaimData();
+
+            if (m_netView == null || !m_netView.IsValid())
+                return;
+
+            ClaimRequestHelper.RequestRelease(m_netView.GetZDO(), userName, tamedName);
+        }
+
+        // Whether the creature is this viewer's as far as this game knows: its own claim (set at once, also while the
+        // request is on its way) or another game's, read from the ZDO (OnZdoChanged, up to a second late). Only
+        // decides what this game shows and asks for: the owner checks every request against its own ZDO, and the
+        // server hands requests to it in order, so a request based on an outdated view is turned down.
+        public bool HoldsClaim(string userName)
+        {
+            return m_claim.userName == userName;
+        }
+
+        // The numbered shown name of a manual claim, so other clients can show it (see m_claim), and the streamer who
+        // numbers it: stamping an unstamped claim (a "claim:" rename) is the adoption. The owner only writes it while the
+        // ZDO holds this viewer's claim, unstamped or with this channel, so it never writes back an older claimant,
+        // channel or permanence. If two streamers adopt at the same moment the first to reach the server wins; the other
+        // client sees the winner's channel through OnZdoChanged and from then on only mirrors the claim. Always sent:
+        // this game's claim may still be on its way, so the ZDO can't tell whether it is needed; an unchanged name
+        // changes nothing in the ZDO.
+        public void SetClaimDisplay(string userName, string channelId, string displayName)
         {
             if (m_netView == null || !m_netView.IsValid())
                 return;
 
-            // Whoever releases the claim (chat, expiry, unclaim:) isn't necessarily the owner - without
-            // ownership the clear would silently no-op and the claim would come back on the next reload.
-            if (!m_netView.IsOwner())
-                m_netView.ClaimOwnership();
-
-            ClaimData.Clear(m_netView.GetZDO());
-            m_claim = new ClaimData();
-
-            TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
-            baseData?.SetFlag(PersistentComponentFlags.Creature, false);
-        }
-
-        // Whether the ZDO still holds this viewer's claim. This game's own copy (m_claim) can be up to a second behind a
-        // claim another game made (TwitchBasePersistentData.WatchClaim polls), so writes check the ZDO first.
-        public bool IsClaimedInZdoBy(string userName)
-        {
-            return m_netView != null && m_netView.IsValid() && ClaimData.Read(m_netView.GetZDO()).userName == userName;
-        }
-
-        // Writes the numbered shown name of a manual claim so other clients can show it (see m_claim). Changes only the
-        // name in the claim as the ZDO holds it now, so it never writes back an older claimant, channel or permanence.
-        // Caller must already own the ZDO.
-        public void SetClaimDisplayName(string displayName)
-        {
-            ClaimData current = ReadOwnClaim();
-
-            if (current == null)
-                return;
-
-            if (current.displayName != displayName)
+            if (m_claim.userName == userName)
             {
-                current.displayName = displayName;
-                current.Write(m_netView.GetZDO());
+                m_claim.channelId = channelId;
+                m_claim.displayName = displayName;
             }
 
-            m_claim = current;
-        }
+            // Written to the Tameable too: Tameable.GetHoverName() prefers its saved name over Character.m_name.
+            Tameable tameable = gameObject.GetComponent<Tameable>();
+            string tamedName = tameable != null ? displayName : null;
 
-        // A streamer's client adopting an unstamped claim (a "claim:" rename) so it can number it. False when the ZDO no
-        // longer holds this claim unstamped: another streamer adopted it first, or it changed hands. If two streamers
-        // adopt at the same moment the last write wins; the other client sees the winner's channel through OnZdoChanged
-        // and from then on only mirrors the claim. Caller must already own the ZDO.
-        public bool SetClaimChannel(string channelId)
-        {
-            ClaimData current = ReadOwnClaim();
-
-            if (current == null || (current.channelId != "" && current.channelId != channelId))
-                return false;
-
-            if (current.channelId != channelId)
-            {
-                current.channelId = channelId;
-                current.Write(m_netView.GetZDO());
-            }
-
-            m_claim = current;
-            return true;
-        }
-
-        // The claim as the ZDO holds it now, null when this game can't write it (not the owner) or the ZDO holds another
-        // claimant than this game's copy.
-        private ClaimData ReadOwnClaim()
-        {
-            if (m_netView == null || !m_netView.IsValid() || !m_netView.IsOwner())
-                return null;
-
-            ClaimData current = ClaimData.Read(m_netView.GetZDO());
-            return current.userName == m_claim.userName ? current : null;
+            ClaimRequestHelper.RequestDisplay(m_netView.GetZDO(), userName, channelId, displayName, tamedName);
         }
 
         // Called by TwitchBasePersistentData's claim watcher when the claim changed while this
@@ -716,15 +688,6 @@ namespace WizshBoneTwitchIntegration.Components
             Player player = target != null ? target.GetComponent<Player>() : null;
 
             return player != null ? player.GetPlayerName() : m_netView.GetZDO().GetString(ZDOVars.s_follow, "");
-        }
-
-        // Manual claims only.
-        private void WriteClaimData()
-        {
-            if (!m_netView.IsOwner())
-                return;
-
-            m_claim.Write(m_netView.GetZDO());
         }
 
         private void ApplyVariables(CreatureData creatureData)

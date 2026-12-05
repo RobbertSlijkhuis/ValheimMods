@@ -85,12 +85,14 @@ namespace WizshBoneTwitchIntegration.Components
             if (IsRedeemCreature(gameObject))
                 return;
 
-            // This creature already existed before being claimed (wild tame renamed, or an
-            // auto-scanned offer accepted via !claim) so the local client isn't guaranteed to
-            // already own its ZDO - claim it so the persistent-data write below actually takes
-            // effect, regardless of who owned it up to this point.
-            if (m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
-                m_netView.ClaimOwnership();
+            // Not for something spawned by a redeem that isn't a creature (no creature settings to check). Set up
+            // before this claim's assignment: when the ZDO already holds a claim (this game hadn't set it up yet), the
+            // new component's Awake sets that claim up on this component (ReInit), and it is then replaced below like
+            // any earlier claim.
+            TwitchCreaturePersistentData persistentData = null;
+
+            if (!(gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn ?? false))
+                persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
 
             // A "claim:" rename of a claimed creature replaces the old claim, as ReInit does: the old viewer's
             // assignment and chat listener go, so only the new viewer has it.
@@ -124,22 +126,27 @@ namespace WizshBoneTwitchIntegration.Components
                 }
             }
 
-            // Null for a non-creature claim (e.g. a Rocky) - its name lives only in the Tameable's ZDO
-            // field, which the vanilla SetText that triggered this claim is already writing.
+            // Null for a non-creature claim (e.g. a Rocky) - its name lives only in the Tameable's ZDO field.
             if (m_character != null)
                 m_character.m_name = userName;
+
+            // The Tameable's saved name. A game that numbers this claim writes the numbered one, in the same request
+            // (SetDisplayIndex, through AddCreatureAssignment below); any other game writes the plain name here. One
+            // write only, so a plain name can't arrive after the numbered one ("claim:" skips vanilla's own rename).
+            string channel = permanent ? "" : m_chatting.ClaimChannel;
+            bool numberedHere = m_chatting.ClaimChannel != "";
+            string tamedName = numberedHere || gameObject.GetComponent<Tameable>() == null ? null : userName;
 
             // Persisted whatever the claim duration: the ZDO is also how every other client learns about
             // the claim (TwitchBasePersistentData's claim watcher). A timed claim that is reloaded just
             // gets its expiry timer restarted (see ReInit). A "claim:" rename is left unstamped on
             // purpose - a streamer's client adopts it later, for numbering only (see SetDisplayIndex).
             // Saved on every claim, not just the first, so a re-claim replaces the previous viewer.
-            // Not for something spawned by a redeem that isn't a creature (no creature settings to check).
-            if (!(gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn ?? false))
-            {
-                TwitchCreaturePersistentData persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
-                persistentData.SetClaim(m_assignment.userName, permanent ? "" : m_chatting.ClaimChannel, permanent);
-            }
+            // Without claim data (a non-creature from a redeem) nothing numbers it: only vanilla's rename, as before.
+            if (persistentData != null)
+                persistentData.SetClaim(userName, channel, permanent, tamedName);
+            else
+                gameObject.GetComponent<Tameable>()?.SetText(userName);
 
             ApplyRecolor();
 
@@ -368,20 +375,22 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_character != null)
                     m_character.m_name = m_originalName;
 
-                // Restores the vanilla Tameable rename field alongside Character.m_name above - only
-                // set for claims made via Init(string) (see the capture there for why).
-                if (m_originalTamedName != null && !m_isRemoteRelease)
-                    SetTameableText(m_originalTamedName);
-
                 m_lastMessageTime = DateTime.MinValue;
                 CancelInvoke(nameof(CheckExpiry));
+
+                // Restores the vanilla Tameable rename field alongside Character.m_name above - only set for claims
+                // made via Init(string) (see the capture there for why). Never for a remote release: the client that
+                // released it already did. On an unload or death the ZDO is gone by now and nothing is written.
+                string restoreTamedName = !m_isRemoteRelease ? m_originalTamedName : null;
+                bool tamedNameRestored = false;
 
                 // A genuine unclaim (chat, WBTIUnclaim, or unclaim:) on a manually-claimed (non-spawn)
                 // creature must also clear the persisted claim data, not just this component - otherwise
                 // TwitchCreaturePersistentData's ZDO string field (and the Creature flag that makes
                 // TwitchBasePersistentData re-add it) survive, and the next reload re-hydrates the claim
                 // right back into existence under the same name. Never for a creature from a redeem, which
-                // keeps its own settings (it can't be released, so this is only a safety net).
+                // keeps its own settings (it can't be released, so this is only a safety net). The owner
+                // clears it and puts the saved name back in the same step.
                 if (m_isUnclaimDestroy && !m_isSpawn && !IsRedeemCreature(gameObject))
                 {
                     TwitchCreaturePersistentData persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>();
@@ -389,12 +398,19 @@ namespace WizshBoneTwitchIntegration.Components
                     if (persistentData != null)
                     {
                         // A remote release already had its ZDO cleared by the client that released it.
-                        if (!m_isRemoteRelease)
-                            persistentData.ClearClaimData();
+                        if (!m_isRemoteRelease && m_assignment?.userName != null)
+                        {
+                            persistentData.ClearClaimData(m_assignment.userName, restoreTamedName);
+                            tamedNameRestored = true;
+                        }
 
                         Destroy(persistentData);
                     }
                 }
+
+                // No claim to clear: only the name, through vanilla's rename (sent to the owner).
+                if (restoreTamedName != null && !tamedNameRestored && m_netView != null && m_netView.IsValid())
+                    gameObject.GetComponent<Tameable>()?.SetText(restoreTamedName);
 
                 if (!m_isUnclaimDestroy)
                     Unassign();
@@ -701,47 +717,27 @@ namespace WizshBoneTwitchIntegration.Components
             if (m_isSpawn || channel == "" || persistentData == null)
                 return;
 
-            // Another game may have given the creature to another viewer since this game last read the claim: then
-            // nothing is written, also not the shown name, and OnZdoChanged sets the new claim up here shortly.
-            if (!persistentData.IsClaimedInZdoBy(m_assignment.userName))
+            // Not this viewer's any more as far as this game knows (another game's claim, read through OnZdoChanged):
+            // nothing is written, also not the shown name. A claim this game just made counts at once. If another game's
+            // claim hasn't reached this game yet, the owner turns the request down and OnZdoChanged sets the new claim
+            // up here shortly.
+            if (!persistentData.HoldsClaim(m_assignment.userName))
                 return;
 
-            if (persistentData.ClaimChannel == "")
-            {
-                // An unstamped claim ("claim:" rename) - adopt it so it gets numbered. Needs the ZDO owned
-                // for the write; if another streamer adopts it at the same moment the last write wins and
-                // this client turns into a mirror (TwitchCreaturePersistentData.OnZdoChanged).
-                if (m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
-                    m_netView.ClaimOwnership();
-
-                if (!persistentData.SetClaimChannel(channel))
-                    return;
-            }
-            else if (persistentData.ClaimChannel != channel)
+            // Claimed by another streamer: that client numbers it. An unstamped claim ("claim:" rename) is adopted
+            // by the request below.
+            if (persistentData.ClaimChannel != "" && persistentData.ClaimChannel != channel)
                 return;
 
             string displayName = index.HasValue ? $"{m_assignment.userName} [{index}]" : m_assignment.userName;
 
+            // Shown here at once; the owner writes it for everyone else, with the Tameable's saved name (which
+            // Tameable.GetHoverName() prefers over Character.m_name), only while the claim is still this viewer's
+            // and unstamped or this streamer's. No ownership is taken: the AI would move with it.
             if (m_character != null)
                 m_character.m_name = displayName;
 
-            // Claims ownership first, which the ZDO write below needs too.
-            SetTameableText(displayName);
-            persistentData.SetClaimDisplayName(displayName);
-        }
-
-        // Ensures ownership before writing to Tameable's ZDO-backed name, mirroring the same
-        // ClaimOwnership() guard Init(string) already uses before its own claim takes effect -
-        // Tameable.SetText() ultimately routes through RPC_SetName, which only writes the ZDO on
-        // the peer that owns it. Skipping this can silently no-op, leaving a stale name (e.g. a
-        // previous claimant's) stuck in the ZDO forever - which a later re-claim would then wrongly
-        // capture as the creature's "original" name, since that's only ever captured once.
-        private void SetTameableText(string text)
-        {
-            if (m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
-                m_netView.ClaimOwnership();
-
-            gameObject.GetComponent<Tameable>()?.SetText(text);
+            persistentData.SetClaimDisplay(m_assignment.userName, channel, displayName);
         }
 
         private void Unassign()

@@ -5,6 +5,12 @@ using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Components
 {
+    /// <summary>
+    /// The marker of a terrain edit. It carries the edit itself, and is the single source of truth for it: only the
+    /// owner of a piece of terrain can save it (TerrainComp.Save), so every game applies, and later resets, the parts
+    /// it owns itself (TerrainEditHelper.ApplyOwnedParts / ResetOwnedParts). No message to the owner can get lost:
+    /// an owner that comes later (or gets the terrain later) still finds the marker.
+    /// </summary>
     internal class TwitchTerrainReset : MonoBehaviour, IRedeemTimer
     {
         private const float DebugOutlineHeight = 6f;
@@ -18,8 +24,18 @@ namespace WizshBoneTwitchIntegration.Components
 
         private const float CheckInterval = 0.25f;
 
+        // WBTIRemoveTerrainEdit from a game that doesn't own the marker asks the owner to end it now.
+        private const string ResetNowRpc = "WBTI_TerrainEdit_ResetNow";
+
+        private bool m_polling;
+
         // Whether this edit has a countdown. Read by RedeemTimerLabel through RemainingSeconds.
         private bool m_counting;
+
+        // The edit, read once from the ZDO. Null for an edit from before the marker carried it: that one was already
+        // applied the old way, only its reset is left.
+        private TerrainOp.Settings m_editSettings;
+        private List<Vector3> m_editStamps;
 
         // An edit from 1.0.2, not converted yet: its reset time worked out from the old text on this game's clock.
         private bool m_isOld;
@@ -31,8 +47,11 @@ namespace WizshBoneTwitchIntegration.Components
 
         public bool IsPaused => false;
 
-        // World time in ms when the edit is reset, so every game counts down the same.
+        // World time in ms when the edit is reset, so every game counts down the same. 0: no reset planned.
         private const string KeyResetAt = "WBTI_TerrainReset_EndAt";
+
+        // The edit itself (TerrainEditHelper's own format: settings and stamps).
+        private static readonly int s_editDataHash = "WBTI_TerrainEdit_Data".GetStableHashCode();
 
         // Saved by 1.0.2 (and the builds before this one) as the spawner's PC clock text. Only read, to convert those edits.
         private const string KeyStarted  = "TerrainReset_Started_WBTI";
@@ -53,12 +72,16 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
 
                 Instances.Add(this);
+                m_netView.Register(ResetNowRpc, RPC_ResetNow);
 
                 ZDO zdo = m_netView.GetZDO();
 
                 // Not set up yet: Initialize follows at spawn.
                 if (!zdo.GetFloat(KeyRadius, out float radius))
                     return;
+
+                LoadEdit(zdo);
+                StartPolling();
 
                 if (zdo.GetLong(KeyResetAt, 0L) != 0L)
                 {
@@ -90,7 +113,11 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        public void Initialize(Vector3 targetPos, float radius, float duration)
+        /// <summary>
+        /// At spawn, by the spawning client (the marker's owner then). Applies the parts of the edit this game owns
+        /// right away, so for the usual case (the streamer's game owns the terrain) nothing changes.
+        /// </summary>
+        public void Initialize(Vector3 targetPos, float radius, float duration, byte[] editData)
         {
             ZDO zdo = m_netView.GetZDO();
 
@@ -99,6 +126,7 @@ namespace WizshBoneTwitchIntegration.Components
             zdo.Set(KeyPosY,     targetPos.y);
             zdo.Set(KeyPosZ,     targetPos.z);
             zdo.Set(KeyRadius,   radius);
+            zdo.Set(s_editDataHash, editData);
 
             if (duration > 0f)
             {
@@ -107,6 +135,24 @@ namespace WizshBoneTwitchIntegration.Components
             }
             else
                 RegisterDebugOutline(radius);
+
+            LoadEdit(zdo);
+            StartPolling();
+
+            // Only here, at the redeem, may a TerrainComp be created where there is none (as before). Creating one
+            // later, from a poll, could make a second one for a spot whose existing TerrainComp hasn't reached this
+            // game yet.
+            if (m_editSettings != null)
+                TerrainEditHelper.ApplyOwnedParts(zdo.m_uid, m_editSettings, m_editStamps, mayCreate: true);
+        }
+
+        private void LoadEdit(ZDO zdo)
+        {
+            if (TerrainEditHelper.TryDeserializeEdit(zdo.GetByteArray(s_editDataHash), out TerrainOp.Settings settings, out List<Vector3> stamps))
+            {
+                m_editSettings = settings;
+                m_editStamps = stamps;
+            }
         }
 
         // The old start is the spawner's PC clock: the time left is worked out on this game's clock, between 0 and the
@@ -142,13 +188,21 @@ namespace WizshBoneTwitchIntegration.Components
             // ...and, for timed edits, the time left.
             RegisterDebugOutline(radius);
             RedeemTimerHelper.Register(this);
-
-            InvokeRepeating(nameof(CheckReset), UnityEngine.Random.value * CheckInterval, CheckInterval);
         }
 
-        // The owner resets the terrain when the time comes; every game shows the countdown. An old edit is converted by
-        // its owner first.
-        private void CheckReset()
+        // Every marker polls, also a permanent one: an owner of a piece of terrain can come along at any time.
+        private void StartPolling()
+        {
+            if (m_polling)
+                return;
+
+            m_polling = true;
+            InvokeRepeating(nameof(Poll), UnityEngine.Random.value * CheckInterval, CheckInterval);
+        }
+
+        // Every game: before the reset time, applies the edit to the terrain it owns; after it, resets that terrain.
+        // The marker's owner removes the marker once every part is reset. An old edit is converted by its owner first.
+        private void Poll()
         {
             try
             {
@@ -156,30 +210,45 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
 
                 ZDO zdo = m_netView.GetZDO();
+                bool isOwner = m_netView.IsOwner();
 
-                if (zdo.GetLong(KeyResetAt, 0L) == 0L)
-                {
-                    if (!m_isOld || !m_netView.IsOwner())
-                        return;
-
+                if (m_isOld && isOwner && zdo.GetLong(KeyResetAt, 0L) == 0L)
                     zdo.Set(KeyResetAt, Math.Max(1L, m_oldResetAtMs));
+
+                long resetAt = ResetAtMs();
+                bool expired = resetAt != 0L && NowMs >= resetAt;
+
+                if (!expired)
+                {
+                    if (m_editSettings != null)
+                        TerrainEditHelper.ApplyOwnedParts(zdo.m_uid, m_editSettings, m_editStamps, mayCreate: false);
+
+                    return;
                 }
 
-                if (NowMs < zdo.GetLong(KeyResetAt, 0L))
+                Vector3 pos = new Vector3(
+                    zdo.GetFloat(KeyPosX, transform.position.x),
+                    zdo.GetFloat(KeyPosY, transform.position.y),
+                    zdo.GetFloat(KeyPosZ, transform.position.z)
+                );
+                float radius = zdo.GetFloat(KeyRadius, 8f);
+
+                // Undoing a raised edit can drop the streamer: a fall right after this credits the redeemer.
+                if (TerrainEditHelper.ResetOwnedParts(zdo.m_uid, pos, radius))
+                    DeathCreditHelper.NoteTerrainReset(gameObject);
+
+                // Only the owner removes the marker; other games get the removal through the ZDO's destroy. A
+                // non-owner removing it would only remove its own copy, which the game then creates again.
+                if (!isOwner || !TerrainEditHelper.IsResetDone(zdo.m_uid, pos, radius))
                     return;
 
-                // Only the owner resets and removes the marker. Other games get the terrain change through TerrainComp's
-                // own sync (CheckLoad reloads, redraws and resets the grass) and the removal through the ZDO's destroy.
-                // A non-owner removing it would only remove its own copy, which the game then creates again.
-                if (!m_netView.IsOwner())
-                    return;
-
-                CancelInvoke(nameof(CheckReset));
-                ApplyResetAndDestroy();
+                CancelInvoke(nameof(Poll));
+                m_polling = false;
+                m_netView.Destroy();
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchTerrainReset.CheckReset failed: " + e);
+                Jotunn.Logger.LogError("TwitchTerrainReset.Poll failed: " + e);
             }
         }
 
@@ -190,49 +259,49 @@ namespace WizshBoneTwitchIntegration.Components
             RedeemTimerHelper.Unregister(this);
         }
 
-        // Undoes the edit immediately and removes the marker, from any client (claims ownership of
-        // the marker first so the destroy propagates). Used by WBTIRemoveTerrainEdit.
+        /// <summary>
+        /// Undoes the edit now, from any client. Used by WBTIRemoveTerrainEdit. The reset time is set to now (by the
+        /// owner, asked by RPC when that's another game); the terrain is then reset and the marker removed as for a
+        /// timed edit running out. Asked once: no game resets before the ZDO shows the new time, so a request lost to
+        /// an owner that has just left changes nothing anywhere, and the command can be run again.
+        /// </summary>
         public void RemoveNow()
         {
-            ApplyReset();
-            ZNetViewHelper.Destroy(gameObject);
+            if (m_netView == null || !m_netView.IsValid())
+                return;
+
+            if (m_netView.IsOwner())
+            {
+                SetResetNow();
+                return;
+            }
+
+            m_netView.InvokeRPC(ResetNowRpc);
+            StartPolling();
         }
 
-        private void ApplyResetAndDestroy()
-        {
-            ApplyReset();
-            m_netView.Destroy();
-        }
-
-        private void ApplyReset()
+        // Without an owner the request goes to everyone, hence the owner check.
+        private void RPC_ResetNow(long sender)
         {
             try
             {
-                ZDO zdo = m_netView.GetZDO();
-
-                Vector3 pos = new Vector3(
-                    zdo.GetFloat(KeyPosX,   transform.position.x),
-                    zdo.GetFloat(KeyPosY,   transform.position.y),
-                    zdo.GetFloat(KeyPosZ,   transform.position.z)
-                );
-                float radius = zdo.GetFloat(KeyRadius, 8f);
-
-                TerrainComp terrainComp = TerrainComp.FindTerrainCompiler(pos);
-                if (terrainComp == null)
-                {
-                    Jotunn.Logger.LogWarning("TwitchTerrainReset: No TerrainComp found when resetting terrain.");
-                    return;
-                }
-
-                // Undoing a raised edit can drop the streamer: a fall right after this credits the redeemer.
-                DeathCreditHelper.NoteTerrainReset(gameObject);
-
-                TerrainEditHelper.ResetTerrainToSeed(pos, radius);
+                if (m_netView.IsValid() && m_netView.IsOwner())
+                    SetResetNow();
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchTerrainReset.ApplyReset failed: " + e);
+                Jotunn.Logger.LogError("TwitchTerrainReset.RPC_ResetNow failed: " + e);
             }
+        }
+
+        private void SetResetNow()
+        {
+            ZDO zdo = m_netView.GetZDO();
+            long now = Math.Max(1L, NowMs);
+            long resetAt = zdo.GetLong(KeyResetAt, 0L);
+
+            if (resetAt == 0L || resetAt > now)
+                zdo.Set(KeyResetAt, now);
         }
     }
 }

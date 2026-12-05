@@ -158,6 +158,13 @@ namespace WizshBoneTwitchIntegration.Components
             return false;
         }
 
+        /// <summary>Whether the zone with this ZDO covers the position, from the ZDO alone (FreezeSyncHelper asks the server this).</summary>
+        public static bool Covers(ZDO zoneZdo, Vector3 position)
+        {
+            return zoneZdo.GetBool(s_configuredHash, false)
+                && Vector3.Distance(zoneZdo.GetPosition(), position) <= zoneZdo.GetFloat(s_radiusHash, 0f);
+        }
+
         // Whether a position is inside any running zone, whatever its settings. Timers pause there
         // (TwitchPersistentDestruction) and traps don't fire (TwitchTrapTimeStopHold).
         public static bool IsInsideAnyZone(Vector3 position)
@@ -479,19 +486,20 @@ namespace WizshBoneTwitchIntegration.Components
             if (m_attachTarget != null && character.gameObject == m_attachTarget.gameObject)
                 return;
 
-            if (character.GetComponent<TwitchFreezeData>() != null)
-                return;
-
             ZNetView netView = character.GetComponent<ZNetView>();
-            if (netView == null || !netView.IsValid())
+            if (netView == null || !netView.IsValid() || m_netView == null || !m_netView.IsValid())
                 return;
 
             ZDOID zdoid = netView.GetZDO().m_uid;
             if (!m_registeredCreatures.Add(zdoid))
                 return;
 
-            TwitchFreezeData freeze = character.gameObject.AddComponent<TwitchFreezeData>();
-            freeze.Initialize();
+            // Also a creature that is already frozen: one restored on load from its saved freeze (this zone takes it
+            // over, so its leaving and this zone's end unfreeze it too), or one another overlapping zone froze. Each
+            // zone holding it keeps it frozen until the last one lets go.
+            TwitchFreezeData freeze = character.GetComponent<TwitchFreezeData>() ?? character.gameObject.AddComponent<TwitchFreezeData>();
+            ZDO zdo = m_netView.GetZDO();
+            freeze.Hold(this, zdo.m_uid, TwitchPersistentDestruction.ReadEndAtMs(zdo));
         }
 
         private void HandleCharacterExit(Character character)
@@ -510,7 +518,7 @@ namespace WizshBoneTwitchIntegration.Components
             if (!m_registeredCreatures.Remove(zdoid))
                 return;
 
-            character.GetComponent<TwitchFreezeData>()?.Unfreeze();
+            character.GetComponent<TwitchFreezeData>()?.Release(this, leftZone: true);
         }
 
         public void OnDestroy()
@@ -519,10 +527,14 @@ namespace WizshBoneTwitchIntegration.Components
             {
                 if (m_registeredCreatures.Count > 0)
                 {
+                    // The zone ended, or only left this game's area (an unload looks the same here): the creature
+                    // decides from its saved freeze (TwitchFreezeData.Release).
                     foreach (ZDOID zdoid in m_registeredCreatures)
                     {
-                        GameObject go = ZNetScene.instance?.FindInstance(zdoid);
-                        go?.GetComponent<TwitchFreezeData>()?.Unfreeze();
+                        GameObject go = ZNetScene.instance != null ? ZNetScene.instance.FindInstance(zdoid) : null;
+
+                        if (go != null)
+                            go.GetComponent<TwitchFreezeData>()?.Release(this, leftZone: false);
                     }
 
                     m_registeredCreatures.Clear();

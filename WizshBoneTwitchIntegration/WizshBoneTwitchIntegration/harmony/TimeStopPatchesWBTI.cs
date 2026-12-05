@@ -28,6 +28,22 @@ namespace WizshBoneTwitchIntegration.Harmony
             freezeData.FreezeDamage();
         }
 
+        // Runs only for a creature whose AI is switched on (a frozen one's isn't), and acts only on its owner: removes a
+        // freeze record left over from a removal that was missed, before the AI acts. See FreezeSyncHelper.ClearStaleRecord.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(BaseAI), nameof(BaseAI.UpdateAI))]
+        public static void BaseAI_UpdateAI_Prefix(BaseAI __instance)
+        {
+            try
+            {
+                FreezeSyncHelper.ClearStaleRecord(__instance);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("Something went wrong in BaseAI_UpdateAI_Prefix: " + e);
+            }
+        }
+
         // A trap inside a running time stop zone doesn't fire. Trap.OnTriggerEnter (private - patched by string name) is
         // where the game fires it; TwitchTrapTimeStopHold fires it once the zone ends for whoever is still standing on it.
         [HarmonyPrefix]
