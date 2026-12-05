@@ -240,8 +240,12 @@ namespace WizshBoneTwitchIntegration.Components
 
             HitData.DamageTypes damages = DamageHelper.ConvertToDamageTypes(damageData);
 
+            // Not Smite's rod: it keeps its prefab's own damage (DamageHelper.IsSmiteRod).
             foreach (Aoe aoe in gameObject.GetComponentsInChildren<Aoe>(true))
-                aoe.m_damage = damages;
+            {
+                if (!DamageHelper.IsSmiteRod(aoe))
+                    aoe.m_damage = damages;
+            }
 
             ImpactEffect impactEffect = gameObject.GetComponentInChildren<ImpactEffect>(true);
 

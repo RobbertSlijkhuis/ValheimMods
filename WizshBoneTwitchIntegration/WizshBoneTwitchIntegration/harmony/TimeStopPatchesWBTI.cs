@@ -13,19 +13,101 @@ namespace WizshBoneTwitchIntegration.Harmony
         // (private - patched by string name) is the earliest point m_activationTimer etc. are
         // initialized, running synchronously during Instantiate() before any physics step could
         // process a trigger/collision on it. See TwitchPhysicsFreezeData.FreezeDamage for why a
-        // later poll-only approach isn't fast enough on its own. Resolves to transform.root so
-        // multi-Aoe hazards (e.g. Smite's rod + area) share one wrapper rather than getting a
-        // separate one each.
+        // later poll-only approach isn't fast enough on its own. Every zone covering it holds its
+        // root (TwitchTimeStopZone.HoldNewHazard), so multi-Aoe hazards (e.g. Smite's rod + area)
+        // share one wrapper rather than getting a separate one each.
         [HarmonyPostfix]
         [HarmonyPatch(typeof(Aoe), "Awake")]
         public static void Aoe_Awake_Postfix(Aoe __instance)
         {
-            if (!TwitchTimeStopZone.IsPositionFrozen(__instance.transform.position))
-                return;
+            try
+            {
+                LiveHazardHelper.Add(__instance);
+                TwitchTimeStopZone.HoldNewHazard(__instance);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("Something went wrong in Aoe_Awake_Postfix: " + e);
+            }
+        }
 
-            GameObject root = __instance.transform.root.gameObject;
-            TwitchPhysicsFreezeData freezeData = root.GetComponent<TwitchPhysicsFreezeData>() ?? root.AddComponent<TwitchPhysicsFreezeData>();
-            freezeData.FreezeDamage();
+        // Every live Projectile, for the time stop zone's poll (LiveHazardHelper). Projectile.Awake is private - patched by
+        // string name. Aoes are added in Aoe_Awake_Postfix above.
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Projectile), "Awake")]
+        public static void Projectile_Awake_Postfix(Projectile __instance)
+        {
+            try
+            {
+                LiveHazardHelper.Add(__instance);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("Something went wrong in Projectile_Awake_Postfix: " + e);
+            }
+        }
+
+        // A frozen Aoe deals no trigger/collision damage (Smite's rod). Aoe.CauseTriggerDamage (private - patched by string
+        // name) is where OnTriggerEnter/Stay and OnCollisionEnter/Stay all go; Unity sends those to a disabled Aoe too, so
+        // disabling it (TwitchPhysicsFreezeData.FreezeDamage) doesn't stop them.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Aoe), "CauseTriggerDamage")]
+        public static bool Aoe_CauseTriggerDamage_Prefix(Aoe __instance)
+        {
+            try
+            {
+                return !TwitchPhysicsFreezeData.BlocksTriggerDamage(__instance);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("Something went wrong in Aoe_CauseTriggerDamage_Prefix: " + e);
+                return true;
+            }
+        }
+
+        // Records when a vanilla destroy timer is due, so a time stop can pause it with the time left (FrozenTimerHelper).
+        // Trigger() is also what Awake calls for m_triggerOnAwake.
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(TimedDestruction), nameof(TimedDestruction.Trigger), new System.Type[0])]
+        public static void TimedDestruction_Trigger_Postfix(TimedDestruction __instance)
+        {
+            try
+            {
+                FrozenTimerHelper.OnTimerStarted(__instance, __instance.m_timeout);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("Something went wrong in TimedDestruction_Trigger_Postfix: " + e);
+            }
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(TimedDestruction), nameof(TimedDestruction.Trigger), new[] { typeof(float) })]
+        public static void TimedDestruction_TriggerTimeout_Postfix(TimedDestruction __instance, float timeout)
+        {
+            try
+            {
+                FrozenTimerHelper.OnTimerStarted(__instance, timeout);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("Something went wrong in TimedDestruction_TriggerTimeout_Postfix: " + e);
+            }
+        }
+
+        // Ragdoll.Awake (private - patched by string name) starts its destroy timer with m_ttl.
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Ragdoll), "Awake")]
+        public static void Ragdoll_Awake_Postfix(Ragdoll __instance)
+        {
+            try
+            {
+                FrozenTimerHelper.OnTimerStarted(__instance, __instance.m_ttl);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("Something went wrong in Ragdoll_Awake_Postfix: " + e);
+            }
         }
 
         // Runs only for a creature whose AI is switched on (a frozen one's isn't), and acts only on its owner: removes a
@@ -146,14 +228,14 @@ namespace WizshBoneTwitchIntegration.Harmony
         [HarmonyPatch(typeof(Ship), nameof(Ship.CustomFixedUpdate))]
         public static bool Ship_CustomFixedUpdate_Prefix(Ship __instance)
         {
-            return __instance.GetComponentInParent<TwitchPhysicsFreezeData>() == null;
+            return !TwitchPhysicsFreezeData.BlocksPhysics(__instance);
         }
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(Floating), nameof(Floating.CustomFixedUpdate))]
         public static bool Floating_CustomFixedUpdate_Prefix(Floating __instance)
         {
-            return __instance.GetComponentInParent<TwitchPhysicsFreezeData>() == null;
+            return !TwitchPhysicsFreezeData.BlocksPhysics(__instance);
         }
 
         // ZSyncTransform is the generic networked-Rigidbody sync component present on virtually
@@ -164,14 +246,14 @@ namespace WizshBoneTwitchIntegration.Harmony
         [HarmonyPatch(typeof(ZSyncTransform), nameof(ZSyncTransform.CustomFixedUpdate))]
         public static bool ZSyncTransform_CustomFixedUpdate_Prefix(ZSyncTransform __instance)
         {
-            return __instance.GetComponentInParent<TwitchPhysicsFreezeData>() == null;
+            return !TwitchPhysicsFreezeData.BlocksPhysics(__instance);
         }
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(ZSyncTransform), nameof(ZSyncTransform.CustomLateUpdate))]
         public static bool ZSyncTransform_CustomLateUpdate_Prefix(ZSyncTransform __instance)
         {
-            return __instance.GetComponentInParent<TwitchPhysicsFreezeData>() == null;
+            return !TwitchPhysicsFreezeData.BlocksPhysics(__instance);
         }
     }
 }

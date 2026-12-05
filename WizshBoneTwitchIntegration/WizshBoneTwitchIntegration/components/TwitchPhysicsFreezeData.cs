@@ -1,69 +1,152 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Components
 {
+    /// <summary>
+    /// A hazard or prop frozen by time stop zones on this game. Every game freezes its own copy. Held by the zones on
+    /// this game that cover it (Hold/Release), like TwitchFreezeData for creatures: it unfreezes only when the last one
+    /// lets go, so overlapping zones don't unfreeze it while another still covers it.
+    ///
+    /// The component stays on the object after unfreezing (IsFrozen false), so a zone that picks the object up again
+    /// never holds a component that Unity is about to destroy. Read IsFrozen (or IsFrozenObject), not whether the
+    /// component exists.
+    /// </summary>
     internal class TwitchPhysicsFreezeData : MonoBehaviour
     {
-        // A one-shot burst effect (e.g. Detonate's fx_blobLava_explosion) plays out well within
-        // this window - just needs to be long enough that TwitchTimeStopZone's poll can find and
-        // pause it first if the zone is still active.
-        private const float SpawnedFxCleanupDelay = 5f;
-
         private Rigidbody m_rigidbody;
         private Projectile m_projectile;
         private TwitchWindmillPersistentData m_windmillData;
         private ParticleSystem[] m_particleSystems;
         private Aoe[] m_aoes;
         private bool[] m_aoeInitRun;
-        private bool[] m_aoeHitCharacters;
         private bool m_frozeRigidbody;
-        private bool m_damageFrozen;
 
-        // Set once the particle/rigidbody/etc. half of the freeze has run - lets
-        // TwitchTimeStopZone tell a damage-only-frozen object (see FreezeDamage) apart from one
-        // that's already fully handled.
+        // The zones on this game that keep it frozen.
+        private readonly HashSet<TwitchTimeStopZone> m_holdingZones = new HashSet<TwitchTimeStopZone>();
+
+        // The m_initiateEffect copies FreezeDamage created and parented under this object. Taken out again on Unfreeze.
+        private readonly List<GameObject> m_createdEffects = new List<GameObject>();
+
+        // True while held by a zone: damage is blocked and vanilla destroy timers are paused (FreezeDamage).
+        public bool IsFrozen { get; private set; }
+
+        // Set once the particle/rigidbody/etc. half of the freeze has run (FreezeVisual) - lets TwitchTimeStopZone
+        // tell a damage-only-frozen object (a hazard still in its grace delay) apart from one that's fully handled.
         public bool VisualFrozen { get; private set; }
 
         private static readonly FieldInfo s_aoeInitRunField = typeof(Aoe)
             .GetField("m_initRun", BindingFlags.NonPublic | BindingFlags.Instance);
 
-        // Blocks damage immediately, independent of the particle/visual freeze below. Called from
-        // an Aoe.Awake() Harmony postfix (see harmony/TimeStopPatchesWBTI.cs) the instant an Aoe
-        // spawns inside an already-active zone, and again later by TwitchTimeStopZone's poll for
-        // anything that spawned before a zone existed - both call sites are safe to call
-        // repeatedly. Must be reachable synchronously, in the same frame an Aoe spawns, to close
-        // the window before Unity's next physics step could otherwise deliver an instant trigger
-        // hit - a zone's own poll (which only runs every ~0.1s) alone is too slow to react in time.
+        // Reused by IsFrozenObject, so the search creates no new list. Not reentrant: nothing in it calls back here.
+        private static readonly List<TwitchPhysicsFreezeData> s_parentBuffer = new List<TwitchPhysicsFreezeData>();
+
+        /// <summary>
+        /// Whether the object a component belongs to, or any of its parents, is frozen right now. Every freeze component
+        /// up the chain counts, not only the nearest: one can sit inside another (each frozen separately), and an
+        /// unfrozen inner one (the component stays after unfreezing) must not hide a frozen outer one.
+        /// </summary>
+        public static bool IsFrozenObject(Component component)
+        {
+            component.GetComponentsInParent(true, s_parentBuffer);
+
+            try
+            {
+                foreach (TwitchPhysicsFreezeData freezeData in s_parentBuffer)
+                {
+                    if (freezeData.IsFrozen)
+                        return true;
+                }
+
+                return false;
+            }
+            finally
+            {
+                s_parentBuffer.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Whether a frozen Aoe's trigger/collision damage must be blocked (the Aoe.CauseTriggerDamage prefix). Unity still
+        /// sends trigger and collision events to a disabled component, so disabling the Aoe alone doesn't stop this path.
+        /// The zone check first, so it costs next to nothing while no time stop zone runs.
+        /// </summary>
+        public static bool BlocksTriggerDamage(Aoe aoe)
+        {
+            return TwitchTimeStopZone.AnyRunning && IsFrozenObject(aoe);
+        }
+
+        /// <summary>
+        /// Whether a Ship/Floating/ZSyncTransform update must be skipped (the prefixes in TimeStopPatchesWBTI), which run
+        /// every physics step for nearly every moving networked object. The zone check first: an object is only frozen
+        /// while a zone on the active list holds it (a zone joins the list before it first holds anything, and releases
+        /// everything before it leaves), so with no zone running the parent search is skipped.
+        /// </summary>
+        public static bool BlocksPhysics(Component component)
+        {
+            return TwitchTimeStopZone.AnyRunning && IsFrozenObject(component);
+        }
+
+        /// <summary>A zone on this game covers the object: its damage is blocked at once. Safe to call every poll.</summary>
+        public void Hold(TwitchTimeStopZone zone)
+        {
+            m_holdingZones.Add(zone);
+            FreezeDamage();
+        }
+
+        /// <summary>A zone no longer covers the object (it left, or the zone ended). Unfrozen when the last zone lets go.</summary>
+        public void Release(TwitchTimeStopZone zone)
+        {
+            if (!m_holdingZones.Remove(zone) || m_holdingZones.Count > 0)
+                return;
+
+            Unfreeze();
+        }
+
+        // Blocks damage immediately, independent of the particle/visual freeze below. A zone calls it through Hold the
+        // instant an Aoe spawns inside it (TwitchTimeStopZone.HoldNewHazard, from the Aoe.Awake() Harmony postfix in
+        // harmony/TimeStopPatchesWBTI.cs), and from its poll for anything that was there before the zone. Must be
+        // reachable synchronously, in the same frame an Aoe spawns, to close the window before Unity's next physics step
+        // could otherwise deliver an instant trigger hit - a zone's own poll (which only runs every ~0.1s) alone is too
+        // slow to react in time.
         //
-        // Disabling the Aoe is the actual damage block (Aoe.OnDisable removes it from Aoe.
+        // Disabling the Aoe blocks its non-trigger damage (Aoe.OnDisable removes it from Aoe.
         // Instances, which MonoUpdaters.FixedUpdate iterates via CustomFixedUpdate - the only path
-        // that ever calls Initiate()/CheckHits()/OnHit() for a non-trigger Aoe like both Smite's
-        // and Detonate's). m_hitCharacters is set false too as a second layer of defense, but
-        // testing showed it is not sufficient on its own with the Aoe left enabled - a disabled
-        // Aoe never reaches OnHit at all, which is the property actually being relied on here.
+        // that ever calls Initiate()/CheckHits()/OnHit() for a non-trigger Aoe like Smite's area
+        // and Detonate's). Trigger/collision damage (Smite's rod) still arrives, because Unity
+        // sends those events to a disabled component too: the Aoe.CauseTriggerDamage prefix blocks
+        // it while frozen (BlocksTriggerDamage). No Aoe setting is changed for this: Aoe.Awake builds
+        // its hit mask once from m_hitCharacters, and this can run before another Aoe on the same
+        // object has woken, so changing m_hitCharacters here left that Aoe unable to hit characters
+        // for good (Smite's area, after a time stop).
         //
         // Some hazards' entire visual effect is created by Aoe.Initiate() itself (m_initiateEffect
         // - a public EffectList), not an independent always-playing ParticleSystem already present
         // on the prefab. Confirmed for Detonate's explosion: fx_blobLava_explosion (what
-        // m_initiateEffect spawns) carries only ParticleSystems, no Aoe/ImpactEffect/damage
-        // component of its own, so creating it directly here is safe regardless of freeze state.
+        // m_initiateEffect spawns) carries only a ZNetView, a TimedDestruction and ParticleSystems,
+        // no Aoe/ImpactEffect/damage component of its own, so creating it directly here is safe
+        // regardless of freeze state.
         // Disabling the Aoe above means the real Initiate() never runs until unfreeze, so nothing
         // would be visible at all until then - trigger that EffectList ourselves instead, entirely
         // bypassing Initiate()'s own CheckHits()/OnHit(). Reparenting what it spawns under this
-        // root lets TwitchTimeStopZone's poll find and (after a grace period, for hazards in its
-        // s_aoeGraceDelayRootNames) pause those particle systems the same way it already does for
+        // root lets FreezeVisual find and (after a grace period, for hazards in TwitchTimeStopZone's
+        // s_aoeGraceDelayByRootName) pause those particle systems the same way it already does for
         // Smite's rod.
-        public void FreezeDamage()
+        //
+        // This runs on every game, so the effect is created local-only (ZNetView.m_forceDisableInit,
+        // which makes its ZNetView remove itself in Awake): each game shows its own copy, and none
+        // is sent to the others. In vanilla only the owner creates it (Aoe.Initiate).
+        private void FreezeDamage()
         {
             try
             {
-                if (m_damageFrozen)
+                if (IsFrozen)
                     return;
 
-                m_damageFrozen = true;
+                IsFrozen = true;
 
                 // Aoe.CustomFixedUpdate() (which decides whether to fire Initiate()/deal damage) only
                 // runs on the owner's game, and only the owner moves a Rigidbody prop for everyone. The
@@ -71,33 +154,36 @@ namespace WizshBoneTwitchIntegration.Components
                 // (see FreezeSyncHelper).
                 m_aoes = GetComponentsInChildren<Aoe>(true);
                 m_aoeInitRun = new bool[m_aoes.Length];
-                m_aoeHitCharacters = new bool[m_aoes.Length];
 
                 for (int i = 0; i < m_aoes.Length; i++)
                 {
-                    m_aoeHitCharacters[i] = m_aoes[i].m_hitCharacters;
-                    m_aoes[i].m_hitCharacters = false;
-
                     // Snapshot m_initRun first - Aoe.OnEnable() unconditionally resets it to true,
                     // which would re-fire Initiate() (a second hit) on unfreeze if this was a
                     // single-shot Aoe whose one hit had already resolved before we froze it.
                     m_aoeInitRun[i] = s_aoeInitRunField != null && (bool)s_aoeInitRunField.GetValue(m_aoes[i]);
                     m_aoes[i].enabled = false;
 
-                    foreach (GameObject fx in m_aoes[i].m_initiateEffect.Create(m_aoes[i].transform.position, m_aoes[i].transform.rotation))
+                    // The flag is global: every ZNetView that wakes while it is set stays local, so it is set only for
+                    // this one Create call, and always cleared again.
+                    GameObject[] effects;
+
+                    ZNetView.m_forceDisableInit = true;
+                    try
+                    {
+                        effects = m_aoes[i].m_initiateEffect.Create(m_aoes[i].transform.position, m_aoes[i].transform.rotation);
+                    }
+                    finally
+                    {
+                        ZNetView.m_forceDisableInit = false;
+                    }
+
+                    // Without a ZNetView it is harmless as a child. While frozen it goes along if this root is removed;
+                    // its own TimedDestruction is paused below. Unfreeze takes it out again before vanilla removes the
+                    // root (see Unfreeze).
+                    foreach (GameObject fx in effects)
                     {
                         fx.transform.SetParent(transform, worldPositionStays: true);
-
-                        // A ZNetView never unregisters itself from ZNetScene's internal tracking on a
-                        // plain OnDestroy() - only ZNetScene.Destroy() does that (confirmed by
-                        // decompiling ZNetView.OnDestroy(), which only releases held references).
-                        // Left as a child here with nothing else destroying it, this fx would
-                        // eventually get swept away by Unity's own destroy cascade whenever this
-                        // (possibly much longer-lived) hazard root is destroyed - which, if fx has its
-                        // own ZNetView (confirmed for fx_blobLava_explosion), leaves a dangling entry
-                        // that NREs ZNetScene.RemoveObjects on every tick forever afterward. Give it an
-                        // explicit destroy on its own short schedule instead of relying on the parent.
-                        ZNetViewHelper.Destroy(fx, SpawnedFxCleanupDelay);
+                        m_createdEffects.Add(fx);
                     }
 
                     // The real Initiate() still needs to fire normally once unfrozen, to deal the
@@ -112,19 +198,10 @@ namespace WizshBoneTwitchIntegration.Components
                 // A redeem's own timer (TwitchPersistentDestruction) pauses itself: its owner sees the
                 // object is inside a running time stop zone and saves the time left in the ZDO.
 
-                // TimedDestruction schedules its destroy call via InvokeRepeating, which keeps
-                // firing on schedule regardless of the component's enabled state - it has to be
-                // explicitly cancelled to stop the object from being destroyed while frozen. Every
-                // TimedDestruction found here is unrelated to TwitchPersistentDestruction (which
-                // doesn't use TimedDestruction at all), so no exclusion is needed - e.g. the
-                // Smite rod's own short-lived TimedDestruction.
-                // Re-scanned on every call (not just the first) rather than cached, because some
-                // hazards (e.g. the Smite rod) get a TimedDestruction attached a few lines after
-                // spawning - the very first FreezeDamage() call (from the Aoe.Awake() postfix) can
-                // run before that component even exists. TwitchTimeStopZone's poll calls this again
-                // shortly after, by which point any such component has been added and gets caught.
-                foreach (TimedDestruction timedDestruction in GetComponentsInChildren<TimedDestruction>(true))
-                    timedDestruction.CancelInvoke();
+                // Vanilla destroy timers (TimedDestruction, Ragdoll) keep running while frozen: they pause here with the
+                // time left and continue from there on Unfreeze. A timer started later while this is frozen (the Smite
+                // rod's, added right after spawn) is paused when it starts (FrozenTimerHelper.OnTimerStarted).
+                FrozenTimerHelper.PauseUnder(gameObject);
             }
             catch (Exception e)
             {
@@ -132,11 +209,16 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        public void Initialize()
+        /// <summary>
+        /// The particle/rigidbody/etc. half of the freeze, once a zone holds the object. A zone calls it after a hazard's
+        /// grace delay, so its strike or explosion is visible first. Safe to call every poll.
+        /// </summary>
+        public void FreezeVisual()
         {
             try
             {
-                FreezeDamage();
+                if (!IsFrozen || VisualFrozen)
+                    return;
 
                 // Freezes the effect's own particle simulation (e.g. the Smite lightning rod, or a
                 // frozen creature's own status-effect/weapon VFX) in place, rather than letting it
@@ -187,14 +269,18 @@ namespace WizshBoneTwitchIntegration.Components
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchPhysicsFreezeData.Initialize failed: " + e);
+                Jotunn.Logger.LogError("TwitchPhysicsFreezeData.FreezeVisual failed: " + e);
             }
         }
 
-        public void Unfreeze()
+        // The last holding zone let go. Undoes both halves; the component stays, ready to be held again.
+        private void Unfreeze()
         {
             try
             {
+                IsFrozen = false;
+                VisualFrozen = false;
+
                 if (m_projectile != null)
                     m_projectile.enabled = true;
 
@@ -218,20 +304,35 @@ namespace WizshBoneTwitchIntegration.Components
                             continue;
 
                         m_aoes[i].enabled = true;
-                        m_aoes[i].m_hitCharacters = m_aoeHitCharacters[i];
                         s_aoeInitRunField?.SetValue(m_aoes[i], m_aoeInitRun[i]);
                     }
                 }
 
-                // Same split as FreezeDamage(): TwitchPersistentDestruction resumes itself once the
-                // time stop zone is gone, other TimedDestruction uses just restart as-is, from scratch.
-                foreach (TimedDestruction timedDestruction in GetComponentsInChildren<TimedDestruction>(true))
-                    timedDestruction.Trigger();
+                // TwitchPersistentDestruction resumes itself once the time stop zone is gone; vanilla destroy timers
+                // paused in FreezeDamage() continue with the time they had left.
+                FrozenTimerHelper.ResumeUnder(gameObject, this);
+
+                // A one-shot Aoe fires on its owner's first tick after this and is removed in that same tick (Detonate's
+                // Ttl is 0.01: Aoe.CustomFixedUpdate fires it, then counts down m_ttl). Unity destroys children with their
+                // parent, so the effect is taken out first: it plays on and its own TimedDestruction (resumed above,
+                // Trigger On Awake on fx_blobLava_explosion) removes it.
+                foreach (GameObject fx in m_createdEffects)
+                {
+                    if (fx != null)
+                        fx.transform.SetParent(null, worldPositionStays: true);
+                }
+
+                m_createdEffects.Clear();
 
                 if (m_frozeRigidbody && m_rigidbody != null)
                     m_rigidbody.isKinematic = false;
 
-                Destroy(this);
+                m_projectile = null;
+                m_windmillData = null;
+                m_particleSystems = null;
+                m_aoes = null;
+                m_rigidbody = null;
+                m_frozeRigidbody = false;
             }
             catch (Exception e)
             {

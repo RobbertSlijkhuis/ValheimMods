@@ -21,6 +21,12 @@ namespace WizshBoneTwitchIntegration.Components
         private readonly List<GameObject> m_departedPhysicsObjects = new List<GameObject>();
         private readonly Dictionary<GameObject, float> m_pendingAoeFreezeTimers = new Dictionary<GameObject, float>();
 
+        // Reused by every poll (RefreshPhysicsObjectFreezes), so a poll creates no new objects. The overlap buffer grows
+        // when a query fills it, and is shared by all zones so it only grows once per session: polls never run at the
+        // same time, and a poll is done with it before it returns.
+        private readonly HashSet<GameObject> m_stillPresent = new HashSet<GameObject>();
+        private static Collider[] s_overlapBuffer = new Collider[128];
+
         // Gives a hazard's particle effect time to actually play before it gets paused - without
         // this, the zone's poll can catch (and pause) it on the very first tick after it appears,
         // before anything is visible, which looks wrong. Applies both to effects already present
@@ -46,9 +52,9 @@ namespace WizshBoneTwitchIntegration.Components
         // zones don't unfreeze the player while still standing in another one.
         private static int s_localPlayerFreezeCount = 0;
 
-        // Lets code outside any particular zone instance (e.g. a redeem spawning a new hazard)
-        // check synchronously whether a position is already covered by an active zone, rather
-        // than waiting for a zone's own poll to discover it later - see IsPositionFrozen.
+        // Lets code outside any particular zone instance (e.g. a hazard that just spawned) reach the
+        // active zones synchronously, rather than waiting for a zone's own poll to discover it later -
+        // see HoldNewHazard and IsInsideAnyZone.
         private static readonly List<TwitchTimeStopZone> s_activeZones = new List<TwitchTimeStopZone>();
 
         private static readonly int s_configuredHash        = "WBTI_TimeStopZone_Configured".GetStableHashCode();
@@ -143,19 +149,28 @@ namespace WizshBoneTwitchIntegration.Components
                 RefreshPhysicsObjectFreezes();
         }
 
-        // Lets a hazard freeze its own damage the instant it spawns (see TwitchPhysicsFreezeData.
-        // FreezeDamage and its call site in SpawnAbilityExtension.cs) instead of waiting for this
-        // zone's own poll to notice it - Aoe's trigger-based hits can fire within the same physics
-        // step the hazard is created, faster than any poll interval could react.
-        public static bool IsPositionFrozen(Vector3 position)
+        // Every zone covering a hazard that just spawned holds it at once (from the Aoe.Awake() postfix), instead of
+        // waiting for its own poll - Aoe's trigger-based hits can fire within the same physics step the hazard is
+        // created, faster than any poll interval could react. Registered at once too, so the zone's end always releases
+        // it, even when it spawned just before. Only the particle pause waits (s_aoeGraceDelayByRootName). Uses the
+        // root's position, the same as the poll, so the poll doesn't see it as departed right away.
+        public static void HoldNewHazard(Aoe aoe)
         {
+            GameObject root = aoe.transform.root.gameObject;
+
             foreach (TwitchTimeStopZone zone in s_activeZones)
             {
-                if (zone.m_freezeProjectiles && Vector3.Distance(zone.transform.position, position) <= zone.m_radius)
-                    return true;
-            }
+                if (zone == null || !zone.m_freezeProjectiles)
+                    continue;
 
-            return false;
+                if (Vector3.Distance(zone.transform.position, root.transform.position) > zone.m_radius)
+                    continue;
+
+                if (s_aoeGraceDelayByRootName.ContainsKey(root.name) && !zone.m_pendingAoeFreezeTimers.ContainsKey(root))
+                    zone.m_pendingAoeFreezeTimers[root] = Time.time;
+
+                zone.HoldPhysicsObject(root);
+            }
         }
 
         /// <summary>Whether the zone with this ZDO covers the position, from the ZDO alone (FreezeSyncHelper asks the server this).</summary>
@@ -164,6 +179,9 @@ namespace WizshBoneTwitchIntegration.Components
             return zoneZdo.GetBool(s_configuredHash, false)
                 && Vector3.Distance(zoneZdo.GetPosition(), position) <= zoneZdo.GetFloat(s_radiusHash, 0f);
         }
+
+        // Whether any zone runs on this game. A cheap first check for code that runs very often (BlocksTriggerDamage).
+        public static bool AnyRunning => s_activeZones.Count > 0;
 
         // Whether a position is inside any running zone, whatever its settings. Timers pause there
         // (TwitchPersistentDestruction) and traps don't fire (TwitchTrapTimeStopHold).
@@ -232,13 +250,25 @@ namespace WizshBoneTwitchIntegration.Components
         {
             try
             {
-                HashSet<GameObject> stillPresent = new HashSet<GameObject>();
+                HashSet<GameObject> stillPresent = m_stillPresent;
+                stillPresent.Clear();
 
                 // Windmills, doors, and Rigidbody-driven hazards (log rain/meteor debris once it
                 // has landed, etc.) are all found via physical overlap, since they all carry a
-                // Collider.
-                foreach (Collider collider in Physics.OverlapSphere(transform.position, m_radius))
+                // Collider. Same query as Physics.OverlapSphere (same default layer mask and trigger
+                // setting), into a reused buffer; a full buffer may have missed colliders, so it is
+                // doubled and the query run again.
+                int overlapCount = Physics.OverlapSphereNonAlloc(transform.position, m_radius, s_overlapBuffer);
+
+                while (overlapCount == s_overlapBuffer.Length)
                 {
+                    s_overlapBuffer = new Collider[s_overlapBuffer.Length * 2];
+                    overlapCount = Physics.OverlapSphereNonAlloc(transform.position, m_radius, s_overlapBuffer);
+                }
+
+                for (int i = 0; i < overlapCount; i++)
+                {
+                    Collider collider = s_overlapBuffer[i];
                     Character character = collider.GetComponentInParent<Character>();
 
                     if (character != null)
@@ -276,53 +306,85 @@ namespace WizshBoneTwitchIntegration.Components
                     RegisterPhysicsObject(target, stillPresent);
                 }
 
+                // Clean LiveHazardHelper's lists now, while nothing walks them - also when this zone doesn't freeze
+                // projectiles and returns below.
+                LiveHazardHelper.RemoveDestroyed(LiveHazardHelper.Projectiles);
+                LiveHazardHelper.RemoveDestroyed(LiveHazardHelper.Aoes);
+
                 if (!m_freezeProjectiles)
                     return;
 
-                // Projectile (arrows, spears, thrown weapons, meteors while in flight) uses
-                // raycasts for hit detection (see m_rayRadius) rather than a Collider, so it can
-                // be entirely invisible to OverlapSphere. Scan live instances directly by distance
-                // instead of going through a collider hierarchy.
-                foreach (Projectile projectile in FindObjectsByType<Projectile>(FindObjectsSortMode.None))
+                // While walking the lists, LiveHazardHelper.Add doesn't clean them (that would shift the entries not
+                // reached yet). Always cleared again, also when something below throws.
+                LiveHazardHelper.Walking = true;
+
+                try
                 {
-                    if (Vector3.Distance(projectile.transform.position, transform.position) > m_radius)
-                        continue;
+                    // Projectile (arrows, spears, thrown weapons, meteors while in flight) uses
+                    // raycasts for hit detection (see m_rayRadius) rather than a Collider, so it can
+                    // be entirely invisible to OverlapSphere. Scan live instances directly by distance
+                    // instead of going through a collider hierarchy. LiveHazardHelper's lists hold every
+                    // live one; by index, and destroyed/inactive ones skipped (as FindObjectsByType did).
+                    List<Projectile> projectiles = LiveHazardHelper.Projectiles;
 
-                    RegisterPhysicsObject(projectile.gameObject, stillPresent);
-                }
-
-                // Any Aoe (Twitch-spawned hazard or vanilla attack - monster claws, thorns, etc.)
-                // carries no physics Collider of its own on the root, so - like Projectile above -
-                // it's invisible to the OverlapSphere pass. Damage is already blocked synchronously
-                // the instant an Aoe spawns inside an already-active zone (see the Aoe.Awake()
-                // postfix in harmony/TimeStopPatchesWBTI.cs, and TwitchPhysicsFreezeData.
-                // FreezeDamage) - this poll's job is to (eventually) pause the particle effect too,
-                // and to catch the case where the zone appears only after the Aoe already spawned.
-                foreach (Aoe aoe in FindObjectsByType<Aoe>(FindObjectsSortMode.None))
-                {
-                    GameObject aoeRoot = aoe.transform.root.gameObject;
-
-                    if (Vector3.Distance(aoeRoot.transform.position, transform.position) > m_radius)
-                        continue;
-
-                    // Only hazards in s_aoeGraceDelayByRootName need a moment to visually develop
-                    // before being frozen - other Aoe hazards have no such animation and can be
-                    // frozen the instant they're seen instead.
-                    if (s_aoeGraceDelayByRootName.TryGetValue(aoeRoot.name, out float graceDelay) && !m_registeredPhysicsObjects.Contains(aoeRoot))
+                    for (int i = 0; i < projectiles.Count; i++)
                     {
-                        if (!m_pendingAoeFreezeTimers.TryGetValue(aoeRoot, out float firstSeen))
-                        {
-                            m_pendingAoeFreezeTimers[aoeRoot] = Time.time;
-                            continue;
-                        }
+                        Projectile projectile = projectiles[i];
 
-                        if (Time.time - firstSeen < graceDelay)
+                        if (projectile == null || !projectile.gameObject.activeInHierarchy)
                             continue;
 
-                        m_pendingAoeFreezeTimers.Remove(aoeRoot);
+                        if (Vector3.Distance(projectile.transform.position, transform.position) > m_radius)
+                            continue;
+
+                        RegisterPhysicsObject(projectile.gameObject, stillPresent);
                     }
 
-                    RegisterPhysicsObject(aoeRoot, stillPresent);
+                    // Any Aoe (Twitch-spawned hazard or vanilla attack - monster claws, thorns, etc.)
+                    // carries no physics Collider of its own on the root, so - like Projectile above -
+                    // it's invisible to the OverlapSphere pass. Damage is already blocked synchronously
+                    // the instant an Aoe spawns inside an already-active zone (HoldNewHazard, from the
+                    // Aoe.Awake() postfix in harmony/TimeStopPatchesWBTI.cs) - this poll keeps holding it,
+                    // (eventually) pauses the particle effect too, and catches the case where the zone
+                    // appears only after the Aoe already spawned.
+                    // Disabled Aoes stay in (a frozen Aoe is disabled); only inactive ones are skipped.
+                    List<Aoe> aoes = LiveHazardHelper.Aoes;
+
+                    for (int i = 0; i < aoes.Count; i++)
+                    {
+                        Aoe aoe = aoes[i];
+
+                        if (aoe == null || !aoe.gameObject.activeInHierarchy)
+                            continue;
+
+                        GameObject aoeRoot = aoe.transform.root.gameObject;
+
+                        if (Vector3.Distance(aoeRoot.transform.position, transform.position) > m_radius)
+                            continue;
+
+                        // The damage is held at once. Only hazards in s_aoeGraceDelayByRootName need a moment
+                        // to visually develop before their particles are paused - other Aoe hazards have no
+                        // such animation and are paused the instant they're seen instead.
+                        bool freezeVisual = true;
+                        TwitchPhysicsFreezeData existing = aoeRoot.GetComponent<TwitchPhysicsFreezeData>();
+
+                        if ((existing == null || !existing.VisualFrozen) && s_aoeGraceDelayByRootName.TryGetValue(aoeRoot.name, out float graceDelay))
+                        {
+                            if (!m_pendingAoeFreezeTimers.TryGetValue(aoeRoot, out float firstSeen))
+                            {
+                                firstSeen = Time.time;
+                                m_pendingAoeFreezeTimers[aoeRoot] = firstSeen;
+                            }
+
+                            freezeVisual = Time.time - firstSeen >= graceDelay;
+                        }
+
+                        RegisterPhysicsObject(aoeRoot, stillPresent, freezeVisual);
+                    }
+                }
+                finally
+                {
+                    LiveHazardHelper.Walking = false;
                 }
 
                 m_departedPhysicsObjects.Clear();
@@ -335,14 +397,17 @@ namespace WizshBoneTwitchIntegration.Components
                 foreach (GameObject departed in m_departedPhysicsObjects)
                 {
                     m_registeredPhysicsObjects.Remove(departed);
+                    m_pendingAoeFreezeTimers.Remove(departed);
 
                     // "?." bypasses Unity's overloaded == and doesn't detect a destroyed-but-not-
                     // yet-GC'd GameObject, so it would still try (and throw) on one - use a proper
-                    // null check instead. Nothing to unfreeze if the object is already gone anyway.
+                    // null check instead. Nothing to release if the object is already gone anyway.
                     if (departed == null)
                         continue;
 
-                    departed.GetComponent<TwitchPhysicsFreezeData>()?.Unfreeze();
+                    TwitchPhysicsFreezeData freezeData = departed.GetComponent<TwitchPhysicsFreezeData>();
+                    if (freezeData != null)
+                        freezeData.Release(this);
                 }
             }
             catch (Exception e)
@@ -351,28 +416,34 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        private void RegisterPhysicsObject(GameObject target, HashSet<GameObject> stillPresent)
+        // Every poll, for every object inside: this zone holds it (also when another overlapping zone froze it first, so
+        // it stays frozen until the last zone lets go), and pauses its visuals once freezeVisual allows. Hold and
+        // FreezeVisual do nothing when already done.
+        private void RegisterPhysicsObject(GameObject target, HashSet<GameObject> stillPresent, bool freezeVisual = true)
         {
             stillPresent.Add(target);
 
+            TwitchPhysicsFreezeData freezeData = HoldPhysicsObject(target);
+
+            if (freezeVisual)
+            {
+                freezeData.FreezeVisual();
+                m_pendingAoeFreezeTimers.Remove(target);
+            }
+        }
+
+        // Registers the object with this zone and holds it. A component may already exist here - a hazard like the
+        // Smite lightning strike is held at spawn (HoldNewHazard), another zone may hold it, or an earlier freeze left
+        // it - so it is reused rather than a second one added.
+        private TwitchPhysicsFreezeData HoldPhysicsObject(GameObject target)
+        {
             TwitchPhysicsFreezeData freezeData = target.GetComponent<TwitchPhysicsFreezeData>();
-
-            // Already fully frozen (by us on an earlier poll, or by another overlapping zone) -
-            // nothing left to do.
-            if (freezeData != null && freezeData.VisualFrozen)
-                return;
-
-            if (!m_registeredPhysicsObjects.Add(target))
-                return;
-
-            // A component may already exist here without being fully frozen yet - a hazard like
-            // the Smite lightning strike gets its damage blocked synchronously at spawn (see
-            // TwitchPhysicsFreezeData.FreezeDamage), before this zone's poll ever runs. Finish
-            // freezing it (particles/rigidbody/etc.) rather than creating a second wrapper.
             if (freezeData == null)
                 freezeData = target.AddComponent<TwitchPhysicsFreezeData>();
 
-            freezeData.Initialize();
+            m_registeredPhysicsObjects.Add(target);
+            freezeData.Hold(this);
+            return freezeData;
         }
 
         // Windmill/door pieces are checked first since they're placed structures with no moving
@@ -403,7 +474,9 @@ namespace WizshBoneTwitchIntegration.Components
             // stop matching "!isKinematic" below, so the very next poll would see it as departed,
             // unfreeze it (undoing our own freeze), then immediately re-detect and re-freeze it -
             // a self-inflicted thrash that let gravity nudge it down a little every cycle.
-            if (rigidbody.GetComponent<TwitchPhysicsFreezeData>() != null)
+            // Checks IsFrozen: the component stays after an unfreeze.
+            TwitchPhysicsFreezeData freezeData = rigidbody.GetComponent<TwitchPhysicsFreezeData>();
+            if (freezeData != null && freezeData.IsFrozen)
                 return rigidbody.gameObject;
 
             // Otherwise, only a currently-moving (non-kinematic) rigidbody is a new freeze candidate.
@@ -542,14 +615,21 @@ namespace WizshBoneTwitchIntegration.Components
 
                 if (m_registeredPhysicsObjects.Count > 0)
                 {
+                    // Released, not unfrozen: another zone that still covers it keeps it frozen.
                     foreach (GameObject physicsObject in m_registeredPhysicsObjects)
                     {
-                        if (physicsObject != null)
-                            physicsObject.GetComponent<TwitchPhysicsFreezeData>()?.Unfreeze();
+                        if (physicsObject == null)
+                            continue;
+
+                        TwitchPhysicsFreezeData freezeData = physicsObject.GetComponent<TwitchPhysicsFreezeData>();
+                        if (freezeData != null)
+                            freezeData.Release(this);
                     }
 
                     m_registeredPhysicsObjects.Clear();
                 }
+
+                m_pendingAoeFreezeTimers.Clear();
 
                 UnregisterLocalPlayer();
 

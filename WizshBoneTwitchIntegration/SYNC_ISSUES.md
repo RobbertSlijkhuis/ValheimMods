@@ -5,8 +5,9 @@ Written 2026-09-29. Covers the profile **Sync** feature (`helpers/ProfileSyncHel
 the new GUI treats a synced profile. Nothing in this document has been verified in-game yet.
 
 > **On hold (2026-10-09):** the role of Sync may shrink or change entirely depending on how spawned
-> objects replicate their config - see `MULTIPLAYER.md` ("Idea: snapshot the creature's runtime config into
-> the ZDO"). Hold off on the planned accept/decline dialog until that direction is decided.
+> objects replicate their config. That has since been done (2026-12-04, commit `a10606d0`): objects from a redeem
+> store their own settings in their ZDO, so a player without the redeem sees and uses them the same. Whether Sync is
+> still needed, and in what form, is open. Hold off on the planned accept/decline dialog until that is decided.
 
 ## How sync works today (short)
 

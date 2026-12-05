@@ -28,18 +28,34 @@ not every single frame just because a radius is animating.
 reuse the cached grouping and just re-`UploadBuffer` the (possibly radius-updated) per-dome data.
 
 ## 3. `harmony/TimeStopPatchesWBTI.cs:73-103` — 4 prefixes on `Ship`/`Floating`/`ZSyncTransform`
+**Fixed 2026-12-05 (not measured):** the prefixes call `TwitchPhysicsFreezeData.BlocksPhysics`, which first checks
+`TwitchTimeStopZone.AnyRunning` and only then searches the parents. Correct because an object is only frozen while a
+zone on the active list holds it (checked in code: a zone joins the list in `ApplyConfig` before its first poll,
+`HoldNewHazard` only goes through listed zones, and `OnDestroy` releases everything before leaving the list). Simpler
+than the frozen-object count below, which is no longer needed. Correction to the text below: the search ran on every
+tick **always**, not only while a zone existed (the prefixes had no zone check).
+
 `GetComponentInParent<TwitchPhysicsFreezeData>()` on every `Ship`/`Floating`/`ZSyncTransform` in
 the loaded world, every physics tick, whenever a TimeStop zone exists anywhere — not scoped to
 what's actually inside one. `ZSyncTransform` sits on nearly every networked physics object (logs,
 debris, carts, in-flight arrows). Contrast with the already-fixed `ShipPatchesWBTI` idle-tick
 throttle, which is scoped to redeem-spawned ships via `TwitchShipIdlePhysicsData`.
-**Fix idea:** have `TwitchPhysicsFreezeData` self-register into a static count/`HashSet` in
-`Awake`/`OnDestroy` — the same self-registration pattern `TwitchSafeZone.s_activeSafeZones` already
-uses. Each prefix can then start with a cheap `if (s_activeFreezeCount == 0) return true;` and only
-fall through to the per-object `GetComponentInParent` walk on the rare ticks where a freeze is
-actually active anywhere.
+**Fix idea:** have `TwitchPhysicsFreezeData` keep a static count of frozen objects — the same
+self-registration pattern `TwitchSafeZone.s_activeSafeZones` already uses. Each prefix can then start
+with a cheap `if (s_activeFreezeCount == 0) return true;` and only fall through to the per-object
+`GetComponentInParent` walk on the rare ticks where a freeze is actually active anywhere.
+Since 2026-12-05 the component stays on an object after it unfreezes (`IsFrozen` is the state, see
+`TIMESTOP_TODO.md`), so the count must follow `IsFrozen` (`FreezeDamage`/`Unfreeze`), not
+`Awake`/`OnDestroy`. The prefixes now call `TwitchPhysicsFreezeData.IsFrozenObject`.
 
 ## 4. `components/TwitchTimeStopZone.cs:211-332` — `RefreshPhysicsObjectFreezes`
+**Fixed 2026-12-05 (not measured):** a poll now creates no new objects; before, it created four every 0.1 s per zone
+(a `HashSet`, the `OverlapSphere` array and two `FindObjectsByType` arrays). `stillPresent` and the overlap buffer
+(`OverlapSphereNonAlloc`, doubled when full) are reused fields; `Aoe`s and `Projectile`s come from
+`helpers/LiveHazardHelper.cs`, filled from their `Awake` (`Aoe_Awake_Postfix`, new `Projectile_Awake_Postfix`) and
+walked by index. Not vanilla's `Aoe.Instances`: it only holds enabled `Aoe`s, and a frozen `Aoe` is disabled. The
+work per poll is about the same; only the garbage is gone.
+
 One `Physics.OverlapSphere` + two full-world `FindObjectsByType` scans (all live `Projectile`s,
 all live `Aoe`s), every `PhysicsPollInterval` (0.1s) per active zone. Already throttled, but still
 the most expensive recurring scan in the codebase; scales with concurrent active TimeStop zones.

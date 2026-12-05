@@ -71,15 +71,20 @@ namespace WizshBoneTwitchIntegration.Extensions
 
                 // lightningAOE needs both the rod and the AOE trigger, found via one
                 // GetComponentsInChildren search - only fall back to the single-result lookup
-                // for every other prefab, instead of always doing both searches.
-                Aoe aoe;
+                // for every other prefab, instead of always doing both searches. The rod is
+                // recognised by its object's name (DamageHelper.IsSmiteRod), not by order.
+                Aoe aoe = null;
                 Aoe aoeRod = null;
 
                 if (gameObject.name == "lightningAOE(Clone)")
                 {
-                    Aoe[] aoes = gameObject.GetComponentsInChildren<Aoe>();
-                    aoeRod = aoes[0];
-                    aoe = aoes[1];
+                    foreach (Aoe found in gameObject.GetComponentsInChildren<Aoe>())
+                    {
+                        if (DamageHelper.IsSmiteRod(found))
+                            aoeRod = found;
+                        else
+                            aoe = found;
+                    }
                 }
                 else
                 {

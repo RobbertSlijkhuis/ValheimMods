@@ -2,7 +2,7 @@
 
 Written 2026-12-05. Covers the time stop zone (`components/TwitchTimeStopZone.cs`), the freeze of hazards and props
 (`components/TwitchPhysicsFreezeData.cs`), creatures (`components/TwitchFreezeData.cs`), `helpers/FreezeSyncHelper.cs`
-and `harmony/TimeStopPatchesWBTI.cs`. Nothing here has been built or tested in-game. Line numbers are from
+and `harmony/TimeStopPatchesWBTI.cs`. What has been built and tested is under "Current state". Line numbers are from
 2026-12-05.
 
 Goal for the fix: one proper design, with performance in mind (no searching every poll), not a quick patch.
@@ -11,12 +11,19 @@ Goal for the fix: one proper design, with performance in mind (no searching ever
 
 - **Changed and kept:** the ownership request for freezes is removed (`FreezeSyncHelper.RequestOwnership` /
   `RPC_RequestOwn`, the request loops in `TwitchFreezeData.Poll` and `TwitchPhysicsFreezeData`). The rule in
-  `CLAUDE.md` ("Some things only happen on the owner's game") and `MULTIPLAYER.md` describe the new approach.
+  `CLAUDE.md` ("Some things only happen on the owner's game") describes the new approach.
 - **Done:** "Distant" is set on the `ZNetView` of `TimeStopZone_WBTI` in the Unity prefab
   (`WizshBoneTwitchIntegrationUnity/Assets/Custom/PrefabInstance/Redeems/TimeStopZone_WBTI.prefab`, `m_distant: 1`).
   The game only gets it through the rebuilt asset bundle.
-- **Built and undone again:** two attempts at the hazard issues (see "Designs tried"). The hazard code is back to how
+- **Built and undone again:** two attempts at the hazard issues (see "Designs tried"). The hazard code was back to how
   it was before.
+- **Built, tested in single player, multiplayer not tested yet (later session, 2026-12-05):** the hazard design under
+  "Built: Hold/Release with paused timers" below. It fixes issues 2 to 5, and the per-game copies of frozen `Aoe`
+  effects (issue 6). Issue 1 is untouched; issue 7 is left open on purpose. Line numbers in issues 2 to 5 are from
+  before this change.
+- **Multiplayer tests still to do:** each player sees one frozen effect (Detonate, a monster's area attack); on the
+  other player's game the explosion is paused and plays out afterwards, and the rod and a ragdoll stay until the time
+  stop ends.
 
 ## 1. The owner must have the zone loaded (distant flag)
 
@@ -67,6 +74,18 @@ What stays, and why:
 
 ## 2. The Smite rod disappears while frozen
 
+Status: fixed by the built design, tested in single player. The rod's timer is paused the moment it starts
+(`FrozenTimerHelper.OnTimerStarted` from the `TimedDestruction.Trigger` postfix), so the race below no longer matters.
+
+Also changed: `FreezeDamage` no longer sets `m_hitCharacters = false` (last point below). In a single-player test
+Smite's area `Aoe` no longer hit characters after a time stop: `Aoe.Awake` builds its hit mask once from
+`m_hitCharacters` (`Aoe.cs:212-216`), and `FreezeDamage` (from the first `Aoe`'s `Awake`) could run before the area
+`Aoe`'s own `Awake`, so its mask left out characters for good; restoring `m_hitCharacters` on unfreeze didn't fix the
+mask. Now no `Aoe` setting is changed: a frozen `Aoe` is only disabled, and its trigger/collision damage is blocked by
+a prefix on `Aoe.CauseTriggerDamage` (where `OnTriggerEnter/Stay` and `OnCollisionEnter/Stay` all go), which skips
+while the `Aoe` is frozen (`TwitchPhysicsFreezeData.BlocksTriggerDamage`, a cheap `TwitchTimeStopZone.AnyRunning`
+check first). Tested in single player: the area hits after the time stop, and nothing hits during it.
+
 Verified:
 - `SpawnAbilityExtension.cs:139-143` adds a `TimedDestruction` (0.5 s) to the rod right after spawning it and sets
   `aoeRod.m_useTriggers = true`.
@@ -80,14 +99,19 @@ Verified:
 - Timing: the zone waits 0.3 s before freezing Smite (`s_aoeGraceDelayByRootName`) and polls every 0.1 s
   (`PhysicsPollInterval`), so its second call comes 0.3-0.5 s after spawn, right around the rod's 0.5 s. Fixing only
   the early return leaves that race.
-- A player running through a frozen rod takes no damage: `FreezeDamage` sets `m_hitCharacters = false` and
+- (Before the change above.) A player running through a frozen rod takes no damage: `FreezeDamage` sets `m_hitCharacters = false` and
   `Aoe.ShouldHit` refuses every character then (`Aoe.cs:499-502`). The Aoe is also disabled, but Unity still sends
   trigger events to a disabled component (Unity behaviour, not visible in the code), so `m_hitCharacters` is what
   counts. So the bug costs the damage after the time stop, not damage during it.
 
 ## 3. A hazard can stay frozen for good
 
-Verified:
+Status: fixed by the built design, tested in single player. `TwitchTimeStopZone.HoldNewHazard` (from `Aoe_Awake_Postfix`)
+registers and holds a new hazard with every zone covering it at spawn; only the particle pause waits. The zone's end
+always releases it. This matters more now: with paused timers, a hazard that is never unfrozen would keep its rod or
+effect forever.
+
+Verified (before the change):
 - `Aoe_Awake_Postfix` freezes a hazard's damage the moment it spawns inside a zone (`IsPositionFrozen`).
 - The zone only registers it later: Smite/Detonate after their wait (0.3 / 0.2 s, `m_pendingAoeFreezeTimers`), other
   hazards at the next poll (within 0.1 s).
@@ -99,11 +123,15 @@ Verified:
 - The wait exists only for the look (comment `:308-310`, `:24-35`): the strike/explosion must be visible before its
   particles are paused. The damage is already blocked at spawn. Registering doesn't need to wait; only the particle
   pause does. Today both are delayed together.
-- `m_pendingAoeFreezeTimers` keeps an entry for a hazard that was destroyed before its wait ended.
+- `m_pendingAoeFreezeTimers` keeps an entry for a hazard that was destroyed before its wait ended. Fixed along with
+  the rest: every entry now belongs to a registered object and is removed when it leaves or the zone ends.
 
 ## 4. Overlapping zones
 
-Verified:
+Status: fixed by the built design, tested in single player. `TwitchPhysicsFreezeData.Hold`/`Release`: every zone covering
+an object holds it, and it unfreezes only when the last one lets go, like creatures.
+
+Verified (before the change):
 - `RegisterPhysicsObject` returns before `m_registeredPhysicsObjects.Add` when the object is already `VisualFrozen`,
   so a second zone never registers a hazard another zone already froze.
 - When the first zone ends (or the hazard leaves it), it unfreezes the hazard even though the second zone still covers
@@ -114,9 +142,57 @@ Verified:
 
 ## 5. `Unfreeze` starts every timer
 
-`TwitchPhysicsFreezeData.Unfreeze` calls `Trigger()` on every `TimedDestruction` in the object (`~:228`), also ones
+Status: fixed by the built design, tested in single player. Only timers that were running when frozen
+(`IsInvoking("DestroyNow")`) are paused, and only those continue.
+
+`TwitchPhysicsFreezeData.Unfreeze` called `Trigger()` on every `TimedDestruction` in the object (`~:228`), also ones
 that were never running. An object with a timer the game only starts later would be removed after unfreeze. Not
 checked whether such a hazard exists.
+
+## 6. Frozen `Aoe` effects were created once per game
+
+Status: fixed by the built design. The effect itself tested in single player; one copy per player still needs a
+multiplayer test.
+
+Verified:
+- `FreezeDamage` creates each frozen `Aoe`'s own `m_initiateEffect` itself (so it can be shown frozen) and runs on
+  every game (`Aoe_Awake_Postfix` and the zone's poll, no owner check).
+- Vanilla `EffectList.Create` uses a plain `Instantiate`; an effect with a `ZNetView` (`fx_blobLava_explosion`, checked
+  in-game: `ZNetView`, `TimedDestruction`, particles) then creates a ZDO in `ZNetView.Awake`. So every game sent its own
+  networked copy to everyone; each player saw one copy per player, only their own paused.
+- In vanilla only the owner creates it (`Aoe.Initiate`, called only from `Aoe.CustomFixedUpdate`, owner only).
+
+Fix: `Create` runs with `ZNetView.m_forceDisableInit` set (cleared in a `finally`), as vanilla does around
+`Instantiate` (`Humanoid.PickupPrefab`, `Inventory`, the placement ghost). The `ZNetView` removes itself, so each game
+keeps its own local copy, parented and paused. The old `ZNetViewHelper.Destroy(fx, 5s)` is gone: without a `ZNetView`
+the copy goes with its root, or through its own `TimedDestruction`, which is now paused while frozen. Applies to every
+frozen `Aoe` (user's choice); an effect that needs the network would break, none known. Smite has no
+`m_initiateEffect` (checked in Unity), so this doesn't touch it.
+
+Found in a single-player test: the paused explosion vanished at once when the zone ended, instead of playing on. Cause:
+on unfreeze the owner's `Aoe.CustomFixedUpdate` fires the `Aoe` and counts down `m_ttl` in the same tick; Detonate's
+`Ttl` is 0.01, so vanilla removes `BlobLava_explosion` at once (`Aoe.cs:315-321`, `:400-414`), and Unity takes the
+parented effect with it. Not new: the old code parented it too. Fix (tested in single player): `TwitchPhysicsFreezeData`
+remembers the effects it created (`m_createdEffects`) and `Unfreeze` takes them out from under the object
+(`SetParent(null)`), after their particles play again and their `TimedDestruction` is resumed. While frozen the effect
+stays a child, so it still goes along if the object is removed during the freeze. `fx_blobLava_explosion`'s
+`TimedDestruction` has Trigger On Awake (checked in Unity), so the effect removes itself after playing out.
+
+## 7. Open, left for later on purpose
+
+- **An effect can play twice:** `FreezeDamage` creates the effect without checking whether the `Aoe` already fired.
+  A zone that catches an `Aoe` after it fired shows the effect again. Only the owner knows it fired (`m_initRun`;
+  `Aoe.CustomFixedUpdate` returns at once elsewhere, `Aoe.cs:311`). Practically never for Detonate: its `Ttl` is 0.01
+  (checked in Unity), so on the owner it is destroyed in the tick it fires, and on other games its copy is usually gone
+  before the 0.2 s grace delay ends. Could matter for other `Aoe`s with a longer `Ttl`. Two options discussed: the owner
+  marks "fired" in the `Aoe`'s ZDO (simple; a game whose zone catches it before the mark arrives still duplicates), or
+  the owner marks "show it" when it freezes an `Aoe` that hasn't fired (no duplicates; others see the effect slightly
+  later). Both need the `Aoe` to have its own `ZNetView`; Detonate's root has one (checked in Unity). The user decided
+  to wait and see whether it shows up.
+- **Effect rotation:** we create the effect with the `Aoe`'s rotation, vanilla `Aoe.Initiate` uses
+  `Quaternion.identity` (`Aoe.cs:420`). Minor.
+- **`CharacterTimedDestruction`** (a creature's lifetime) is not paused while frozen. Left out on purpose: no game code
+  adds or calls it (prefabs not checked), and its `Trigger()` picks a random time we can't see.
 
 ## Designs tried and considered
 
@@ -146,6 +222,40 @@ checked whether such a hazard exists.
   unfreeze only those are restarted (also fixes issue 5). The Harmony prefix only asks the component, like
   `TwitchTrapTimeStopHold.TryHold`. The prefix must check "frozen right now", not "component exists", because
   `Unfreeze` restarts the timers before `Destroy(this)` takes effect. The user stopped here and had everything undone.
+
+- **Built: Hold/Release with paused timers** (later session, 2026-12-05; tested in single player, multiplayer not yet). The two designs above
+  combined, so the timer search cost that stopped `Hold`/`Release` is gone:
+  - `TwitchPhysicsFreezeData`: `Hold(zone)`/`Release(zone)`, unfreezes when the last zone lets go. The component is no
+    longer destroyed on unfreeze (`IsFrozen` is the state), which removes the `Destroy(this)` edge case above.
+    `FreezeDamage` and `Unfreeze` are private; `Initialize` is now `FreezeVisual`. `IsFrozenObject(component)` is what the
+    `Ship`/`Floating`/`ZSyncTransform` prefixes and `DoorExtension` check.
+  - `TwitchTimeStopZone.HoldNewHazard` replaces `IsPositionFrozen`: every zone covering a new hazard holds it at spawn,
+    measured from the root's position like the poll. The poll holds everything inside every time; for Smite/Detonate
+    only `FreezeVisual` waits for the grace delay. Damage is now also blocked during the grace delay when a zone
+    appears after the hazard spawned (before, only after it).
+  - `helpers/FrozenTimerHelper.cs`: postfixes on `TimedDestruction.Trigger()`, `Trigger(float)` and `Ragdoll.Awake`
+    record when each timer is due (weak table, no search). On freeze a running timer (`IsInvoking("DestroyNow")`) is
+    cancelled and keeps the time left; on unfreeze it continues with that time, like `TwitchPersistentDestruction`
+    (user's choice). A timer started while frozen is paused at once. A ragdoll's timer pauses while any part of it is
+    frozen (the zone freezes ragdolls, checked in-game) and continues when none is.
+  - Differs from the proposal above: the timers live in the helper, not in a list on the component, because their due
+    time has to be known from the moment they start, before anything is frozen.
+  - Frozen `Aoe` damage: the `Aoe` is disabled (no `CustomFixedUpdate`), and the `Aoe.CauseTriggerDamage` prefix blocks
+    trigger/collision damage. No `Aoe` setting is changed (see issue 2 for why `m_hitCharacters` no longer is).
+  - Fixed after a code review (2026-12-05, tested in single player, no errors):
+    - `FrozenTimerHelper.OnTimerStarted` first checks `TwitchTimeStopZone.AnyRunning`, not the timer's own position:
+      zones hold an object by its root's position, so a timer on a child at a zone's edge was not paused.
+    - `LiveHazardHelper`'s lists (see `PERFORMANCE_TODO.md` #4) are cleaned by every poll before the "freeze
+      projectiles" check, and every 256 additions except while a poll walks them (`LiveHazardHelper.Walking`, cleared
+      in a `finally`). Before, a zone that doesn't freeze projectiles (or freezes nothing) stopped all cleanup while it
+      ran.
+    - `TwitchPhysicsFreezeData.IsFrozenObject` checks every freeze component above the object, not only the nearest:
+      since the component stays after unfreezing, an unfrozen inner one could hide a frozen outer one. `FrozenTimerHelper`
+      uses it too, and `ResumeUnder` only continues a timer when nothing above it is still frozen. A guard: not checked
+      whether any object gets two nested freeze targets.
+  - Considered, kept as is (user's choice): leave a frozen `Aoe` enabled and block it with a prefix on
+    `Aoe.CustomFixedUpdate`. That would remove the `m_initRun` snapshot and the own `Aoe` list (`Aoe.Instances` would
+    do), but `Aoe.Update` keeps counting down `m_activationTimer` while frozen, and it needs a full retest.
 
 ## Process notes
 

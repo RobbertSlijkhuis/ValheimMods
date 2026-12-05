@@ -22,6 +22,16 @@ namespace WizshBoneTwitchIntegration.Helpers
             return TwitchPersistentDamage.IsNearRecentHit(source.transform.position);
         }
 
+        // Smite's rod: the AOE_ROD object in lightningAOE. By design it keeps its prefab's own damage (a small target that
+        // rarely hits, but hits hard); the redeem's damage only sets the area Aoe.
+        private const string SmiteRodName = "AOE_ROD";
+
+        /// <summary>Whether this Aoe is Smite's rod.</summary>
+        public static bool IsSmiteRod(Aoe aoe)
+        {
+            return aoe.gameObject.name == SmiteRodName;
+        }
+
         /// <summary>
         /// Convert DamageData to HitData.DamageTypes
         /// </summary>

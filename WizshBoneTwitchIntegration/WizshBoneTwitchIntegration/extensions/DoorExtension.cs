@@ -17,8 +17,10 @@ namespace WizshBoneTwitchIntegration.extensions
                 yield return new WaitForSeconds(interval);
 
                 // Frozen by a TimeStop zone - skip this cycle's toggle but keep the loop alive so
-                // it resumes on the same interval once unfrozen.
-                if (door != null && door.GetComponent<TwitchPhysicsFreezeData>() != null)
+                // it resumes on the same interval once unfrozen. Checks IsFrozen: the component
+                // stays on the door after an unfreeze.
+                TwitchPhysicsFreezeData freezeData = door != null ? door.GetComponent<TwitchPhysicsFreezeData>() : null;
+                if (freezeData != null && freezeData.IsFrozen)
                     continue;
 
                 if (door != null && netView != null && netView.IsOwner())
