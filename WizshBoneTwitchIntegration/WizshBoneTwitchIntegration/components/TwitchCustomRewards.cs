@@ -26,12 +26,16 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         public bool m_enabled = false;
         public string m_alias;
 
-        public readonly List<CustomRewardEvent> m_redeemHistory = new List<CustomRewardEvent>();
-        private const int m_redeemHistoryMaxSize = 1000;
-        // Warns when this many redeems in the history are still unfulfilled. The history drops its
-        // oldest entry once it passes the max size, and a dropped unresolved entry can no longer be
-        // completed or refunded from the history.
-        private const int m_redeemHistoryWarnSize = 750;
+        // Twitch's queue for our rewards, plus what was completed or refunded this login. Cleared when the login ends.
+        public readonly RedeemHistory m_redeemHistory = new RedeemHistory();
+
+        // The rewards whose waiting redemptions have been read into the history this login.
+        private readonly HashSet<string> m_queueReadRewardIds = new HashSet<string>();
+
+        // Rewards Twitch confirmed are ours, or not ours, when a redemption came in on a reward the last sync didn't
+        // know. Only ours go into the history: Twitch lets only the app that created a reward complete or refund it.
+        private readonly HashSet<string> m_ownRewardIds = new HashSet<string>();
+        private readonly HashSet<string> m_foreignRewardIds = new HashSet<string>();
 
         public readonly BulkRedeemResolveHelper m_bulkResolveHelper = new BulkRedeemResolveHelper();
 
@@ -84,6 +88,12 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         // the rewards are removed at logout, so there is nothing to remember across one.
         private readonly Dictionary<string, string> m_rewardIds = new Dictionary<string, string>();
 
+        // Redeem id -> when it was disabled (UTC), for disabled redeems whose reward stays on Twitch, disabled, so the
+        // redemptions waiting on it can still be completed or refunded (KeptDisabledRewardHelper). Only lives for the
+        // session, like m_rewardIds. An entry whose redeem is enabled again, gone from the profile, or without a reward
+        // is dropped by BuildWanted.
+        private readonly Dictionary<string, DateTime> m_keptDisabled = new Dictionary<string, DateTime>();
+
         public void Awake()
         {
             try
@@ -130,11 +140,21 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
 
             m_eventSub.Start(channelId);
+
+            // Rewards that stayed on Twitch from before (the login was ended by Twitch, not by a logout, so they were not
+            // removed) may have redemptions waiting. A first login has no rewards linked yet: the sync reads them.
+            _ = ReadQueueAsync(new List<string>(m_rewardIds.Values));
         }
 
+        /// <summary>Stops receiving redemptions. The login is over, so the history it built is dropped too.</summary>
         public void UnSubscribeFromRedeemEvents()
         {
             m_eventSub.Stop();
+
+            m_redeemHistory.Clear();
+            m_queueReadRewardIds.Clear();
+            m_ownRewardIds.Clear();
+            m_foreignRewardIds.Clear();
         }
 
         public List<RedeemData> GetRedeemList()
@@ -187,17 +207,30 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 && (!ProfileSettingsHelper.Current.autoResolveRedeems || item.ResolveFailed);
         }
 
-        private int CountUnfulfilledInHistory()
+        // Adds a redemption of one of our rewards to the history (or finds the entry it already has) and returns the
+        // history's own instance, which is the one to work with from then on.
+        private CustomRewardEvent AddToHistory(CustomRewardEvent redemption)
         {
-            int count = 0;
+            CustomRewardEvent entry = m_redeemHistory.AddOrGet(redemption, out bool added);
 
-            foreach (CustomRewardEvent item in m_redeemHistory)
+            // Fires each time the number of still-unfulfilled redeems climbs to the threshold. An add raises that number
+            // by at most 1, so every upward crossing lands exactly on it.
+            if (added && entry.Status == CustomRewardRedemptionState.Unfulfilled && m_redeemHistory.CountUnfulfilled() == RedeemHistory.WarnSize)
             {
-                if (item.Status == CustomRewardRedemptionState.Unfulfilled)
-                    count++;
+                string warning = $"Redeem history is getting full ({RedeemHistory.WarnSize}/{RedeemHistory.MaxSize})";
+                Jotunn.Logger.LogWarning($"[WBTI] {warning}");
+
+                if (Player.m_localPlayer != null)
+                    Player.m_localPlayer.Message(MessageHud.MessageType.Center, warning);
             }
 
-            return count;
+            return entry;
+        }
+
+        // A reward of ours: linked to a redeem by the last sync, or confirmed by Twitch.
+        private bool IsOurReward(string rewardId)
+        {
+            return !string.IsNullOrEmpty(rewardId) && (m_rewardIds.ContainsValue(rewardId) || m_ownRewardIds.Contains(rewardId));
         }
 
         public bool IsLoggedIn => m_auth != null && m_auth.m_loggedIn;
@@ -247,14 +280,97 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
                 m_eventSub.Update();
 
+                // Status changes are only bookkeeping, so they are all taken at once.
+                while (m_eventSub.TryDequeueStatusChange(out CustomRewardEvent statusChange))
+                    ApplyStatusChange(statusChange);
+
                 // One redemption per frame, so the effects of a burst keep some spacing.
                 if (m_eventSub.TryDequeue(out CustomRewardEvent customRewardEvent))
-                    HandleRedeem(customRewardEvent);
+                    ReceiveRedemption(customRewardEvent);
             }
             catch (Exception e)
             {
                 Jotunn.Logger.LogError("Something went wrong in custom rewards update: " + e);
             }
+        }
+
+        // A redemption from Twitch. The subscription sends the redemptions of every custom reward on the channel; only
+        // those of our rewards are handled (and shown in the history), since only those can be completed or refunded by us.
+        private void ReceiveRedemption(CustomRewardEvent redemption)
+        {
+            if (IsOurReward(redemption.CustomRewardId))
+            {
+                HandleRedeem(redemption);
+                return;
+            }
+
+            if (m_foreignRewardIds.Contains(redemption.CustomRewardId))
+            {
+                LogNotOurReward(redemption);
+                return;
+            }
+
+            _ = CheckRewardThenHandleAsync(redemption);
+        }
+
+        // A redemption on a reward the last sync doesn't know (one it is still creating, or one that isn't ours): asks
+        // Twitch whose it is. Never throws.
+        private async Task CheckRewardThenHandleAsync(CustomRewardEvent redemption)
+        {
+            try
+            {
+                int generation = m_redeemHistory.Generation;
+                bool? ours = await TwitchRewardSync.IsOwnRewardAsync(m_auth?.m_userInfo?.channelId, redemption.CustomRewardId);
+
+                // The login ended while Twitch was asked.
+                if (generation != m_redeemHistory.Generation || !m_eventSub.IsRunning)
+                    return;
+
+                if (ours == false)
+                {
+                    m_foreignRewardIds.Add(redemption.CustomRewardId);
+                    LogNotOurReward(redemption);
+                    return;
+                }
+
+                // Unknown: left out, like another app's. Not remembered, so the next redemption on it is checked again. If
+                // it was ours after all (redeemed before the sync that created it had linked it), its effect doesn't run,
+                // but it is still waiting on Twitch: the queue read after that sync puts it in the history, to complete or
+                // refund.
+                if (ours == null)
+                {
+                    Jotunn.Logger.LogWarning($"[WBTI] Could not check whether '{redemption.CustomRewardTitle}' is one of our rewards; it is left out.");
+                    return;
+                }
+
+                m_ownRewardIds.Add(redemption.CustomRewardId);
+                HandleRedeem(redemption);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not handle the redemption of '{redemption.CustomRewardTitle}': {e}");
+            }
+        }
+
+        private static void LogNotOurReward(CustomRewardEvent redemption)
+        {
+            Jotunn.Logger.LogWarning($"[WBTI] Redeem '{redemption.CustomRewardTitle}' is not one of our rewards, leaving it to Twitch's own queue.");
+        }
+
+        // Twitch reports a redemption of the channel as completed or refunded (by us, on twitch.tv or by another tool).
+        private void ApplyStatusChange(CustomRewardEvent change)
+        {
+            CustomRewardEvent entry = m_redeemHistory.Find(change.RedemptionId);
+
+            if (entry != null)
+            {
+                m_redeemHistory.ApplyStatus(entry, change.Status);
+                return;
+            }
+
+            // Not in the history yet (resolved before it was read or delivered): shown as resolved, if it is ours.
+            if (IsOurReward(change.CustomRewardId) && RedeemHistory.IsResolved(change.Status))
+                AddToHistory(change);
         }
 
         public void HandleRedeem(CustomRewardEvent customRewardEvent)
@@ -264,35 +380,14 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 if (customRewardEvent == null)
                     return;
 
+                // From here on the history's own instance is used, so the state set below is what the history shows. A test
+                // redeem exists only in the game and is not in the history.
+                if (!TestRedeemEventHelper.IsTestRedeem(customRewardEvent))
+                    customRewardEvent = AddToHistory(customRewardEvent);
+
+                // Resolved already, on Twitch or here: nothing left to run.
                 if (customRewardEvent.Status == CustomRewardRedemptionState.Fulfilled || customRewardEvent.Status == CustomRewardRedemptionState.Canceled)
                     return;
-
-                m_redeemHistory.Add(customRewardEvent);
-
-                if (m_redeemHistory.Count > m_redeemHistoryMaxSize)
-                {
-                    // Drop the oldest already-resolved entry first so a still-pending redeem is only
-                    // lost when every entry is pending. The search skips the entry just added.
-                    int dropIndex = m_redeemHistory.FindIndex(0, m_redeemHistory.Count - 1,
-                        item => item.Status != CustomRewardRedemptionState.Unfulfilled);
-
-                    if (dropIndex < 0)
-                        dropIndex = 0;
-
-                    m_redeemHistory.RemoveAt(dropIndex);
-                }
-
-                // Fires each time the number of still-unfulfilled redeems climbs to the threshold;
-                // fulfilled/canceled ones no longer count. An add raises that number by at most 1,
-                // so every upward crossing lands exactly on it.
-                if (CountUnfulfilledInHistory() == m_redeemHistoryWarnSize)
-                {
-                    string warning = $"Redeem history is getting full ({m_redeemHistoryWarnSize}/{m_redeemHistoryMaxSize})";
-                    Jotunn.Logger.LogWarning($"[WBTI] {warning}");
-
-                    if (Player.m_localPlayer != null)
-                        Player.m_localPlayer.Message(MessageHud.MessageType.Center, warning);
-                }
 
                 if (m_alias != null && (customRewardEvent.RedeemerName == m_auth?.m_userInfo?.displayName || WizshBoneTwitchIntegration.useRedeemCommand))
                 {
@@ -304,9 +399,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 RedeemData redeem = RedeemHelper.GetRedeemById(customRewardEvent.RedeemId) ?? FindRedeemFor(customRewardEvent);
                 if (redeem == null)
                 {
-                    // Not refunded or resolved on purpose. We can't tell a redeem that isn't ours from one that is ours
-                    // but no longer in the profile (or whose reward the last sync hasn't reported yet), so it is left
-                    // unresolved in the history for the streamer to decide, and doesn't count as unresolved.
+                    // Not refunded or resolved on purpose. One of our rewards whose redeem is no longer in the profile (or
+                    // whose reward the last sync hasn't linked yet): it is left unresolved in the history for the streamer
+                    // to decide, and doesn't count as unresolved.
                     customRewardEvent.IsUnknown = true;
                     Jotunn.Logger.LogWarning($"[WBTI] Redeem '{customRewardEvent.CustomRewardTitle}' is not in the active profile, leaving it unresolved in the history.");
 
@@ -542,8 +637,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             {
                 await ResolveWithRetryAsync(entry, CustomRewardRedemptionState.Canceled);
 
-                // Closed elsewhere: it may have been completed instead of refunded, so chat must not promise the points back.
-                if (string.IsNullOrEmpty(entry.RejectReason) || entry.ClosedElsewhere)
+                // The status is the one Twitch has: when the redemption was completed elsewhere instead, it says so.
+                if (string.IsNullOrEmpty(entry.RejectReason))
                     return;
 
                 string redeem = $"Your redeem {entry.CustomRewardTitle} of {entry.CustomRewardCost} points";
@@ -553,7 +648,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 else if (entry.Status == CustomRewardRedemptionState.Unfulfilled)
                     m_chat.Send($"Sorry @{entry.RedeemerName}, {entry.RejectReason} {redeem} could not be refunded automatically. The streamer will refund it by hand.");
 
-                // Fulfilled: the streamer completed it in the history while the refund was being retried. Nothing to tell.
+                // Fulfilled: completed in the history, on twitch.tv, or by Twitch when the reward was removed, while the
+                // refund was underway. Nothing to tell.
             }
             catch (Exception e)
             {
@@ -580,9 +676,11 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         /// Completes (Fulfilled) or refunds (Canceled) a redemption on Twitch, and sets its status in the history
         /// once Twitch has accepted that. When Twitch does not, the redemption stays unfulfilled in the history so
         /// it can be completed or refunded again; the viewer keeps waiting, which beats showing a refund that never
-        /// happened. Returns whether the redemption now has the state. A test redeem exists only here: it is set at
-        /// once, without a request. With <paramref name="willRetry"/> a failure is only logged: the caller tries again,
-        /// so the redemption is not marked as failed and no message is shown for this attempt.
+        /// happened. When it was not waiting on Twitch anymore, the history gets the status Twitch has. Returns whether
+        /// the redemption is no longer waiting: with the state asked for, or the one it got elsewhere. A test redeem
+        /// exists only here: it is set at once, without a request. With <paramref name="willRetry"/> a failure is only
+        /// logged: the caller tries again, so the redemption is not marked as failed and no message is shown for this
+        /// attempt.
         /// </summary>
         public async Task<bool> ResolveAsync(CustomRewardEvent entry, CustomRewardRedemptionState state, bool toastOnFailure = true, bool willRetry = false)
         {
@@ -619,15 +717,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 }
 
                 // Twitch answers 404 when the redemption is not waiting anymore (already handled on twitch.tv) or its
-                // reward is gone. Asking again can never work, so show it as done instead of leaving it in the history
-                // for good. Any other answer (a 400 is a request Twitch cannot read) is a failure.
+                // reward is gone: it is looked up to find out which. Any other answer (a 400 is a request Twitch cannot
+                // read) is a failure.
                 if (response.Status == 404)
-                {
-                    Jotunn.Logger.LogWarning($"[WBTI] Twitch no longer has a waiting redemption for '{entry.CustomRewardTitle}' to {verb}: {response}");
-                    entry.ClosedElsewhere = true;
-                    ResolveDone(entry, state);
-                    return true;
-                }
+                    return await ResolveFromTwitchAsync(entry, broadcasterId, verb, response, toastOnFailure, willRetry);
 
                 return ResolveFailed(entry, verb, response.ToString(), toastOnFailure, willRetry);
             }
@@ -641,10 +734,34 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
         }
 
+        // A complete or refund got 404: the redemption is not waiting on Twitch anymore. Takes the status Twitch has.
+        private async Task<bool> ResolveFromTwitchAsync(CustomRewardEvent entry, string broadcasterId, string verb,
+            TwitchHelixClient.Response notFound, bool toastOnFailure, bool willRetry)
+        {
+            CustomRewardRedemptionState onTwitch = CustomRewardRedemptionState.Unknown;
+            TwitchRedemptionClient.LookupResult lookup = await TwitchRedemptionClient.GetAsync(
+                broadcasterId, entry.CustomRewardId, entry.RedemptionId, status => onTwitch = status);
+
+            if (lookup == TwitchRedemptionClient.LookupResult.RewardGone)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] The reward of '{entry.CustomRewardTitle}' is gone; Twitch has marked its waiting redemptions completed.");
+                ResolveDone(entry, CustomRewardRedemptionState.Fulfilled);
+                return true;
+            }
+
+            if (lookup == TwitchRedemptionClient.LookupResult.Found && RedeemHistory.IsResolved(onTwitch))
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] '{entry.CustomRewardTitle}' was already {(onTwitch == CustomRewardRedemptionState.Fulfilled ? "completed" : "refunded")} on Twitch, so the {verb} was not needed.");
+                ResolveDone(entry, onTwitch);
+                return true;
+            }
+
+            return ResolveFailed(entry, verb, $"{notFound}, and its state on Twitch could not be read", toastOnFailure, willRetry);
+        }
+
         private void ResolveDone(CustomRewardEvent entry, CustomRewardRedemptionState state)
         {
-            entry.Status = state;
-            entry.ResolveFailed = false;
+            m_redeemHistory.ApplyStatus(entry, state);
         }
 
         private bool ResolveFailed(CustomRewardEvent entry, string verb, string reason, bool toastOnFailure, bool willRetry)
@@ -679,10 +796,62 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 Player.m_localPlayer.Message(MessageHud.MessageType.Center, message);
         }
 
-        // The connection for redemptions was lost and is back: redemptions made in between were not delivered. Looks
-        // up the ones still waiting on our rewards and hands the ones made since the loss to the normal flow. Only
-        // runs after a loss (also one before the first subscription), never for a login that went straight through,
-        // and never reaches back before this login, so redemptions from before this session are not replayed.
+        // Reads the redemptions waiting on these rewards into the history, for the rewards not read yet this login. They are
+        // only shown, never run: a redemption from before this login (left on a reward that survived a crash) is for
+        // the streamer to complete or refund. Never throws.
+        private async Task ReadQueueAsync(List<string> rewardIds)
+        {
+            try
+            {
+                string broadcasterId = m_auth?.m_userInfo?.channelId;
+
+                if (string.IsNullOrEmpty(broadcasterId))
+                    return;
+
+                int generation = m_redeemHistory.Generation;
+                int failedLookups = 0;
+
+                foreach (string rewardId in rewardIds)
+                {
+                    // Taken before the read, so a second read that starts meanwhile doesn't read it again.
+                    if (!m_queueReadRewardIds.Add(rewardId))
+                        continue;
+
+                    List<CustomRewardEvent> waiting = await TwitchRedemptionClient.ListUnfulfilledAsync(broadcasterId, rewardId);
+
+                    // The login ended while the read was out: this belongs to a login that is over.
+                    if (generation != m_redeemHistory.Generation)
+                        return;
+
+                    if (waiting == null)
+                    {
+                        // Read again with the next one.
+                        m_queueReadRewardIds.Remove(rewardId);
+                        failedLookups++;
+                        continue;
+                    }
+
+                    foreach (CustomRewardEvent redemption in waiting)
+                        AddToHistory(redemption);
+                }
+
+                if (failedLookups > 0)
+                {
+                    Jotunn.Logger.LogWarning($"[WBTI] The waiting redeems of {failedLookups} rewards could not be read from Twitch; they are read again after the next update of the redeems.");
+                    ToastNotifications.Show("Some redeems waiting on Twitch could not be read into the history - check the log.", ToastType.Warning);
+                }
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not read the waiting redeems from Twitch: {e.Message}");
+            }
+        }
+
+        // The connection for redemptions was lost and is back: redemptions made in between were not delivered. Reads
+        // every redemption still waiting on our rewards into the history, and hands the ones made since the loss to the
+        // normal flow, to be run. Only runs after a loss (also one before the first subscription), never for a login that
+        // went straight through, and never runs anything from before this login, so redemptions from before this
+        // session are not replayed (they are only shown).
         private async Task CatchUpAsync(DateTime lostSinceUtc)
         {
             try
@@ -696,13 +865,14 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 List<KeyValuePair<DateTime, CustomRewardEvent>> missed = new List<KeyValuePair<DateTime, CustomRewardEvent>>();
                 int failedLookups = 0;
                 int session = m_eventSub.Session;
+                int generation = m_redeemHistory.Generation;
 
                 foreach (string rewardId in new HashSet<string>(m_rewardIds.Values))
                 {
-                    List<CustomRewardEvent> waiting = await TwitchRedemptionClient.ListUnfulfilledAsync(broadcasterId, rewardId, from);
+                    List<CustomRewardEvent> waiting = await TwitchRedemptionClient.ListUnfulfilledAsync(broadcasterId, rewardId);
 
                     // Logged out (and maybe in again) while the lookups were out: this belongs to a login that is over.
-                    if (!m_eventSub.IsRunning || m_eventSub.Session != session)
+                    if (!m_eventSub.IsRunning || m_eventSub.Session != session || m_redeemHistory.Generation != generation)
                         return;
 
                     if (waiting == null)
@@ -711,12 +881,18 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                         continue;
                     }
 
+                    m_queueReadRewardIds.Add(rewardId);
+
                     foreach (CustomRewardEvent redemption in waiting)
                     {
                         if (CustomRewardEventParser.TryParseRedeemedAt(redemption.RedeemedAt, out DateTime madeAt))
                         {
+                            // From before the loss: delivered then, or from before this login. Shown, not run.
                             if (madeAt < from)
+                            {
+                                AddToHistory(redemption);
                                 continue;
+                            }
                         }
                         else
                         {
@@ -732,10 +908,14 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
                 int added = 0;
 
+                // An accepted one goes into the history when it is handled; one that was already delivered is in it already,
+                // and only gets its status brought up to date.
                 foreach (KeyValuePair<DateTime, CustomRewardEvent> redemption in missed)
                 {
                     if (m_eventSub.Enqueue(redemption.Value))
                         added++;
+                    else
+                        AddToHistory(redemption.Value);
                 }
 
                 Jotunn.Logger.LogWarning($"[WBTI] Redemptions made while the connection was down: {added}"
@@ -807,9 +987,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         }
 
         /// <summary>
-        /// Whether a redeem is sent to Twitch. Disabled redeems, and ones their global keys don't allow
-        /// right now, are left off entirely (and removed if they were there), since even a hidden reward
-        /// takes one of the channel's <see cref="TwitchRewardLimitHelper.MaxRewards"/> slots.
+        /// Whether a redeem is sent to Twitch, enabled. Ones their global keys don't allow right now are left off
+        /// entirely (and removed if they were there), since even a hidden reward takes one of the channel's
+        /// <see cref="TwitchRewardLimitHelper.MaxRewards"/> slots. So are disabled redeems, except that their reward can
+        /// be kept on Twitch, disabled, while there is room (<see cref="CanKeepDisabled"/>).
         /// </summary>
         private static bool IsPushedToTwitch(RedeemData redeem, string assumeKey = null)
         {
@@ -818,19 +999,92 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 && ProgressionHelper.IsAllowedByGlobalKeys(redeem.globalKeyAdd, redeem.globalKeyRemove, assumeKey);
         }
 
-        /// <summary>How many Twitch slots the active profile takes up right now.</summary>
+        // Whether this redeem's reward is kept on Twitch, disabled: recorded by KeepDisabled, still disabled in the
+        // profile, and its reward is known to be on Twitch.
+        private bool IsKeptDisabled(RedeemData redeem)
+        {
+            return redeem.type != RedeemType.Undefined
+                && !redeem.enabled
+                && m_keptDisabled.ContainsKey(redeem.id ?? "")
+                && m_rewardIds.ContainsKey(redeem.id ?? "");
+        }
+
+        /// <summary>
+        /// How many disabled redeems have their reward kept on Twitch, hidden. They take a slot now, but give it up as
+        /// soon as a sync needs it, so they are not in <see cref="CountPushedRedeems"/>.
+        /// </summary>
+        public int CountKeptDisabled()
+        {
+            return GetRedeemList().Count(IsKeptDisabled);
+        }
+
+        /// <summary>
+        /// How many Twitch slots the active profile needs right now: its enabled redeems. Rewards kept disabled are left
+        /// out (<see cref="CountKeptDisabled"/>): they make room when it is needed.
+        /// </summary>
         public int CountPushedRedeems()
         {
             return GetRedeemList().Count(r => IsPushedToTwitch(r));
         }
 
         /// <summary>
-        /// How many Twitch slots the active profile would take if the world gained <paramref name="globalKey"/>
-        /// (e.g. after the next boss). Needs a loaded world: global keys only exist there.
+        /// How many Twitch slots the active profile would need if the world gained <paramref name="globalKey"/>
+        /// (e.g. after the next boss). Rewards kept disabled are left out, as in <see cref="CountPushedRedeems"/>. Needs a
+        /// loaded world: global keys only exist there.
         /// </summary>
         public int CountPushedRedeemsAfter(string globalKey)
         {
             return GetRedeemList().Count(r => IsPushedToTwitch(r, globalKey));
+        }
+
+        /// <summary>
+        /// Whether disabling <paramref name="redeem"/> can keep its reward on Twitch, disabled, instead of deleting it:
+        /// it has a reward there, and the enabled redeems, the rewards kept disabled, this one and the channel's other
+        /// rewards still fit under <see cref="TwitchRewardLimitHelper.MaxRewards"/> after the worst of the global keys
+        /// the world doesn't have yet. False when that can't be told (logged out, redeems off, the channel's other
+        /// rewards unknown, no world): the reward is then deleted as before, after the pending warning.
+        /// </summary>
+        public bool CanKeepDisabled(RedeemData redeem)
+        {
+            if (!IsLoggedIn || !m_enabled || !redeem.enabled || ZoneSystem.instance == null)
+                return false;
+
+            if (!m_rewardIds.ContainsKey(redeem.id ?? "") || !OtherChannelRewards.HasValue)
+                return false;
+
+            // This redeem no longer counts as enabled once it is disabled; it takes a slot as a kept one instead (the +1).
+            int worstEnabled = GetRedeemList().Count(r => r != redeem && IsPushedToTwitch(r));
+
+            foreach (KeyValuePair<string, string> key in GlobalKeyType.Labeled)
+            {
+                if (ZoneSystem.instance.GetGlobalKey(key.Key))
+                    continue;
+
+                worstEnabled = Math.Max(worstEnabled, GetRedeemList().Count(r => r != redeem && IsPushedToTwitch(r, key.Key)));
+            }
+
+            return worstEnabled + CountKeptDisabled() + 1 + OtherChannelRewards.Value <= TwitchRewardLimitHelper.MaxRewards;
+        }
+
+        /// <summary>
+        /// Keeps <paramref name="redeem"/>'s reward on Twitch, disabled, once it is disabled in the profile. Call it right
+        /// before disabling it, after <see cref="CanKeepDisabled"/> said yes; the next sync makes the change on Twitch.
+        /// </summary>
+        public void KeepDisabled(RedeemData redeem)
+        {
+            if (!string.IsNullOrEmpty(redeem.id))
+                m_keptDisabled[redeem.id] = DateTime.UtcNow;
+        }
+
+        /// <summary>
+        /// Stops keeping <paramref name="redeem"/>'s reward on Twitch: call it when the redeem is enabled again, or
+        /// disabled without <see cref="KeepDisabled"/>, so a mark from an earlier disable can't outlive the change until
+        /// the next sync gets to it.
+        /// </summary>
+        public void ForgetKeptDisabled(RedeemData redeem)
+        {
+            if (!string.IsNullOrEmpty(redeem.id))
+                m_keptDisabled.Remove(redeem.id);
         }
 
         /// <summary>
@@ -920,9 +1174,15 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                         // into it, and they were still on Twitch until now. A reward that could not be removed keeps its
                         // link, so a redemption on it is still matched to its redeem, also after a rename.
                         if (removed)
+                        {
                             m_rewardIds.Clear();
+                            m_keptDisabled.Clear();
+                        }
                         else
                             RemoveRewardLinks(request.DeletedRewardIds);
+
+                        foreach (string rewardId in request.DeletedRewardIds)
+                            m_redeemHistory.MarkRewardRemoved(rewardId);
 
                         request.Done.TrySetResult(removed);
                         continue;
@@ -958,29 +1218,90 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
             foreach (RedeemData redeem in redeems)
             {
-                if (!IsPushedToTwitch(redeem))
-                    continue;
+                if (IsPushedToTwitch(redeem))
+                    wanted.Add(BuildDesired(redeem, enabled: true));
+            }
 
-                wanted.Add(new TwitchRewardSync.Desired
+            // Kept disabled ones after the enabled ones: when two titles clash, the sync keeps the first. An entry that
+            // no longer applies (enabled again, gone from the profile, its reward no longer known) is dropped here.
+            List<string> keptIds = new List<string>(m_keptDisabled.Keys);
+
+            foreach (string redeemId in keptIds)
+            {
+                RedeemData redeem = redeems.Find(r => r.id == redeemId);
+
+                if (redeem == null || !IsKeptDisabled(redeem))
                 {
-                    RedeemId = redeem.id,
+                    m_keptDisabled.Remove(redeemId);
+                    continue;
+                }
 
-                    // The Twitch-facing (prefixed) title - RedeemData.title itself is stored
-                    // prefix-free, see RedeemManager.GetFullTitle.
-                    Title = RedeemManager.GetFullTitle(redeem),
-                    Prompt = redeem.description,
-                    Cost = ApplyDiscount(redeem.points),
-                    BackgroundColor = redeem.backgroundColor,
-                    UserInput = redeem.userInput,
-                    MaxPerStream = redeem.maxPerStream,
-                    MaxPerUserPerStream = redeem.maxPerUserPerStream,
-                    // Capped here too (not just in the wizard) so a hand-edited profile.yaml can't
-                    // send Twitch a cooldown it rejects.
-                    CooldownSeconds = CooldownHelper.ClampSeconds(redeem.cooldown),
-                });
+                wanted.Add(BuildDesired(redeem, enabled: false));
             }
 
             return wanted;
+        }
+
+        private static TwitchRewardSync.Desired BuildDesired(RedeemData redeem, bool enabled)
+        {
+            return new TwitchRewardSync.Desired
+            {
+                RedeemId = redeem.id,
+
+                // The Twitch-facing (prefixed) title - RedeemData.title itself is stored
+                // prefix-free, see RedeemManager.GetFullTitle.
+                Title = RedeemManager.GetFullTitle(redeem),
+                Prompt = redeem.description,
+                Cost = ApplyDiscount(redeem.points),
+                BackgroundColor = redeem.backgroundColor,
+                UserInput = redeem.userInput,
+                MaxPerStream = redeem.maxPerStream,
+                MaxPerUserPerStream = redeem.maxPerUserPerStream,
+                // Capped here too (not just in the wizard) so a hand-edited profile.yaml can't
+                // send Twitch a cooldown it rejects.
+                CooldownSeconds = CooldownHelper.ClampSeconds(redeem.cooldown),
+                Enabled = enabled,
+            };
+        }
+
+        // Takes kept disabled rewards out of wanted (so the sync deletes them) until everything fits under Twitch's limit:
+        // the ones with nothing waiting first, then the ones disabled longest ago. With the channel's other rewards
+        // unknown (others null) every kept one goes, the same rule as CanKeepDisabled: whether their slots are needed
+        // can't be told then. Their m_keptDisabled entries stay: a sync that stops before the delete (cancelled, or
+        // our rewards could not be read) leaves the reward on Twitch, and the next pass decides again. Once a finished
+        // sync has deleted it, its link is gone from m_rewardIds and BuildWanted drops the entry.
+        private void DropKeptDisabledOverLimit(List<TwitchRewardSync.Desired> wanted, int? others)
+        {
+            List<TwitchRewardSync.Desired> kept = wanted.FindAll(d => !d.Enabled);
+            int over = others.HasValue
+                ? wanted.Count + others.Value - TwitchRewardLimitHelper.MaxRewards
+                : kept.Count;
+
+            if (over <= 0 || kept.Count == 0)
+                return;
+
+            List<KeptDisabledRewardHelper.KeptReward> candidates = new List<KeptDisabledRewardHelper.KeptReward>();
+
+            foreach (TwitchRewardSync.Desired d in kept)
+            {
+                m_rewardIds.TryGetValue(d.RedeemId ?? "", out string rewardId);
+                m_keptDisabled.TryGetValue(d.RedeemId ?? "", out DateTime disabledAt);
+
+                candidates.Add(new KeptDisabledRewardHelper.KeptReward
+                {
+                    RedeemId = d.RedeemId,
+                    DisabledAt = disabledAt,
+                    HasPending = rewardId != null && m_redeemHistory.Exists(e => e.CustomRewardId == rewardId && e.Status == CustomRewardRedemptionState.Unfulfilled),
+                });
+            }
+
+            foreach (string redeemId in KeptDisabledRewardHelper.PickToDrop(candidates, over))
+            {
+                wanted.RemoveAll(d => !d.Enabled && d.RedeemId == redeemId);
+                Jotunn.Logger.LogWarning(others.HasValue
+                    ? $"[WBTI] A disabled redeem's reward is to be removed from Twitch to make room: {redeemId}."
+                    : $"[WBTI] A disabled redeem's reward is to be removed from Twitch, the channel's other rewards could not be read: {redeemId}.");
+            }
         }
 
         /// <summary>
@@ -1025,12 +1346,14 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         {
             int others = counts?.Others ?? 0;
 
-            int over = wanted.Count + others - TwitchRewardLimitHelper.MaxRewards;
+            // Only the enabled redeems count here: rewards kept disabled give up their slot when it is needed (below).
+            int enabledCount = wanted.Count(d => d.Enabled);
+            int over = enabledCount + others - TwitchRewardLimitHelper.MaxRewards;
 
             if (over > 0)
             {
-                Jotunn.Logger.LogWarning($"[WBTI] Redeems not pushed: {wanted.Count} redeems + {others} other Twitch rewards is over the limit of {TwitchRewardLimitHelper.MaxRewards}.");
-                string message = $"Redeems were not updated on Twitch: {wanted.Count} redeems plus {others} of your other rewards is over Twitch's limit of {TwitchRewardLimitHelper.MaxRewards}. " +
+                Jotunn.Logger.LogWarning($"[WBTI] Redeems not pushed: {enabledCount} redeems + {others} other Twitch rewards is over the limit of {TwitchRewardLimitHelper.MaxRewards}.");
+                string message = $"Redeems were not updated on Twitch: {enabledCount} redeems plus {others} of your other rewards is over Twitch's limit of {TwitchRewardLimitHelper.MaxRewards}. " +
                                  $"Free up {over} slot(s) on Twitch or disable {over} redeem(s), then press Retry in the Redeems tab.";
 
                 // The mod window is usually closed when this happens (e.g. a boss kill): SetPushBlocked puts the
@@ -1041,9 +1364,11 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
 
             SetPushBlocked(false);
+            DropKeptDisabledOverLimit(wanted, counts?.Others);
 
             TwitchRewardSync.Result result = await TwitchRewardSync.SyncAsync(
-                m_auth?.m_userInfo?.channelId, wanted, new Dictionary<string, string>(m_rewardIds), cancel, counts?.OwnRewards, LinkReward);
+                m_auth?.m_userInfo?.channelId, wanted, new Dictionary<string, string>(m_rewardIds), cancel, counts?.OwnRewards, LinkReward,
+                m_redeemHistory.MarkRewardRemoved);
 
             if (result.LookupFailed)
             {
@@ -1063,6 +1388,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 m_rewardIds[link.Key] = link.Value;
 
             Jotunn.Logger.LogWarning($"[WBTI] Twitch rewards updated: {result}.");
+
+            // Rewards the history hasn't read yet: the first sync of a login, rewards it took over from before (a crash),
+            // and new ones. Runs next to the worker: reading changes nothing on Twitch.
+            _ = ReadQueueAsync(new List<string>(m_rewardIds.Values));
 
             if (result.Failed > 0)
                 ToastNotifications.Show($"Twitch rejected {result.Failed} change(s) to your redeems - check the log.", ToastType.Error);

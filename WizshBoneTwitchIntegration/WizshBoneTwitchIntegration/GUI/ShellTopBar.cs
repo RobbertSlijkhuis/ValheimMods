@@ -181,7 +181,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 {
                     m_confirmDialog.Show(
                         title:       "Logout",
-                        description: "Auto-resolve is off. Pending redeems won't be refunded automatically. Log out anyway?",
+                        description: "Pending redeems can no longer be completed or refunded. Log out anyway?",
                         onConfirm:   () =>
                         {
                             m_auth.Logout();

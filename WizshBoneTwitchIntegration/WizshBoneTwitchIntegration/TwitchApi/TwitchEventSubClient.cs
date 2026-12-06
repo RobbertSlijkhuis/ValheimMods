@@ -25,6 +25,11 @@ namespace WizshBoneTwitchIntegration.TwitchApi
     {
         private const string RedemptionType = "channel.channel_points_custom_reward_redemption.add";
 
+        // A redemption's status changed (completed or refunded), by us, on twitch.tv or anywhere else: keeps the redeem
+        // history the same as Twitch's queue.
+        private const string StatusChangeType = "channel.channel_points_custom_reward_redemption.update";
+        private static readonly string[] SubscriptionTypes = { RedemptionType, StatusChangeType };
+
         // Twitch sends a keepalive at least this often when nothing else happens; a little longer than that of
         // silence means the connection is dead. The same value is asked for in the URL, and a reconnect_url that
         // Twitch supplies carries it along.
@@ -39,6 +44,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         private const int SeenRedemptionsMax = 1000;
 
         private readonly Queue<CustomRewardEvent> m_events = new Queue<CustomRewardEvent>();
+        private readonly Queue<CustomRewardEvent> m_statusChanges = new Queue<CustomRewardEvent>();
         private readonly HashSet<string> m_seenRedemptions = new HashSet<string>();
         private readonly Queue<string> m_seenRedemptionOrder = new Queue<string>();
         private readonly Queue<string> m_seenMessages = new Queue<string>();
@@ -99,6 +105,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             m_reconnectAt = 0f;
             m_reconnectDelay = ReconnectMinDelay;
             m_events.Clear();
+            m_statusChanges.Clear();
             m_seenRedemptions.Clear();
             m_seenRedemptionOrder.Clear();
             Session++;
@@ -121,6 +128,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             m_pending = null;
             m_reconnectAt = 0f;
             m_events.Clear();
+            m_statusChanges.Clear();
         }
 
         /// <summary>The next redemption that arrived, if any.</summary>
@@ -133,6 +141,22 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             }
 
             redemption = m_events.Dequeue();
+            return true;
+        }
+
+        /// <summary>
+        /// The next status change that arrived, if any: the redemption as Twitch sent it, with its new status (fulfilled
+        /// or canceled).
+        /// </summary>
+        public bool TryDequeueStatusChange(out CustomRewardEvent redemption)
+        {
+            if (m_statusChanges.Count == 0)
+            {
+                redemption = null;
+                return false;
+            }
+
+            redemption = m_statusChanges.Dequeue();
             return true;
         }
 
@@ -247,8 +271,16 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                     break;
 
                 case "notification":
-                    if ((string)json["payload"]?["subscription"]?["type"] == RedemptionType && json["payload"]?["event"] is JToken redemption)
-                        Enqueue(CustomRewardEventParser.FromJson(redemption));
+                    string subscriptionType = (string)json["payload"]?["subscription"]?["type"];
+
+                    if (json["payload"]?["event"] is JToken redemption)
+                    {
+                        if (subscriptionType == RedemptionType)
+                            Enqueue(CustomRewardEventParser.FromJson(redemption));
+                        else if (subscriptionType == StatusChangeType)
+                            m_statusChanges.Enqueue(CustomRewardEventParser.FromJson(redemption));
+                    }
+
                     break;
 
                 case "revocation":
@@ -338,29 +370,34 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         {
             try
             {
-                JObject body = new JObject
+                // Both are needed: without the status changes the redeem history would drift from Twitch's queue, so a
+                // connection that only got one of them is treated like one that got none.
+                foreach (string type in SubscriptionTypes)
                 {
-                    ["type"] = RedemptionType,
-                    ["version"] = "1",
-                    ["condition"] = new JObject { ["broadcaster_user_id"] = m_broadcasterId },
-                    ["transport"] = new JObject { ["method"] = "websocket", ["session_id"] = sessionId }
-                };
+                    JObject body = new JObject
+                    {
+                        ["type"] = type,
+                        ["version"] = "1",
+                        ["condition"] = new JObject { ["broadcaster_user_id"] = m_broadcasterId },
+                        ["transport"] = new JObject { ["method"] = "websocket", ["session_id"] = sessionId }
+                    };
 
-                TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Post, "eventsub/subscriptions", null, body.ToString(Formatting.None));
+                    TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Post, "eventsub/subscriptions", null, body.ToString(Formatting.None));
 
-                // Stopped while the request was out.
-                if (!m_running)
-                    return;
+                    // Stopped while the request was out.
+                    if (!m_running)
+                        return;
 
-                if (!response.IsSuccess)
-                {
-                    // A login Twitch refuses stays refused: retrying every minute would only hide that nothing arrives.
-                    if (DependsOn(connection) && (response.Status == 401 || response.Status == 403))
-                        StopWithReason($"Twitch refused the redemption subscription for this login ({response.Status}).");
-                    else
-                        SubscribeFailed(connection, $"Twitch refused the subscription: {response}");
+                    if (!response.IsSuccess)
+                    {
+                        // A login Twitch refuses stays refused: retrying every minute would only hide that nothing arrives.
+                        if (DependsOn(connection) && (response.Status == 401 || response.Status == 403))
+                            StopWithReason($"Twitch refused the redemption subscription for this login ({response.Status}).");
+                        else
+                            SubscribeFailed(connection, $"Twitch refused the subscription to {type}: {response}");
 
-                    return;
+                        return;
+                    }
                 }
 
                 // Handed over to a new connection while the request was out: Twitch moved the subscription along with

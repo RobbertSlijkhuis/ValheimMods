@@ -41,6 +41,12 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             public int MaxPerStream;
             public int MaxPerUserPerStream;
             public int CooldownSeconds;
+
+            /// <summary>
+            /// False for a disabled redeem whose reward is kept on Twitch, disabled, so redemptions waiting on it can
+            /// still be completed or refunded. Such a reward is only kept: when it is not on Twitch, it is not created.
+            /// </summary>
+            public bool Enabled = true;
         }
 
         public class Result
@@ -73,7 +79,8 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         /// <param name="knownRewards">Our rewards as just read from Twitch, to save reading them again; null reads them here.</param>
         /// <param name="onLinked">Called with a redeem id and its reward id as soon as the reward is matched or created, so
         /// a redemption made while the rest is still being sent is recognised. The same links end up in the result.</param>
-        public static async Task<Result> SyncAsync(string broadcasterId, IList<Desired> wanted, IDictionary<string, string> rewardIds, CancellationToken cancel, List<HelixReward> knownRewards = null, Action<string, string> onLinked = null)
+        /// <param name="onDeleted">Called with the id of each reward this sync deleted, as soon as Twitch confirmed it.</param>
+        public static async Task<Result> SyncAsync(string broadcasterId, IList<Desired> wanted, IDictionary<string, string> rewardIds, CancellationToken cancel, List<HelixReward> knownRewards = null, Action<string, string> onLinked = null, Action<string> onDeleted = null)
         {
             Result result = new Result();
             List<HelixReward> existing = knownRewards ?? await ListAsync(broadcasterId, onlyOwn: true);
@@ -112,6 +119,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 {
                     held.Remove(reward.title ?? "");
                     result.Deleted++;
+                    onDeleted?.Invoke(reward.id);
                 }
                 else
                     result.Failed++;
@@ -136,6 +144,10 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             foreach (Desired d in desired)
             {
                 if (matches.ContainsKey(d))
+                    continue;
+
+                // A disabled reward is only kept, never created: it exists for the redemptions already waiting on it.
+                if (!d.Enabled)
                     continue;
 
                 if (cancel.IsCancellationRequested)
@@ -377,6 +389,41 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             }
         }
 
+        /// <summary>
+        /// Whether the reward was created by this app (only those can have their redemptions completed or refunded by
+        /// us). null when Twitch could not be asked. Call it on the main thread.
+        /// </summary>
+        public static async Task<bool?> IsOwnRewardAsync(string broadcasterId, string rewardId)
+        {
+            if (string.IsNullOrEmpty(broadcasterId) || string.IsNullOrEmpty(rewardId))
+                return null;
+
+            string query = $"broadcaster_id={Uri.EscapeDataString(broadcasterId)}&id={Uri.EscapeDataString(rewardId)}&only_manageable_rewards=true";
+            TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Get, RewardsPath, query);
+
+            // 404: the reward was not found among the ones this app manages, or it is gone. Either way nothing of ours can
+            // be done with its redemptions any more (a deleted reward's waiting ones are marked FULFILLED by Twitch).
+            if (response.Status == 404)
+                return false;
+
+            if (!response.IsSuccess)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not check whether a Twitch reward is ours: {response}");
+                return null;
+            }
+
+            try
+            {
+                HelixReward[] rewards = JsonConvert.DeserializeObject<HelixRewardList>(response.Body)?.data;
+                return rewards != null && Array.Exists(rewards, r => r.id == rewardId);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not check whether a Twitch reward is ours: {e.Message}");
+                return null;
+            }
+        }
+
         private static async Task<TwitchHelixClient.Response> DeleteAsync(string broadcasterId, HelixReward reward, string token = null)
         {
             TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(
@@ -420,6 +467,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                     MaxPerStream = Math.Max(0, source.MaxPerStream),
                     MaxPerUserPerStream = Math.Max(0, source.MaxPerUserPerStream),
                     CooldownSeconds = Math.Max(0, source.CooldownSeconds),
+                    Enabled = source.Enabled,
                 });
             }
 
@@ -482,7 +530,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             if (reward.title != d.Title
                 || (reward.prompt ?? "") != (d.Prompt ?? "")
                 || reward.cost != d.Cost
-                || !reward.is_enabled
+                || reward.is_enabled != d.Enabled
                 || reward.is_user_input_required != d.UserInput)
                 return true;
 
@@ -519,7 +567,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
 
             body["cost"] = d.Cost;
             body["prompt"] = d.Prompt ?? "";
-            body["is_enabled"] = true;
+            body["is_enabled"] = d.Enabled;
             body["is_user_input_required"] = d.UserInput;
             body["is_max_per_stream_enabled"] = d.MaxPerStream > 0;
             body["max_per_stream"] = Math.Max(1, d.MaxPerStream);

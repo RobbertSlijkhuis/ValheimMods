@@ -2,9 +2,10 @@ namespace WizshBoneTwitchIntegration.TwitchApi.Models
 {
     /// <summary>
     /// One redemption of a channel point reward, as the redeem code works with it. Built from an EventSub notification
-    /// (TwitchEventSubClient), from the Helix redemption list (the catch-up after a lost connection) or locally for
-    /// a test redeem (TestRedeemEventHelper). Compared by reference: the same instance goes through the history
-    /// and the bulk queue, and carries the local state at the bottom.
+    /// (TwitchEventSubClient), from the Helix redemption list (the queue read and the catch-up after a lost connection)
+    /// or locally for a test redeem (TestRedeemEventHelper). Compared by reference: the redeem history keeps one instance
+    /// per redemption id (RedeemHistory.AddOrGet), which goes through the redeem code and the bulk queue and carries
+    /// the local state at the bottom.
     /// </summary>
     public class CustomRewardEvent
     {
@@ -42,12 +43,6 @@ namespace WizshBoneTwitchIntegration.TwitchApi.Models
 
         /// <summary>Twitch did not accept the last complete or refund, so the redemption is still waiting.</summary>
         public bool ResolveFailed;
-
-        /// <summary>
-        /// Twitch no longer had this redemption waiting when we completed or refunded it, so it is not known whether the
-        /// viewer got the points back; the status then only says what we asked for.
-        /// </summary>
-        public bool ClosedElsewhere;
 
         /// <summary>
         /// Why the redeem was rejected, in words for the viewer ("the streamer is inside a Twitch safe zone!"). Set before

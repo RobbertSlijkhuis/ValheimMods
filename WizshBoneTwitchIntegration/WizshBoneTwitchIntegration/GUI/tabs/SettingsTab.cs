@@ -122,8 +122,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             BuildCreaturesSection();
             BuildIndestructibleSection();
             BuildSafezonesSection();
-            BuildHudSection();
             BuildDeathsSection();
+            BuildHudSection();
 
             ScrollableList.SetContentHeight(m_scrollContent, Mathf.Abs(m_cursorY));
         }

@@ -22,7 +22,8 @@ namespace WizshBoneTwitchIntegration.Gui
     /// show in its place (<see cref="Tabs.HomeTab"/>'s own overview grid) - the exact same shape as
     /// <see cref="RedeemWizard.OnFinished"/>.
     ///
-    /// Data/pagination/bulk-resolve logic: <see cref="TwitchCustomRewards.m_redeemHistory"/> and
+    /// Data/pagination/bulk-resolve logic: <see cref="TwitchCustomRewards.m_redeemHistory"/> (Twitch's queue for our
+    /// rewards, plus what was resolved this login; see <see cref="RedeemHistory"/>) and
     /// <see cref="BulkRedeemResolveHelper"/> as backend, 30 per page, newest first, shown in the
     /// mockup's 4-column (Viewer/Redeem/Cost/Actions) grid built with
     /// <see cref="ScrollableList"/>/<see cref="ListRow"/>.
@@ -47,6 +48,11 @@ namespace WizshBoneTwitchIntegration.Gui
 
         private string m_searchText = "";
         private int m_currentPage = 0;
+
+        // The history and its RedeemHistory.Version the rows were last built from. The instance is kept too: a new world
+        // has a new history whose version can happen to match.
+        private RedeemHistory m_builtHistory;
+        private int m_builtVersion;
 
         /// <summary>
         /// Fired when the user clicks "Back" - the owning tab is responsible for showing whatever
@@ -120,7 +126,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
             GuiHelper.CreateTitle("Redeem History", m_root, new Vector2(LeftEdgeX + TitleWidth / 2f, TitleY), width: TitleWidth);
             GuiHelper.CreateTabDescription(
-                "Redeems triggered this session. Complete a redeem to mark it fulfilled on Twitch, or refund it to give the viewer their points back.",
+                "Redeems waiting on Twitch, and the ones completed or refunded this session. Complete a redeem to mark it fulfilled on Twitch, or refund it to give the viewer their points back.",
                 m_root, new Vector2(0f, DescriptionY), width: ContentWidth - 2f * ContentMargin);
 
             m_pendingCountText = GUIManager.Instance.CreateText(
@@ -169,6 +175,27 @@ namespace WizshBoneTwitchIntegration.Gui
             m_currentPage = 0;
             m_root.SetActive(true);
             RefreshPage();
+        }
+
+        /// <summary>
+        /// Rebuilds the rows when the history changed since they were built: a redemption came in, was completed or
+        /// refunded (here, on twitch.tv or by a removed reward), or a queue read added the waiting ones. Called every
+        /// frame while Home is the active tab (<see cref="Tabs.HomeTab.SyncLiveState"/>); does nothing while the section
+        /// is hidden. Waits while Complete All / Refund All runs: that changes an entry several times a second, and
+        /// <see cref="OnBulkResolveFinished"/> rebuilds once when it is done.
+        /// </summary>
+        public void RefreshIfChanged()
+        {
+            if (!IsVisible)
+                return;
+
+            TwitchCustomRewards customRewards = GetCustomRewards();
+
+            if (customRewards == null || customRewards.m_bulkResolveHelper.IsRunning)
+                return;
+
+            if (customRewards.m_redeemHistory != m_builtHistory || customRewards.m_redeemHistory.Version != m_builtVersion)
+                RefreshPage();
         }
 
         private void GoBack()
@@ -231,6 +258,9 @@ namespace WizshBoneTwitchIntegration.Gui
             TwitchCustomRewards customRewards = GetCustomRewards();
             List<CustomRewardEvent> filtered = GetFilteredHistory(customRewards);
 
+            m_builtHistory = customRewards?.m_redeemHistory;
+            m_builtVersion = m_builtHistory?.Version ?? 0;
+
             int totalPages = Mathf.Max(1, Mathf.CeilToInt((float)filtered.Count / PageSize));
             m_currentPage = Mathf.Clamp(m_currentPage, 0, totalPages - 1);
 
@@ -262,7 +292,7 @@ namespace WizshBoneTwitchIntegration.Gui
             if (filtered.Count == 0)
             {
                 GUIManager.Instance.CreateText(
-                    text: "No redeems yet this session!",
+                    text: "No redeems waiting",
                     parent: m_listContainer.transform,
                     anchorMin: new Vector2(0.5f, 1f),
                     anchorMax: new Vector2(0.5f, 1f),
@@ -295,7 +325,6 @@ namespace WizshBoneTwitchIntegration.Gui
 
         private void BuildRow(TwitchCustomRewards customRewards, CustomRewardEvent entry, float yOffset, int rowIndex)
         {
-            bool isTestRedeem = TestRedeemEventHelper.IsTestRedeem(entry);
             bool isResolved = entry.Status == CustomRewardRedemptionState.Fulfilled
                 || entry.Status == CustomRewardRedemptionState.Canceled;
 
@@ -313,20 +342,12 @@ namespace WizshBoneTwitchIntegration.Gui
             CreateRowText(row, GetDisplayTitle(entry), ColRedeemX, ColRedeemW, textColor, bold: false);
             CreateRowText(row, $"{entry.CustomRewardCost} pts", ColCostX, ColCostW, textColor, bold: false);
 
-            // Checked before isTestRedeem: a resolved test redeem (e.g. RedeemsTab's "Trigger" button,
-            // or any redeem auto-resolved while ProfileSettingsHelper.Current.autoResolveRedeems is
-            // on - see TwitchCustomRewards.HandleRedeem, which flips Status regardless of test-ness)
-            // should still show "Completed"/"Refunded" - only the buttons below are test-redeem-only
-            // skipped, since there's no real Twitch API call to make for a fake redemption.
             if (isResolved)
             {
                 string statusLabel = entry.Status == CustomRewardRedemptionState.Fulfilled ? "Completed" : "Refunded";
                 CreateRowText(row, statusLabel, ColActionsX, ColActionsW, textColor, bold: true, alignment: TextAnchor.MiddleRight);
                 return;
             }
-
-            if (isTestRedeem)
-                return;
 
             CustomRewardEvent captured = entry;
             ListRow.CreateActionButton(row, "Complete", BtnCompleteX, ActionBtnWidth, ListRow.ItemHeight, CompleteBtnColor, () => OnComplete(captured)).SetActive(true);
@@ -552,10 +573,12 @@ namespace WizshBoneTwitchIntegration.Gui
             if (customRewards == null)
                 return new List<CustomRewardEvent>();
 
-            if (string.IsNullOrEmpty(m_searchText))
-                return new List<CustomRewardEvent>(customRewards.m_redeemHistory);
+            List<CustomRewardEvent> all = new List<CustomRewardEvent>(customRewards.m_redeemHistory.Entries);
 
-            return customRewards.m_redeemHistory.FindAll(entry =>
+            if (string.IsNullOrEmpty(m_searchText))
+                return all;
+
+            return all.FindAll(entry =>
                 entry.RedeemerName.IndexOf(m_searchText, StringComparison.OrdinalIgnoreCase) >= 0
                 || GetDisplayTitle(entry).IndexOf(m_searchText, StringComparison.OrdinalIgnoreCase) >= 0);
         }

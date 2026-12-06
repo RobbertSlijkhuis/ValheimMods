@@ -33,6 +33,13 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private readonly RedeemHistorySection m_historySection = new RedeemHistorySection();
 
+        // The Redemption log card's "N redeems in history" text, and the history and RedeemHistory.Version it shows.
+        // SyncLiveState updates the text when the history changes (it also fills from Twitch). The instance is kept too:
+        // a new world has a new history whose version can happen to match.
+        private Text m_historyCountText;
+        private RedeemHistory m_countedHistory;
+        private int m_countedVersion;
+
         private readonly ConfirmDialog m_confirmDialog = new ConfirmDialog();
 
         /// <summary>
@@ -142,6 +149,14 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             if (customRewards.m_enabled != m_builtRedeemsEnabled || chatting.m_enabled != m_builtChattingEnabled)
                 Rebuild();
+
+            // The history changes from Twitch too (new redemptions, completes and refunds on twitch.tv), not only from its
+            // own buttons.
+            m_historySection.RefreshIfChanged();
+
+            RedeemHistory history = customRewards.m_redeemHistory;
+            if (m_historyCountText != null && (history != m_countedHistory || history.Version != m_countedVersion))
+                UpdateHistoryCount(history);
         }
 
         private void Rebuild()
@@ -236,7 +251,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             {
                 m_confirmDialog.Show(
                     title: "Disable Redeems",
-                    description: "Auto-resolve is off. Pending redeems won't be refunded automatically. Are you sure?",
+                    description: "Pending redeems can no longer be completed or refunded. Are you sure?",
                     onConfirm: () => { auth.ToggleRedeems(); Refresh(); },
                     confirmText: "Disable",
                     cancelText: "Open history",
@@ -411,7 +426,15 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             GuiHelper.CreateCardTitle(card, "Redemption log", CardWidth - 24f);
             GuiHelper.CreateCardButton(card, "View history", CardWidth, ShowHistory);
-            GuiHelper.CreateCardDescription(card, $"{customRewards.m_redeemHistory.Count} redeems in history", CardWidth - 24f);
+            m_historyCountText = GuiHelper.CreateCardDescription(card, "", CardWidth - 24f);
+            UpdateHistoryCount(customRewards.m_redeemHistory);
+        }
+
+        private void UpdateHistoryCount(RedeemHistory history)
+        {
+            m_countedHistory = history;
+            m_countedVersion = history.Version;
+            m_historyCountText.text = $"{history.Count} redeems in history";
         }
 
         /// <summary>

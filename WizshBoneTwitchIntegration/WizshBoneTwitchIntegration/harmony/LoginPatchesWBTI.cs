@@ -74,7 +74,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                         WizshBoneGUI gui = Game.instance.gameObject.GetComponent<WizshBoneGUI>();
                         gui?.ShowExitConfirm(
                             title:       "Log Out",
-                            description: "Auto-resolve is off. Pending redeems won't be refunded automatically. Log out anyway?",
+                            description: "Pending redeems can no longer be completed or refunded. Log out anyway?",
                             onConfirm:   () =>
                             {
                                 ExtraConfigHelper.WriteBannedUsersToFile(auth.m_customRewards.m_bannedUsers);
@@ -122,7 +122,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                         WizshBoneGUI gui = Game.instance.gameObject.GetComponent<WizshBoneGUI>();
                         gui?.ShowExitConfirm(
                             title:       "Quit Game",
-                            description: "Auto-resolve is off. Pending redeems won't be refunded automatically. Quit anyway?",
+                            description: "Pending redeems can no longer be completed or refunded. Quit anyway?",
                             onConfirm:   () =>
                             {
                                 ExtraConfigHelper.WriteBannedUsersToFile(auth.m_customRewards.m_bannedUsers);

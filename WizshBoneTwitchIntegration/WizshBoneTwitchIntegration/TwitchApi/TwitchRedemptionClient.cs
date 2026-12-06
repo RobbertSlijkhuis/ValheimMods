@@ -31,12 +31,13 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         }
 
         /// <summary>
-        /// The redemptions of the reward that are still unfulfilled and were made since <paramref name="sinceUtc"/>
-        /// (and some older ones: whole pages are returned), newest first. null when Twitch could not be asked, its
-        /// answer could not be read, or there are so many waiting that the page limit was hit before reaching
-        /// <paramref name="sinceUtc"/>, so the list would be incomplete.
+        /// The redemptions of the reward that are still unfulfilled, newest first. With <paramref name="sinceUtc"/> the
+        /// reading stops once it has reached redemptions made before that time (whole pages are returned, so some older
+        /// ones come along); without it, every waiting redemption is read. null when Twitch could not be asked, its
+        /// answer could not be read, or there are so many waiting that the page limit was hit first, so the list would
+        /// be incomplete.
         /// </summary>
-        public static async Task<List<CustomRewardEvent>> ListUnfulfilledAsync(string broadcasterId, string rewardId, DateTime sinceUtc)
+        public static async Task<List<CustomRewardEvent>> ListUnfulfilledAsync(string broadcasterId, string rewardId, DateTime? sinceUtc = null)
         {
             List<CustomRewardEvent> found = new List<CustomRewardEvent>();
             string cursor = null;
@@ -69,7 +70,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                             CustomRewardEvent redemption = CustomRewardEventParser.FromJson(item);
                             found.Add(redemption);
 
-                            if (CustomRewardEventParser.TryParseRedeemedAt(redemption.RedeemedAt, out DateTime madeAt) && madeAt < sinceUtc)
+                            if (sinceUtc.HasValue && CustomRewardEventParser.TryParseRedeemedAt(redemption.RedeemedAt, out DateTime madeAt) && madeAt < sinceUtc.Value)
                                 reachedOlder = true;
                         }
                     }
@@ -87,6 +88,59 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Could not read the pending redemptions of a reward: {e.Message}");
                 return null;
+            }
+        }
+
+        /// <summary>What <see cref="GetAsync"/> found out about one redemption.</summary>
+        public enum LookupResult
+        {
+            /// <summary>Twitch has the redemption; its status is in the out parameter.</summary>
+            Found,
+
+            /// <summary>The reward is gone. Deleting a reward marks its waiting redemptions FULFILLED (Twitch's docs).</summary>
+            RewardGone,
+
+            /// <summary>Twitch could not be asked, or the answer did not have the redemption.</summary>
+            Failed,
+        }
+
+        /// <summary>
+        /// Asks Twitch where one redemption stands now. Used after a complete or refund was answered with 404, which
+        /// Twitch gives both for a redemption that is not waiting anymore and for a reward that is gone.
+        /// </summary>
+        public static async Task<LookupResult> GetAsync(string broadcasterId, string rewardId, string redemptionId, Action<CustomRewardRedemptionState> onFound)
+        {
+            try
+            {
+                string query = $"broadcaster_id={Uri.EscapeDataString(broadcasterId)}"
+                    + $"&reward_id={Uri.EscapeDataString(rewardId)}&id={Uri.EscapeDataString(redemptionId)}";
+
+                TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Get, RedemptionsPath, query);
+
+                if (response.Status == 404)
+                    return LookupResult.RewardGone;
+
+                if (!response.IsSuccess)
+                {
+                    Jotunn.Logger.LogWarning($"[WBTI] Could not look up a redemption: {response}");
+                    return LookupResult.Failed;
+                }
+
+                JObject json = CustomRewardEventParser.ParseObject(response.Body);
+
+                if (json["data"] is JArray data && data.Count > 0)
+                {
+                    onFound(CustomRewardEventParser.FromJson(data[0]).Status);
+                    return LookupResult.Found;
+                }
+
+                Jotunn.Logger.LogWarning("[WBTI] Twitch's answer to a redemption lookup did not have the redemption.");
+                return LookupResult.Failed;
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not look up a redemption: {e.Message}");
+                return LookupResult.Failed;
             }
         }
     }

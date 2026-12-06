@@ -288,6 +288,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             string oursLine = $"This mod (enabled): {Emphasis.Of(ours.ToString())}";
 
+            // Disabled redeems whose reward stays on Twitch, hidden, for its pending redeems. Not in the figures below:
+            // a sync removes them first when a slot is needed.
+            int hidden = customRewards.CountKeptDisabled();
+            if (hidden > 0)
+                oursLine += $"\nHidden on Twitch: {Emphasis.Of(hidden.ToString())} (removed first when slots are needed)";
+
             string blockedLine = customRewards.PushBlockedByLimit
                 ? "\nThe last update to Twitch was skipped because it was over the limit. Press Retry once you've freed up slots."
                 : "";
@@ -726,13 +732,28 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             string fullTitle = RedeemManager.GetFullTitle(redeem);
 
             bool willDisable = redeem.enabled;
+
+            // Room on Twitch: the reward stays there, disabled, so the redeems waiting on it can still be completed or
+            // refunded from the history. No warning needed.
+            if (willDisable && customRewards.CanKeepDisabled(redeem))
+            {
+                customRewards.KeepDisabled(redeem);
+                RedeemManager.SetEnabled(redeem, false, out string keepError);
+                ToastNotifications.Show(keepError ?? $"'{fullTitle}' disabled. Its reward stays hidden on Twitch, so redeems still waiting on it can be completed or refunded.",
+                    keepError != null ? ToastType.Error : ToastType.Success);
+                RefreshList();
+                return;
+            }
+
+            // No room: the reward is removed from Twitch, which completes the redeems waiting on it.
             if (willDisable && customRewards.HasUnresolvedRedeemsFor(redeem))
             {
                 m_confirmDialog.Show(
                     title:       "Disable Redeem",
-                    description: $"Auto-resolve is off. Pending '{fullTitle}' redeems won't be refunded automatically. Are you sure?",
+                    description: $"Pending '{fullTitle}' redeems can no longer be completed or refunded. Are you sure?",
                     onConfirm:   () =>
                     {
+                        customRewards.ForgetKeptDisabled(redeem);
                         RedeemManager.SetEnabled(redeem, false, out string disableError);
                         ToastNotifications.Show(disableError ?? $"'{fullTitle}' disabled.", disableError != null ? ToastType.Error : ToastType.Success);
                         RefreshList();
@@ -743,6 +764,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 return;
             }
 
+            // Enabling, or disabling with the reward removed: no earlier mark to keep it hidden on Twitch may stay behind.
+            customRewards.ForgetKeptDisabled(redeem);
             RedeemManager.SetEnabled(redeem, !redeem.enabled, out string error);
             ToastNotifications.Show(error ?? $"'{fullTitle}' {(redeem.enabled ? "enabled" : "disabled")}.", error != null ? ToastType.Error : ToastType.Success);
             RefreshList();
@@ -815,15 +838,33 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             string fullTitle = RedeemManager.GetFullTitle(redeem);
 
+            void Delete()
+            {
+                bool deleted = RedeemManager.DeleteRedeem(redeem, out string error);
+                ToastNotifications.Show(deleted ? $"'{fullTitle}' removed." : error, deleted ? ToastType.Success : ToastType.Error);
+                RefreshList();
+            }
+
+            // Deleting the redeem removes its reward from Twitch, which marks its waiting redemptions completed: they can
+            // no longer be refunded. Same warning as disabling (OnToggleRedeem).
+            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
+
+            if (customRewards != null && customRewards.HasUnresolvedRedeemsFor(redeem))
+            {
+                m_confirmDialog.Show(
+                    title:       "Delete Redeem",
+                    description: $"Pending '{fullTitle}' redeems can no longer be completed or refunded. Delete it anyway?\nThis cannot be undone.",
+                    onConfirm:   Delete,
+                    confirmText: "Delete",
+                    cancelText:  "Open history",
+                    onCancel:    () => OnOpenHistoryRequested?.Invoke());
+                return;
+            }
+
             m_confirmDialog.Show(
                 title:       "Delete Redeem",
                 description: $"Are you sure you want to delete '{fullTitle}'?\nThis cannot be undone.",
-                onConfirm:   () =>
-                {
-                    bool deleted = RedeemManager.DeleteRedeem(redeem, out string error);
-                    ToastNotifications.Show(deleted ? $"'{fullTitle}' removed." : error, deleted ? ToastType.Success : ToastType.Error);
-                    RefreshList();
-                },
+                onConfirm:   Delete,
                 confirmText: "Delete");
         }
     }

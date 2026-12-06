@@ -436,6 +436,7 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new TestProfilesCommand());
             CommandManager.Instance.AddConsoleCommand(new TestRedeemsCommand());
             CommandManager.Instance.AddConsoleCommand(new TestSettingsCommand());
+            CommandManager.Instance.AddConsoleCommand(new TestHistoryCommand());
         }
 
         // A prefab missing from the bundle (e.g. the bundle wasn't rebuilt alongside the plugin) would

@@ -6,7 +6,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 {
     // Builds the CustomRewardEvent for a locally triggered ("test") redeem. Every string is set
     // (to "" unless something meaningful applies), like the ones built from Twitch's JSON.
-    // RedemptionId = Guid.Empty is also what marks an event as a test redeem in the history.
+    // RedemptionId = Guid.Empty is also what marks an event as a test redeem, which stays out of the redeem history.
     internal static class TestRedeemEventHelper
     {
         /// <summary>Whether the event came from <see cref="Create"/>: it exists only in the game, not on Twitch.</summary>
