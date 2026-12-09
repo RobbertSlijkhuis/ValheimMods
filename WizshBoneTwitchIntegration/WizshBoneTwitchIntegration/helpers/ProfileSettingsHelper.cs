@@ -38,6 +38,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 Current = data.settings;
             }
+            // MIGRATION(1.0.0): settings.yaml into profile.yaml.
             else if (File.Exists(ProfileManager.GetActiveSettingsPath()))
             {
                 // Pre-merge profile: settings still live in a standalone settings.yaml (this

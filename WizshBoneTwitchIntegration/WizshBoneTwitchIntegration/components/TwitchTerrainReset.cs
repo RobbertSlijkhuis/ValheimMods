@@ -37,6 +37,7 @@ namespace WizshBoneTwitchIntegration.Components
         private TerrainOp.Settings m_editSettings;
         private List<Vector3> m_editStamps;
 
+        // MIGRATION(1.0.3): 1.0.2 terrain edits.
         // An edit from 1.0.2, not converted yet: its reset time worked out from the old text on this game's clock.
         private bool m_isOld;
         private long m_oldResetAtMs;
@@ -53,6 +54,7 @@ namespace WizshBoneTwitchIntegration.Components
         // The edit itself (TerrainEditHelper's own format: settings and stamps).
         private static readonly int s_editDataHash = "WBTI_TerrainEdit_Data".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 terrain edits.
         // Saved by 1.0.2 (and the builds before this one) as the spawner's PC clock text. Only read, to convert those edits.
         private const string KeyStarted  = "TerrainReset_Started_WBTI";
 
@@ -98,6 +100,7 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
                 }
 
+                // MIGRATION(1.0.3): 1.0.2 terrain edits, from here to the end of the try block.
                 string started = zdo.GetString(KeyStarted, "");
 
                 if (started == "")
@@ -155,6 +158,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // MIGRATION(1.0.3): 1.0.2 terrain edits.
         // The old start is the spawner's PC clock: the time left is worked out on this game's clock, between 0 and the
         // full duration. Text this game can't read (another date format) gives the full duration.
         private static long OldResetAtMs(string started, float duration)
@@ -171,7 +175,7 @@ namespace WizshBoneTwitchIntegration.Components
         private long ResetAtMs()
         {
             long resetAt = m_netView != null && m_netView.IsValid() ? m_netView.GetZDO().GetLong(KeyResetAt, 0L) : 0L;
-            return resetAt == 0L && m_isOld ? m_oldResetAtMs : resetAt;
+            return resetAt == 0L && m_isOld ? m_oldResetAtMs : resetAt; // MIGRATION(1.0.3): 1.0.2 terrain edits, the m_isOld part.
         }
 
         // Debug-mode visuals (client-local): the area that will be reset. The marker has no
@@ -212,6 +216,7 @@ namespace WizshBoneTwitchIntegration.Components
                 ZDO zdo = m_netView.GetZDO();
                 bool isOwner = m_netView.IsOwner();
 
+                // MIGRATION(1.0.3): 1.0.2 terrain edits.
                 // An old edit is converted by its owner; until then other games only show its countdown, worked out on
                 // their own PC clock, and don't reset by it. An old edit has no edit to apply.
                 if (m_isOld && zdo.GetLong(KeyResetAt, 0L) == 0L)

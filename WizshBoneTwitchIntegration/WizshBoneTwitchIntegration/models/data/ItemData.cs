@@ -12,6 +12,7 @@ namespace WizshBoneTwitchIntegration.Models
         public int amount = 1;
         public int quality = 1;
 
+        // MIGRATION(1.0.2): profile step 2.
         // Read-only legacy key: "amount" used to be called "stackSize". It is only ever deserialized
         // (null is never written back) so ProfileMigrationHelper can carry it over to amount.
         public int? stackSize;

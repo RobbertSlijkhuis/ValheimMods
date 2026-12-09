@@ -135,9 +135,10 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// </summary>
         public static int GetTotalDeaths(LeaderboardFile file)
         {
-            return file.streamerDeaths ?? CreditedDeaths(file);
+            return file.streamerDeaths ?? CreditedDeaths(file); // MIGRATION(1.0.3): the CreditedDeaths part, for 1.0.2 worlds.
         }
 
+        // MIGRATION(1.0.3): leaderboards of 1.0.2 worlds, which have no streamerDeaths.
         // Seeded test viewers (see Seed) never count towards the total, so test data can't end up in it.
         private static int CreditedDeaths(LeaderboardFile file)
         {

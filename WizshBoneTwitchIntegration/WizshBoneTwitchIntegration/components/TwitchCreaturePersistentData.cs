@@ -21,6 +21,7 @@ namespace WizshBoneTwitchIntegration.Components
         private static readonly int s_maxHealthHash    = "WBTI_Creature_MaxHealth".GetStableHashCode();
         private static readonly int s_damageMultiplierHash = "WBTI_Creature_DamageMultiplier".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 creatures and claims (also OldDataParts and MigrationRetryInterval below).
         // Creatures and manual claims saved before they had their own keys. Only read, to migrate them; ClaimData reads
         // the claims and empties it when it moves one.
         private static readonly int s_creatureDataHash = "CreatureData_WBTI".GetStableHashCode();
@@ -37,6 +38,7 @@ namespace WizshBoneTwitchIntegration.Components
         // whose redeem this client doesn't have.
         private CreatureData m_creatureData;
 
+        // MIGRATION(1.0.3): 1.0.2 creatures.
         // Saved before creatures carried their own settings, and not migrated yet (see MigrateOldCreature).
         private bool m_isOldCreature;
 
@@ -64,6 +66,7 @@ namespace WizshBoneTwitchIntegration.Components
         // whose client runs the expiry and numbers it; empty for a "claim:" rename until a streamer's client adopts it.
         private ClaimData m_claim = new ClaimData();
 
+        // MIGRATION(1.0.3): 1.0.2 claims.
         // Still in the old text, to be moved to the claim's own keys by the owner (see ConvertOldClaim).
         private bool m_isOldClaim;
 
@@ -170,10 +173,12 @@ namespace WizshBoneTwitchIntegration.Components
                 if (claim.IsClaimed)
                 {
                     LoadClaim(claim);
-                    m_isOldClaim = ClaimData.IsInOldText(zdo);
+                    m_isOldClaim = ClaimData.IsInOldText(zdo); // MIGRATION(1.0.3): 1.0.2 claims.
                     return;
                 }
 
+                // MIGRATION(1.0.3): 1.0.2 creatures, from here to the end of the try block. Once removed, Awake ends
+                // here: the component was just added, and SetData, SetInherited or SetClaim follows.
                 string oldData = zdo.GetString(s_creatureDataHash, "");
 
                 // Just added to a creature that is being spawned or claimed; SetData, SetInherited or SetClaim follows.
@@ -193,6 +198,10 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
 
                 m_creatureData = oldCreatureData.DeepClone<CreatureData>();
+
+                // MIGRATION(1.0.3): 1.0.2 creatures, "commandable" as it worked when it spawned. Every game applies
+                // it to its own copy, and the owner saves it with the creature (MigrateOldCreature).
+                CreatureHelper.ApplyOldCommandable(m_creatureData, Utils.GetPrefabName(gameObject), CreatureHelper.IsCommandablePrefab);
                 m_sameFaction = ProfileSettingsHelper.Current.creaturesSameFaction;
 
                 creatureClaim.ReInit(m_redeemerName, isSpawn: true, m_creatureData, colors: RedeemerColors);
@@ -254,6 +263,7 @@ namespace WizshBoneTwitchIntegration.Components
             creatureClaim.ReInit(claim.userName, isSpawn: false, displayName: claim.displayName, permanent: claim.permanent, colors: RedeemerColors);
         }
 
+        // MIGRATION(1.0.3): 1.0.2 creatures.
         // The text of a creature saved by the released 1.0.0 to 1.0.2: "viewer|title|prefab|ignoreWard|following|summonedPrefab".
         // A title with a '|' in it was cut into several parts, so the title is everything between the viewer and the last
         // four parts. Claims in this text are read by ClaimData. False for a text in any other format.
@@ -280,6 +290,7 @@ namespace WizshBoneTwitchIntegration.Components
             return true;
         }
 
+        // MIGRATION(1.0.3): 1.0.2 creatures.
         // The settings an old creature has in this client's redeems, null when it doesn't have them.
         private CreatureData FindOldCreatureData(string savedPrefabName, string actualPrefabName)
         {
@@ -311,6 +322,7 @@ namespace WizshBoneTwitchIntegration.Components
             return actualPrefabName != "" ? CreatureHelper.CloneForChild(found, actualPrefabName) : found;
         }
 
+        // MIGRATION(1.0.3): 1.0.2 creatures.
         // Repeats until the ZDO holds the settings of this old creature: written here once this client owns it and has
         // the redeem, or by another owner meanwhile. A client without the redeem sets its copy up as soon as they are there.
         private void MigrateOldCreature()
@@ -367,6 +379,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // MIGRATION(1.0.3): 1.0.2 claims.
         // Repeats until the claim is in its own keys: moved here once this client owns the creature, or by another owner
         // (or a release) meanwhile. Reading gives the same claim before and after, except for the colors: the mover's are
         // saved, and a game that showed other colors recolors (OnZdoChanged, without the claim effect).
@@ -447,6 +460,7 @@ namespace WizshBoneTwitchIntegration.Components
                 m_claimEffectPending = false;
                 RestoreMaxHealth();
 
+                // MIGRATION(1.0.3): 1.0.2 creatures and claims.
                 if (m_isOldCreature)
                     InvokeRepeating(nameof(MigrateOldCreature), 0f, MigrationRetryInterval);
 

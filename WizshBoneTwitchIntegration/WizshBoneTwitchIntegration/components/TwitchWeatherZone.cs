@@ -70,7 +70,7 @@ namespace WizshBoneTwitchIntegration.Components
                 // saved its weather and does nothing (see RemoveIfNotSetUp). Invoke also runs while disabled.
                 if (!zdo.GetBool(s_configuredHash, false))
                 {
-                    Invoke(nameof(RemoveIfNotSetUp), 0f);
+                    Invoke(nameof(RemoveIfNotSetUp), 0f); // MIGRATION(1.0.3): 1.0.2 weather zones.
                     return;
                 }
 
@@ -120,6 +120,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // MIGRATION(1.0.3): 1.0.2 weather zones.
         // A zone from 1.0.2 only had its weather on the spawner's game, never saved. Loaded now it has the prefab's empty,
         // unforced weather, which does nothing, but it can take turns with a newer unforced zone as the zone the player is
         // in (EnvZone.s_triggered), making the weather flicker. Any game that loads one removes it.

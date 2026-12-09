@@ -34,6 +34,8 @@ namespace WizshBoneTwitchIntegration.Commands
 
                     // Only what a redeem spawned, not a creature or tame that was claimed by hand. The marker is
                     // missing on creatures from before 6 July 2026 that weren't converted yet; their settings say it.
+                    // MIGRATION(1.0.3): the IsRedeemCreature part, for those unconverted creatures (MigrateOldCreature
+                    // adds the marker when it converts one).
                     bool isRedeemSpawn = gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn ?? false;
                     bool isCreature = gameObject.GetComponent<Character>() != null;
 

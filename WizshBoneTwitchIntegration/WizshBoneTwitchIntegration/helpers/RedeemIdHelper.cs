@@ -36,6 +36,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             foreach (RedeemData redeem in needId)
             {
+                // MIGRATION(1.0.3): 1.0.2 redeems without an id. Once removed, every missing id is a NewId().
                 string id = FromTitle(redeem.title);
 
                 if (!used.Add(id))
@@ -48,6 +49,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
         }
 
+        // MIGRATION(1.0.3): 1.0.2 redeems without an id.
         private static string FromTitle(string title)
         {
             using (MD5 md5 = MD5.Create())

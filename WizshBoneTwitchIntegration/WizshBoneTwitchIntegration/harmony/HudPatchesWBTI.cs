@@ -20,7 +20,10 @@ namespace WizshBoneTwitchIntegration.Harmony
             try
             {
                 if (__instance == Player.m_localPlayer)
+                {
                     HudHelper.MarkPlayerSpawned();
+                    ProfileMigrationHelper.OnLocalPlayerSpawned();
+                }
             }
             catch (Exception e)
             {

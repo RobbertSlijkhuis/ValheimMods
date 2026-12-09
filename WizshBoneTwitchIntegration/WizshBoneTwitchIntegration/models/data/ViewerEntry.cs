@@ -18,6 +18,7 @@ namespace WizshBoneTwitchIntegration.Models
         public Color parsedColor;
         public Color parsedEmissionColor;
 
+        // MIGRATION(1.0.2): viewers "color1" -> "color".
         // Read-only legacy key: viewers.yaml used to store the creature color as "color1". It is only
         // ever deserialized (never written back) so MigrateLegacyFields can carry it over to color.
         public string color1;
@@ -26,7 +27,7 @@ namespace WizshBoneTwitchIntegration.Models
         {
             nameof(parsedColor),
             nameof(parsedEmissionColor),
-            nameof(color1)
+            nameof(color1) // MIGRATION(1.0.2): viewers "color1" -> "color".
         };
 
         public ViewerEntry() { }
@@ -39,6 +40,7 @@ namespace WizshBoneTwitchIntegration.Models
                 parsedEmissionColor = parsedColor;
         }
 
+        // MIGRATION(1.0.2): viewers "color1" -> "color".
         /// <summary>
         /// Carries a pre-<see cref="color"/> "color1" value over to <see cref="color"/>, then clears it
         /// so the next save writes the new key. A no-op for entries that don't have the legacy key.

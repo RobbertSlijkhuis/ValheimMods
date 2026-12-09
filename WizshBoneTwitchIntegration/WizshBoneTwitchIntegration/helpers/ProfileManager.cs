@@ -175,8 +175,10 @@ namespace WizshBoneTwitchIntegration.Helpers
         {
             string profilePath = $"{ProfilesPath}/{profileName}";
             string path = $"{profilePath}/profile.yaml";
+            // MIGRATION(1.0.0): redeems.yaml -> profile.yaml.
             string legacyPath = $"{profilePath}/redeems.yaml";
 
+            // MIGRATION(1.0.0): redeems.yaml -> profile.yaml.
             if (!File.Exists(path) && File.Exists(legacyPath))
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Migrating legacy redeems.yaml to profile.yaml for profile '{profileName}'.");
@@ -186,11 +188,13 @@ namespace WizshBoneTwitchIntegration.Helpers
             return path;
         }
 
+        // MIGRATION(1.0.0): settings.yaml into profile.yaml (also GetSettingsPath below).
         public static string GetActiveSettingsPath()
         {
             return $"{ProfilesPath}/{ActiveProfile}/settings.yaml";
         }
 
+        // MIGRATION(1.0.0): settings.yaml into profile.yaml.
         public static string GetSettingsPath(string profileName)
         {
             return $"{ProfilesPath}/{profileName}/settings.yaml";

@@ -15,6 +15,7 @@ namespace WizshBoneTwitchIntegration.Models
         private static readonly int s_colorHash         = "WBTI_Claim_Color".GetStableHashCode();
         private static readonly int s_emissionColorHash = "WBTI_Claim_EmissionColor".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 claims (also OldClaimParts below).
         // The old text, shared with creatures from a redeem saved before they carried their own settings.
         private static readonly int s_oldTextHash = "CreatureData_WBTI".GetStableHashCode();
 
@@ -65,9 +66,10 @@ namespace WizshBoneTwitchIntegration.Models
                 };
             }
 
-            return ReadOld(zdo) ?? new ClaimData();
+            return ReadOld(zdo) ?? new ClaimData(); // MIGRATION(1.0.3): 1.0.2 claims, the ReadOld part.
         }
 
+        // MIGRATION(1.0.3): 1.0.2 claims.
         /// <summary>Whether the claim is still in the old text, waiting to be moved to its own keys.</summary>
         public static bool IsInOldText(ZDO zdo)
         {
@@ -77,7 +79,7 @@ namespace WizshBoneTwitchIntegration.Models
         /// <summary>Only as the owner of the ZDO. Also empties the old text when it holds a claim.</summary>
         public void Write(ZDO zdo)
         {
-            bool emptyOldText = ReadOld(zdo) != null;
+            bool emptyOldText = ReadOld(zdo) != null; // MIGRATION(1.0.3): 1.0.2 claims (also the emptyOldText lines below).
 
             zdo.Set(s_userNameHash, userName);
             zdo.Set(s_displayNameHash, displayName);
@@ -95,6 +97,7 @@ namespace WizshBoneTwitchIntegration.Models
             new ClaimData { permanent = false, colors = new ViewerColors() }.Write(zdo);
         }
 
+        // MIGRATION(1.0.3): 1.0.2 claims.
         // Null when the old text isn't a 1.0.2 claim. The name can hold a '|', so it is everything before the fixed parts
         // at the end. 1.0.2 only saved permanent claims, without a shown name or streamer; a streamer's game adopts the
         // claim again (see TwitchCreatureClaim.SetDisplayIndex). A creature with the redeem marker is never a claim:

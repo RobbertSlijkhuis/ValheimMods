@@ -5,6 +5,7 @@ using System.Linq;
 using Jotunn.Entities;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.Types;
 
 namespace WizshBoneTwitchIntegration.Commands
 {
@@ -232,6 +233,7 @@ namespace WizshBoneTwitchIntegration.Commands
             }
             m_report.Check(ProfileManager.SelectProfile(source), "Event: switch back to source");
 
+            // MIGRATION(1.0.0): redeems.yaml -> profile.yaml.
             // 11. Legacy redeems.yaml -> profile.yaml filename migration - a profile still on the
             // old filename should have it renamed transparently the first time its path is
             // resolved, no matter which caller triggers the resolve.
@@ -249,6 +251,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 resolvedPath == newPath && File.Exists(newPath) && !File.Exists(oldPath),
                 "Filename migration: GetRedeemPath renames redeems.yaml to profile.yaml on resolve");
 
+            // MIGRATION(1.0.0): settings.yaml into profile.yaml.
             // 12. Legacy settings.yaml migration - a profile from the old two-file scheme
             // (profile.yaml with no "settings:" key + a standalone settings.yaml) should adopt
             // the standalone file's values on first Reload, then fold them into profile.yaml so
@@ -270,6 +273,9 @@ namespace WizshBoneTwitchIntegration.Commands
                 ExtraConfigHelper.ReadRedeemsConfig(ProfileManager.GetRedeemPath(legacyName))?.settings?.chattingCullingRange == LegacyCullingRange,
                 "Legacy: values folded into profile.yaml after migration");
             m_report.Check(ProfileManager.SelectProfile(source), "Legacy: switch back to source");
+
+            // MIGRATION(1.0.3): 12b. Profile step 3, "commandable" as it worked in 1.0.2.
+            TestCommandableMigration();
 
             // 13. Rename
             string renameTarget = NewTestName("ren");
@@ -293,6 +299,71 @@ namespace WizshBoneTwitchIntegration.Commands
 
             // 14. Delete - last on purpose: doubles as the run's actual teardown (unless --keep).
             TestDelete(originalActive, keepProfiles);
+        }
+
+        // MIGRATION(1.0.3): profile step 3, "commandable". Remove with the other MIGRATION(1.0.3) parts.
+        /// <summary>
+        /// The step itself with a made-up list of commandable prefabs ("TestPet"), then the whole read of a
+        /// version 2 file with a friendly Wolf (the game makes wolves commandable). Run in a world: the step
+        /// only runs after the first player spawn.
+        /// </summary>
+        private void TestCommandableMigration()
+        {
+            CreatureData NewCreature(string prefab, bool friendly, bool commandable) =>
+                new CreatureData { prefabName = prefab, friendly = friendly, commandable = commandable };
+
+            CreatureData friendlyPet = NewCreature("TestPet", true, false);
+            CreatureData wildPet = NewCreature("TestPet", false, false);
+            CreatureData friendlyOther = NewCreature("TestOther", true, false);
+            CreatureData chestPet = NewCreature("TestPet", true, false);
+            CreatureData groupPet = NewCreature("TestPet", true, false);
+
+            var data = new ModData
+            {
+                redeems = new List<RedeemData>
+                {
+                    new RedeemData
+                    {
+                        title = "Commandable test",
+                        creatureData = new SpawnCreatureData { list = new List<CreatureData> { friendlyPet, wildPet, friendlyOther } },
+                        chestData = new SurpriseChestData
+                        {
+                            items = new List<SurpriseChestSpawnData> { new SurpriseChestSpawnData { creatureData = new List<CreatureData> { chestPet } } },
+                        },
+                    },
+                },
+                creatureGroups = new List<CreatureGroupData> { new CreatureGroupData { group = "test", list = new List<CreatureData> { groupPet } } },
+            };
+
+            System.Func<string, bool> isCommandable = prefab => prefab == "TestPet";
+
+            m_report.Check(ProfileMigrationHelper.MigrateCommandable(data, isCommandable) == 3, "Commandable: three creatures changed");
+            m_report.Check(friendlyPet.commandable && chestPet.commandable && groupPet.commandable, "Commandable: friendly commandable prefab turned on, in a redeem, a chest and a group");
+            m_report.Check(!wildPet.commandable, "Commandable: a creature that isn't friendly is left alone");
+            m_report.Check(!friendlyOther.commandable, "Commandable: a prefab the game doesn't make commandable is left alone");
+            m_report.Check(ProfileMigrationHelper.MigrateCommandable(data, isCommandable) == 0, "Commandable: running it again changes nothing");
+
+            string name = NewTestName("cmd");
+            m_report.Check(ProfileManager.CreateProfile(name, out _), "Commandable: create profile");
+            Track(name);
+            string path = ProfileManager.GetRedeemPath(name);
+
+            var redeem = new RedeemData
+            {
+                title = "Friendly wolf",
+                type = RedeemType.SpawnCreature,
+                creatureData = new SpawnCreatureData { list = new List<CreatureData> { NewCreature("Wolf", true, false) } },
+            };
+            ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { redeem });
+
+            // Back to how a 1.0.2 profile starts.
+            string[] lines = File.ReadAllLines(path);
+            lines[0] = "version: 2";
+            File.WriteAllLines(path, lines);
+
+            ModData read = ExtraConfigHelper.ReadRedeemsConfig(path, out bool migrated);
+            m_report.Check(migrated && read?.version == ProfileMigrationHelper.CurrentVersion, "Commandable: a version 2 file reads as version 3");
+            m_report.Check(read?.redeems?[0]?.creatureData?.list?[0]?.commandable == true, "Commandable: its friendly Wolf is commandable after the read");
         }
 
         /// <summary>

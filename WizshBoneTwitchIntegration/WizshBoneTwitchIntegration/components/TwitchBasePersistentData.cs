@@ -103,7 +103,7 @@ namespace WizshBoneTwitchIntegration.Components
 
         public string RedeemId => m_redeemId;
 
-        private const float RedeemIdRetryInterval = 2f;
+        private const float RedeemIdRetryInterval = 2f; // MIGRATION(1.0.3): 1.0.2 objects without a redeem id.
 
         // Set once: an object keeps the id it was first given, so one whose redeem was deleted is never rebound to
         // another redeem. At spawn the spawner owns the object and the id is written at once. An object saved before
@@ -122,10 +122,11 @@ namespace WizshBoneTwitchIntegration.Components
 
             if (m_netView.IsOwner())
                 m_netView.GetZDO().Set(s_redeemIdHash, id);
-            else
+            else // MIGRATION(1.0.3): 1.0.2 objects without a redeem id; at spawn the spawner is the owner.
                 InvokeRepeating(nameof(WriteRedeemIdWhenOwner), RedeemIdRetryInterval, RedeemIdRetryInterval);
         }
 
+        // MIGRATION(1.0.3): 1.0.2 objects without a redeem id.
         // Runs until the id is in the ZDO: written here once this client owns the object, or by its owner meanwhile. The
         // owner's id wins: another game can have found a different redeem by title, so this game takes the saved one.
         private void WriteRedeemIdWhenOwner()
@@ -199,6 +200,7 @@ namespace WizshBoneTwitchIntegration.Components
                 if (flags.HasFlag(PersistentComponentFlags.RagdollRecolor))
                     AddIfMissing<TwitchRagdollRecolor>();
 
+                // MIGRATION(1.0.3): 1.0.2 shower and Detonate objects, the IsOldShowerObject part.
                 if (flags.HasFlag(PersistentComponentFlags.ImpactSettings) || TwitchImpactSettings.IsOldShowerObject(gameObject, m_netView.GetZDO()))
                     AddIfMissing<TwitchImpactSettings>();
             }

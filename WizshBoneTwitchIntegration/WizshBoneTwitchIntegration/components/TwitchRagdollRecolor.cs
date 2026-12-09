@@ -19,6 +19,7 @@ namespace WizshBoneTwitchIntegration.Components
         private static readonly int s_viewerColorHash = "WBTI_RagdollRecolor_ViewerColor".GetStableHashCode();
         private static readonly int s_viewerEmissionColorHash = "WBTI_RagdollRecolor_ViewerEmissionColor".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 ragdolls.
         // Only read: a ragdoll saved before the viewer colors were saved looks them up by this name.
         private static readonly int s_redeemerHash = "WBTI_RagdollRecolor_Redeemer".GetStableHashCode();
 
@@ -61,7 +62,7 @@ namespace WizshBoneTwitchIntegration.Components
                 string colorOverride = zdo.GetString(s_colorHash, "");
                 string emissionColorOverride = zdo.GetString(s_emissionHash, "");
                 ViewerColors viewerColors = ViewerColors.Read(zdo, s_viewerColorHash, s_viewerEmissionColorHash)
-                    ?? ViewerColors.Lookup(zdo.GetString(s_redeemerHash, ""));
+                    ?? ViewerColors.Lookup(zdo.GetString(s_redeemerHash, "")); // MIGRATION(1.0.3): 1.0.2 ragdolls.
 
                 RecolorHelper.RecolorRagdoll(
                     creatureKey,

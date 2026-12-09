@@ -26,6 +26,7 @@ namespace WizshBoneTwitchIntegration.Components
         // spawn, replaced by whoever opens the chest. Empty for a chest without one: they follow the owner that hands them out.
         private static readonly int s_followPlayerHash = "WBTI_SurpriseChest_FollowPlayer".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 surprise chests.
         // "redeemer|title" of a chest saved before it carried its own settings. Only read, to migrate it.
         private static readonly int s_legacyDataHash = "SurpriseChestData_WBTI".GetStableHashCode();
 
@@ -58,7 +59,7 @@ namespace WizshBoneTwitchIntegration.Components
         private bool m_loadFailed;
 
         private bool m_wasOwner;
-        private bool m_migrationTried;
+        private bool m_migrationTried; // MIGRATION(1.0.3): 1.0.2 surprise chests.
         private int m_step = StepNone;
         private float m_stepStartedAt;
 
@@ -186,6 +187,7 @@ namespace WizshBoneTwitchIntegration.Components
             m_yeetChance = chestData.yeetChance;
         }
 
+        // MIGRATION(1.0.3): 1.0.2 surprise chests.
         // A closed chest saved before it carried its own settings: its owner picks the loot now and writes everything,
         // if it has the redeem. Without the redeem nothing is written, and the next load or owner tries again.
         private void MigrateOldChest()
@@ -323,7 +325,7 @@ namespace WizshBoneTwitchIntegration.Components
             if (!m_wasOwner)
             {
                 m_wasOwner = true;
-                m_migrationTried = false;
+                m_migrationTried = false; // MIGRATION(1.0.3): 1.0.2 surprise chests.
                 m_step = StepNone;
             }
 
@@ -353,6 +355,7 @@ namespace WizshBoneTwitchIntegration.Components
 
             if (!IsOpened)
             {
+                // MIGRATION(1.0.3): 1.0.2 surprise chests.
                 if (!m_loaded && !m_loadFailed)
                     MigrateOldChest();
 

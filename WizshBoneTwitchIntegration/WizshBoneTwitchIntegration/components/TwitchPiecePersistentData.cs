@@ -15,6 +15,7 @@ namespace WizshBoneTwitchIntegration.Components
     {
         private static readonly int s_allowDropsHash = "WBTI_Piece_AllowDrops".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 pieces (also MigrationRetryInterval below).
         // Saved by the released 1.0.0 to 1.0.2 as "redeemerName|title". Only read, to migrate those pieces.
         private static readonly int s_oldDataHash = "WBTIPersistentPieceData".GetStableHashCode();
 
@@ -22,6 +23,7 @@ namespace WizshBoneTwitchIntegration.Components
 
         private ZNetView m_netView;
 
+        // MIGRATION(1.0.3): 1.0.2 pieces.
         // A piece from 1.0.2: its redeem's setting, null when this client doesn't have the redeem.
         private bool? m_oldAllowDrops;
         private bool m_isOld;
@@ -47,6 +49,7 @@ namespace WizshBoneTwitchIntegration.Components
                 }
 
                 // Just added to a piece that is being placed; SetData follows.
+                // MIGRATION(1.0.3): 1.0.2 pieces, from here to the end of the try block.
                 string oldData = zdo.GetString(s_oldDataHash, "");
 
                 if (oldData == "")
@@ -65,6 +68,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // MIGRATION(1.0.3): 1.0.2 pieces.
         public void Start()
         {
             if (m_isOld)
@@ -83,6 +87,7 @@ namespace WizshBoneTwitchIntegration.Components
             ApplyAllowDrops(spawnAbilityData.allowDrops);
         }
 
+        // MIGRATION(1.0.3): 1.0.2 pieces.
         // "redeemerName|title": a redeemer name has no '|', so the title is everything after the first one.
         private bool? FindOldAllowDrops(string oldData)
         {
@@ -106,6 +111,7 @@ namespace WizshBoneTwitchIntegration.Components
             return redeem.spawnAbilityData.allowDrops;
         }
 
+        // MIGRATION(1.0.3): 1.0.2 pieces.
         // Repeats until the ZDO holds the setting of this old piece: written here once this client owns it and has the
         // redeem, or by another owner meanwhile.
         private void MigrateOldPiece()

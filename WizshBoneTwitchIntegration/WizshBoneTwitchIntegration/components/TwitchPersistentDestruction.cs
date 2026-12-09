@@ -30,6 +30,7 @@ namespace WizshBoneTwitchIntegration.Components
         private static readonly int s_effectHash = "WBTI_Destruction_Effect".GetStableHashCode();
         private static readonly int s_breakOnDestroyHash = "PersistentBreakOnDestroy_WBTI".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 timed objects.
         // Saved by the released 1.0.0 to 1.0.2: the duration, and the start as the spawner's PC clock text. Only read.
         private static readonly int s_oldDurationHash = "PersistentDuration_WBTI".GetStableHashCode();
         private static readonly int s_oldStartedHash = "PersistentStarted_WBTI".GetStableHashCode();
@@ -49,6 +50,7 @@ namespace WizshBoneTwitchIntegration.Components
         private bool m_notedExpiring;
         private float m_unfrozenSince = -1f;
 
+        // MIGRATION(1.0.3): 1.0.2 timed objects.
         // An object from 1.0.2, not converted yet: its end time worked out from the old text on this game's clock.
         private bool m_isOld;
         private long m_oldEndAtMs;
@@ -72,6 +74,7 @@ namespace WizshBoneTwitchIntegration.Components
 
                 ZDO zdo = m_netView.GetZDO();
 
+                // MIGRATION(1.0.3): 1.0.2 timed objects. Once removed: no saved timer means return here.
                 if (zdo.GetLong(s_endAtHash, 0L) == 0L && zdo.GetLong(s_pausedLeftHash, 0L) == 0L)
                 {
                     string oldStarted = zdo.GetString(s_oldStartedHash, "");
@@ -172,7 +175,7 @@ namespace WizshBoneTwitchIntegration.Components
         private long EndAtMs(ZDO zdo)
         {
             long endAt = zdo.GetLong(s_endAtHash, 0L);
-            return endAt == 0L && m_isOld ? m_oldEndAtMs : endAt;
+            return endAt == 0L && m_isOld ? m_oldEndAtMs : endAt; // MIGRATION(1.0.3): 1.0.2 timed objects, the m_isOld part.
         }
 
         private void Tick()
@@ -186,6 +189,7 @@ namespace WizshBoneTwitchIntegration.Components
                 bool isOwner = m_netView.IsOwner();
                 long pausedLeft = zdo.GetLong(s_pausedLeftHash, 0L);
 
+                // MIGRATION(1.0.3): 1.0.2 timed objects.
                 // An old object is converted by its owner; until then other games only show its countdown.
                 if (m_isOld && pausedLeft == 0L && zdo.GetLong(s_endAtHash, 0L) == 0L)
                 {
@@ -285,6 +289,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // MIGRATION(1.0.3): 1.0.2 timed objects.
         // The old start is the spawner's PC clock: the time left is worked out on this game's clock, between 0 and the
         // full duration. Text this game can't read (another date format) gives the full duration.
         private static long OldEndAtMs(string oldStarted, int duration)

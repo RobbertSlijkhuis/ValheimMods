@@ -45,6 +45,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             return ReadRedeems();
         }
 
+        // MIGRATION(1.0.3): 1.0.2 objects without a redeem id.
         public static RedeemData GetRedeemByTitle(string value)
         {
             TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
@@ -61,6 +62,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             return redeems.Find(item => RedeemManager.SameTitle(RedeemManager.GetFullTitle(item), value));
         }
 
+        // MIGRATION(1.0.3): 1.0.2 objects without a redeem id (also GetRedeemByTitle above). Only the old-object
+        // migrations call it.
         /// <summary>
         /// The redeem a saved object was spawned by: by its id. Only an object that has no id (saved before ids were
         /// stored) is found by the title it holds, so its id can be written; an id that doesn't resolve (the redeem was

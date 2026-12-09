@@ -154,6 +154,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             return data;
         }
 
+        // MIGRATION(1.0.0): settings.yaml into profile.yaml (also WriteSettingsConfig and WriteDefaultSettingsTo below).
         public static ProfileSettingsData ReadSettingsConfig(string path = null)
         {
             path = path ?? ProfileManager.GetActiveSettingsPath();
@@ -168,6 +169,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             return DeserializeYaml<ProfileSettingsData>(path);
         }
 
+        // MIGRATION(1.0.0): settings.yaml into profile.yaml.
         public static void WriteSettingsConfig(string path, ProfileSettingsData settings)
         {
             ISerializer serializer = new SerializerBuilder()
@@ -178,6 +180,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             File.WriteAllText(path, serializer.Serialize(settings));
         }
 
+        // MIGRATION(1.0.0): settings.yaml into profile.yaml.
         public static void WriteDefaultSettingsTo(string path)
         {
             WriteSettingsConfig(path, new ProfileSettingsData());
@@ -189,6 +192,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             ViewerData data = DeserializeYaml<ViewerData>(WizshBoneTwitchIntegration.viewersPath);
             List<ViewerEntry> viewers = data?.viewers ?? new List<ViewerEntry>();
 
+            // MIGRATION(1.0.2): viewers "color1" -> "color".
             foreach (ViewerEntry viewer in viewers)
                 viewer.MigrateLegacyFields();
 
@@ -339,8 +343,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             var sb = new StringBuilder();
 
             // Stamped on every save so a rewritten file is never mistaken for legacy again (and
-            // re-migrated) - see ProfileMigrationHelper.
-            sb.AppendLine($"version: {ProfileMigrationHelper.CurrentVersion}");
+            // re-migrated). Before the first player spawn it stays below the steps at spawn that
+            // haven't run yet - see ProfileMigrationHelper.VersionToSave.
+            sb.AppendLine($"version: {ProfileMigrationHelper.VersionToSave(path)}");
 
             if (settings != null)
             {

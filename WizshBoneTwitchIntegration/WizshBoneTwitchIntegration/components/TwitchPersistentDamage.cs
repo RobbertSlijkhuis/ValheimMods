@@ -16,6 +16,7 @@ namespace WizshBoneTwitchIntegration.Components
     {
         private static readonly int s_dataHash = "WBTI_Damage_Data".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 objects with damage (also MigrationRetryInterval below).
         // Saved by the released 1.0.0 to 1.0.2 as "redeemerName|title". Only read, to migrate those objects.
         private static readonly int s_oldDataHash = "PersistentDamage_WBTI".GetStableHashCode();
 
@@ -29,6 +30,7 @@ namespace WizshBoneTwitchIntegration.Components
         // The damage this instance uses now: the saved one, or for an old object not migrated yet this client's own.
         private DamageData m_appliedData;
 
+        // MIGRATION(1.0.3): 1.0.2 objects with damage.
         // An object from 1.0.2: its redeem's damage, null when this client doesn't have the redeem.
         private DamageData m_oldDamageData;
         private bool m_isOld;
@@ -80,6 +82,7 @@ namespace WizshBoneTwitchIntegration.Components
                 }
 
                 // Just added to an object that is being spawned; SetData follows.
+                // MIGRATION(1.0.3): 1.0.2 objects with damage, from here to the end of the try block.
                 string oldData = zdo.GetString(s_oldDataHash, "");
 
                 if (oldData == "")
@@ -98,6 +101,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // MIGRATION(1.0.3): 1.0.2 objects with damage.
         public void Start()
         {
             if (m_isOld)
@@ -171,6 +175,7 @@ namespace WizshBoneTwitchIntegration.Components
             return resolved;
         }
 
+        // MIGRATION(1.0.3): 1.0.2 objects with damage.
         // "redeemerName|title": a redeemer name has no '|', so the title is everything after the first one.
         private DamageData FindOldDamageData(string oldData)
         {
@@ -195,6 +200,7 @@ namespace WizshBoneTwitchIntegration.Components
             return damageData;
         }
 
+        // MIGRATION(1.0.3): 1.0.2 objects with damage.
         // Repeats until the ZDO holds the damage of this old object: written here once this client owns it and has the
         // redeem (and a player, for damage based on max health), or by another owner meanwhile.
         private void MigrateOldDamage()

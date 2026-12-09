@@ -14,6 +14,7 @@ namespace WizshBoneTwitchIntegration.Components
     {
         private static readonly int s_landedHash = "WBTI_Impact_Landed".GetStableHashCode();
 
+        // MIGRATION(1.0.3): 1.0.2 shower and Detonate objects.
         // Saved by 1.0.2 only on objects whose shower or Detonate redeem had damage settings (see IsOldShowerObject).
         // Nothing writes it anymore, so an object with it is from 1.0.2, and has long landed.
         private static readonly int s_oldDamageHash = "PersistentDamage_WBTI".GetStableHashCode();
@@ -27,6 +28,7 @@ namespace WizshBoneTwitchIntegration.Components
         // Landed on this instance: the impact effect has its prefab's settings and keeps them.
         private bool m_landed;
 
+        // MIGRATION(1.0.3): 1.0.2 shower and Detonate objects.
         /// <summary>
         /// An object from 1.0.2 that got these settings only on the spawner's game. It can only be recognised by the old
         /// damage text, together with an impact effect; one from a redeem without damage settings has nothing to tell it by.
@@ -135,7 +137,7 @@ namespace WizshBoneTwitchIntegration.Components
                 return false;
 
             ZDO zdo = m_netView.GetZDO();
-            return zdo.GetBool(s_landedHash, false) || zdo.GetString(s_oldDamageHash, "") != "";
+            return zdo.GetBool(s_landedHash, false) || zdo.GetString(s_oldDamageHash, "") != ""; // MIGRATION(1.0.3): the s_oldDamageHash part.
         }
 
         // The prefab's own damage, max velocity and whether it hurts players, read from the prefab itself: the same on every game, and untouched,

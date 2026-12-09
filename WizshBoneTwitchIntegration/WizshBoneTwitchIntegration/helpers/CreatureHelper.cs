@@ -477,6 +477,35 @@ namespace WizshBoneTwitchIntegration.Helpers
             return childCreatureData;
         }
 
+        // MIGRATION(1.0.3): 1.0.2 creatures and redeems, "commandable". Remove with the other MIGRATION(1.0.3) parts.
+        /// <summary>
+        /// Whether the game itself makes <paramref name="prefabName"/> commandable once tamed (its prefab's
+        /// <c>Tameable.m_commandable</c>). False while the prefabs aren't loaded (no <c>ZNetScene</c>).
+        /// </summary>
+        public static bool IsCommandablePrefab(string prefabName)
+        {
+            if (string.IsNullOrEmpty(prefabName) || ZNetScene.instance == null)
+                return false;
+
+            Tameable tameable = ZNetScene.instance.GetPrefab(prefabName)?.GetComponent<Tameable>();
+            return tameable != null && tameable.m_commandable;
+        }
+
+        // MIGRATION(1.0.3): 1.0.2 creatures and redeems, "commandable". Remove with the other MIGRATION(1.0.3) parts.
+        /// <summary>
+        /// Gives <paramref name="creature"/> the "commandable" it had in 1.0.2: there, "commandable" off left the
+        /// prefab's own setting in place, so a friendly creature the game makes commandable (a wolf) still was.
+        /// 1.0.3 applies the setting as it is. Does nothing when it is already applied. Returns true if it changed.
+        /// </summary>
+        public static bool ApplyOldCommandable(CreatureData creature, string prefabName, System.Func<string, bool> isCommandablePrefab)
+        {
+            if (creature == null || !creature.friendly || creature.commandable || !isCommandablePrefab(prefabName))
+                return false;
+
+            creature.commandable = true;
+            return true;
+        }
+
         /// <summary>
         /// Makes <paramref name="child"/> (a creature just spawned by <paramref name="owner"/>'s own
         /// SpawnAbility) inherit <paramref name="parentCreatureData"/> - clones it, swaps in the
