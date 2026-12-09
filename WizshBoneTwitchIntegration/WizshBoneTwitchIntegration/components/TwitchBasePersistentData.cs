@@ -222,7 +222,8 @@ namespace WizshBoneTwitchIntegration.Components
         // with a BaseAI, or a Tameable for non-creature claims like a Rocky) polls its claim field and
         // hands any change to TwitchCreaturePersistentData. The first read here is the baseline, so a
         // creature that rehydrates normally in Awake isn't applied twice. An old claim moved to its own
-        // keys reads the same, so that move is no change.
+        // keys gets the mover's colors saved, so that move can be a change: OnZdoChanged then recolors,
+        // without the claim effect.
         private const float ClaimWatchInterval = 1f;
         private ClaimData m_lastClaimData;
 
@@ -256,7 +257,10 @@ namespace WizshBoneTwitchIntegration.Components
                 if (creatureData != null)
                     creatureData.OnZdoChanged();
                 else if (current.IsClaimed)
-                    gameObject.AddComponent<TwitchCreaturePersistentData>(); // its Awake rehydrates from the ZDO
+                {
+                    // Its Awake rehydrates from the ZDO. A live claim, so its Start plays the claim effect with the colors.
+                    gameObject.AddComponent<TwitchCreaturePersistentData>().ApplyColors(removeOld: false, playEffect: true);
+                }
             }
             catch (Exception e)
             {

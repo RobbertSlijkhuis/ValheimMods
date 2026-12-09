@@ -45,9 +45,13 @@ namespace WizshBoneTwitchIntegration.Components
 
         private ZNetView m_netView;
 
-        // Dedupes this client's own reaction to the ZDO "opened" flag (see Update()) so the open
-        // animation/effect fires exactly once locally, no matter which client actually set the flag.
+        // The open state this copy has shown, following the ZDO "opened" flag (see Update()), like vanilla Door keeps
+        // its animator state.
         private bool m_openHandledLocally;
+
+        // The chest was already open when this copy was created (a reload, a portal, a player arriving later): the lid
+        // still opens, but the opening effect only plays on a game that has the chest loaded when it opens.
+        private bool m_openedBeforeLoad;
 
         // The settings were read from the ZDO. Failed: they are there, but can't be read.
         private bool m_loaded;
@@ -98,6 +102,8 @@ namespace WizshBoneTwitchIntegration.Components
                 m_spawnPointOriginalRotation = m_spawnPoint.rotation;
 
                 m_netView?.Register<string>(RequestOpenRpc, RPC_RequestOpen);
+
+                m_openedBeforeLoad = IsOpened;
             }
             catch (System.Exception e)
             {
@@ -134,7 +140,7 @@ namespace WizshBoneTwitchIntegration.Components
             zdo.Set(s_ignoreWardHash, ignoreWard);
 
             // For the creatures that come out: another player's game can be the one that hands out the loot.
-            SpawnerSettings.Local().Write(zdo);
+            SpawnerSettings.Local(redeemerName).Write(zdo);
 
             zdo.Set(s_dataHash, DataYamlHelper.ToYaml(chestData));
         }
@@ -217,7 +223,7 @@ namespace WizshBoneTwitchIntegration.Components
         // Asks the owner to open the chest. Only the owner writes the "opened" flag, so two players interacting at the
         // same time can't each spawn the loot. A request that gets lost leaves the chest closed, to be tried again. The
         // open animation/effect is NOT played from here - every client (including this one) picks that up from Update()
-        // reading the flag back, so a late-joining client sees the same thing as everyone else.
+        // reading the flag back.
         public bool TryTriggerOpen()
         {
             if (m_netView == null || !m_netView.IsValid() || IsOpened || Player.m_localPlayer == null)
@@ -255,7 +261,9 @@ namespace WizshBoneTwitchIntegration.Components
         private void PlayOpenEffects()
         {
             m_surpriseChestInteract.m_animator.SetTrigger("Open");
-            TriggerChestOpeningEffect();
+
+            if (!m_openedBeforeLoad)
+                TriggerChestOpeningEffect();
         }
 
         // The despawn effect is NOT played from here: OnDestroy also runs when the chest merely
@@ -430,9 +438,31 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
+        // Every game that has the chest loaded when it opens plays this, so it is created local-only
+        // (ZNetView.m_forceDisableInit, which makes its ZNetView remove itself in Awake): fx_HildirChest_Unlock has a
+        // ZNetView, and a networked copy per game reached every player and was never removed, because its
+        // TimedDestruction doesn't start on Awake and EffectList.Create doesn't start it. So the timer is started here.
+        // The flag is global: every ZNetView that wakes while it is set stays local, so it is set only for this one
+        // Create call, and always cleared again.
         private void TriggerChestOpeningEffect()
         {
-            chestOpeningEffects.Create(transform.position, transform.rotation);
+            GameObject[] effects;
+
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                effects = chestOpeningEffects.Create(transform.position, transform.rotation);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            foreach (GameObject fx in effects)
+            {
+                foreach (TimedDestruction timer in fx.GetComponentsInChildren<TimedDestruction>())
+                    timer.Trigger();
+            }
         }
 
         private void TriggerDespawnEffects()

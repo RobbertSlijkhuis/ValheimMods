@@ -7,7 +7,6 @@ namespace WizshBoneTwitchIntegration.Models
         public Material RecolorAbomination;
         public Material RecolorBat;
         public Material RecolorBjorn;
-        public Material RecolorBjornZebra;
         public Material RecolorBlob;
         public Material RecolorBlobSlime;
         public Material RecolorBoar;
@@ -57,7 +56,6 @@ namespace WizshBoneTwitchIntegration.Models
         public Material RecolorUlv;
         public Material RecolorVile;
         public Material RecolorWraith;
-        public Material RecolorWraithZebra;
         public Material RecolorWrithan;
         public Material RecolorYagluth;
         public Material RecolorYagluthHair;

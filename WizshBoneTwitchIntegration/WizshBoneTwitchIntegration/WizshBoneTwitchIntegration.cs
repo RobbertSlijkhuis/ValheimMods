@@ -489,7 +489,6 @@ namespace WizshBoneTwitchIntegration
             materials.RecolorAbomination = assetBundle.LoadAsset<Material>("Abomination_recolor_WBTI");
             materials.RecolorBat = assetBundle.LoadAsset<Material>("Bat_recolor_WBTI");
             materials.RecolorBjorn = assetBundle.LoadAsset<Material>("Bjorn_recolor_WBTI");
-            materials.RecolorBjornZebra = assetBundle.LoadAsset<Material>("Bjorn_recolor_zebra_WBTI");
             materials.RecolorBlob = assetBundle.LoadAsset<Material>("Blob_recolor_WBTI");
             materials.RecolorBlobSlime = assetBundle.LoadAsset<Material>("BlobSlime_recolor_WBTI");
             materials.RecolorBoar = assetBundle.LoadAsset<Material>("Boar_recolor_WBTI");
@@ -539,7 +538,6 @@ namespace WizshBoneTwitchIntegration
             materials.RecolorVile = assetBundle.LoadAsset<Material>("Vile_recolor_WBTI");
             materials.RecolorWolf = assetBundle.LoadAsset<Material>("Wolf_recolor_WBTI");
             materials.RecolorWraith = assetBundle.LoadAsset<Material>("Wraith_recolor_WBTI");
-            materials.RecolorWraithZebra = assetBundle.LoadAsset<Material>("Wraith_recolor_zebra_WBTI");
             materials.RecolorWrithan = assetBundle.LoadAsset<Material>("Writhan_recolor_WBTI");
             materials.RecolorYagluth = assetBundle.LoadAsset<Material>("Yagluth_recolor_WBTI");
             materials.RecolorYagluthHair = assetBundle.LoadAsset<Material>("Yagluth_hair_recolor_WBTI");

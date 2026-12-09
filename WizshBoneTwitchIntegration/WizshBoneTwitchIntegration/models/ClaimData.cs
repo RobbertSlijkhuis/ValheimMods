@@ -12,6 +12,8 @@ namespace WizshBoneTwitchIntegration.Models
         private static readonly int s_displayNameHash = "WBTI_Claim_DisplayName".GetStableHashCode();
         private static readonly int s_channelIdHash   = "WBTI_Claim_ChannelId".GetStableHashCode();
         private static readonly int s_permanentHash   = "WBTI_Claim_Permanent".GetStableHashCode();
+        private static readonly int s_colorHash         = "WBTI_Claim_Color".GetStableHashCode();
+        private static readonly int s_emissionColorHash = "WBTI_Claim_EmissionColor".GetStableHashCode();
 
         // The old text, shared with creatures from a redeem saved before they carried their own settings.
         private static readonly int s_oldTextHash = "CreatureData_WBTI".GetStableHashCode();
@@ -32,12 +34,18 @@ namespace WizshBoneTwitchIntegration.Models
         /// <summary>A "claim:" rename, which never expires.</summary>
         public bool permanent = true;
 
+        /// <summary>
+        /// The viewer's colors, from the viewers file of the game that made the claim. Null for a claim saved without
+        /// them: then each game looks them up in its own viewers file.
+        /// </summary>
+        public ViewerColors colors;
+
         public bool IsClaimed => userName != "";
 
         public bool SameAs(ClaimData other)
         {
             return other != null && userName == other.userName && displayName == other.displayName
-                && channelId == other.channelId && permanent == other.permanent;
+                && channelId == other.channelId && permanent == other.permanent && ViewerColors.Same(colors, other.colors);
         }
 
         /// <summary>Never null. Not claimed when the creature has no claim.</summary>
@@ -53,6 +61,7 @@ namespace WizshBoneTwitchIntegration.Models
                     displayName = zdo.GetString(s_displayNameHash, ""),
                     channelId = zdo.GetString(s_channelIdHash, ""),
                     permanent = zdo.GetBool(s_permanentHash, false),
+                    colors = ViewerColors.Read(zdo, s_colorHash, s_emissionColorHash),
                 };
             }
 
@@ -74,6 +83,7 @@ namespace WizshBoneTwitchIntegration.Models
             zdo.Set(s_displayNameHash, displayName);
             zdo.Set(s_channelIdHash, channelId);
             zdo.Set(s_permanentHash, permanent);
+            colors?.Write(zdo, s_colorHash, s_emissionColorHash);
 
             if (emptyOldText)
                 zdo.Set(s_oldTextHash, "");
@@ -82,7 +92,7 @@ namespace WizshBoneTwitchIntegration.Models
         /// <summary>Only as the owner of the ZDO.</summary>
         public static void Clear(ZDO zdo)
         {
-            new ClaimData { permanent = false }.Write(zdo);
+            new ClaimData { permanent = false, colors = new ViewerColors() }.Write(zdo);
         }
 
         // Null when the old text isn't a 1.0.2 claim. The name can hold a '|', so it is everything before the fixed parts

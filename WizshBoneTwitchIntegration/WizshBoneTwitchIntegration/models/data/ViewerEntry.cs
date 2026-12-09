@@ -9,7 +9,8 @@ namespace WizshBoneTwitchIntegration.Models
     {
         public string name;
 
-        public string color = "#ffffff";
+        // Empty: no color chosen, so no recolor (ViewerColors.HasColors). Not saved while empty.
+        public string color = "";
 
         public string emissionColor = "";
 

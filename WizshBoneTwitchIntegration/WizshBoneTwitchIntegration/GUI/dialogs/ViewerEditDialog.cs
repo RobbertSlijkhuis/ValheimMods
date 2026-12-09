@@ -34,19 +34,30 @@ namespace WizshBoneTwitchIntegration.Gui
         private Text       m_confirmButtonText;
         private bool       m_blockingInput;
 
+        private Text       m_colorLabel;
+
         private string m_currentColor = "#ffffff";
         private string m_currentEmissionColor = "#ffffff";
         private bool   m_emissionLinked = true;
 
+        // Whether the viewer has a color: one was picked, or the viewer already had one. Without it the viewer is
+        // saved without colors and isn't recolored (ViewerEntry.color); the swatches then only hold the picker's start.
+        private bool   m_hasColor;
+
+        private const string ColorLabelText   = "Color";
+        private const string NoColorLabelText = "Color (none)";
+
         private const float PanelWidth   = 460f;
-        private const float PanelHeight  = 380f;
+        private const float PanelHeight  = 420f;
         private const float TitleY       = -40f;
         private const float DescriptionY = -80f;
         private const float NameLabelY   = -120f;
         private const float NameInputY   = -150f;
         private const float ColorLabelY  = -195f;
         private const float ColorSwatchY = -225f;
-        private const float FeedbackY    = -270f;
+        private const float NoColorBtnY  = -265f;
+        private const float NoColorBtnH  = 30f;
+        private const float FeedbackY    = -305f;
         private const float FieldWidth   = 360f;
         private const float ColorGap     = 10f;
         private const float ColorWidth   = (FieldWidth - ColorGap) / 2f;
@@ -84,11 +95,23 @@ namespace WizshBoneTwitchIntegration.Gui
             CreateFieldLabel("Name", NameLabelY);
             m_nameInput = GuiFieldBuilder.CreateInputField(m_panel, new Vector2(0f, NameInputY), FieldWidth);
 
-            CreateFieldLabel("Color", ColorLabelY, ColorX, ColorWidth);
+            m_colorLabel = CreateFieldLabel(ColorLabelText, ColorLabelY, ColorX, ColorWidth);
             CreateFieldLabel("Emission color", ColorLabelY, EmissionX, ColorWidth);
             // The swatches are (re)built fresh via RebuildColorSwatch/RebuildEmissionSwatch, since
             // GuiFieldBuilder.CreateColorField bakes its initial color in at creation time and has
             // no public "set color" API afterwards.
+
+            GameObject noColorBtn = GuiHelper.CreateButton(
+                text:      "No color",
+                parent:    m_panel.transform,
+                anchorMin: new Vector2(0.5f, 1f),
+                anchorMax: new Vector2(0.5f, 1f),
+                position:  new Vector2(ColorX, NoColorBtnY),
+                width:     ColorWidth,
+                height:    NoColorBtnH
+            );
+            noColorBtn.SetActive(true);
+            noColorBtn.GetComponent<Button>().onClick.AddListener(OnNoColor);
 
             m_feedbackText = CreateCenteredLabel(FeedbackY, GuiFieldBuilder.FieldFontSize, GUIManager.Instance.ValheimYellow, 30f);
 
@@ -132,6 +155,8 @@ namespace WizshBoneTwitchIntegration.Gui
             m_nameInput.text         = suggestedName;
             m_feedbackText.text      = "";
 
+            SetHasColor(!string.IsNullOrEmpty(suggestedColor));
+
             string color = string.IsNullOrEmpty(suggestedColor) ? "#ffffff" : suggestedColor;
             string emissionColor = string.IsNullOrEmpty(suggestedEmissionColor) ? color : suggestedEmissionColor;
 
@@ -145,8 +170,11 @@ namespace WizshBoneTwitchIntegration.Gui
                 GuiHelper.CloseOpenColorPicker();
 
                 string name  = m_nameInput.text.Trim();
-                string emission = m_emissionLinked || IsSameColor(m_currentEmissionColor, m_currentColor) ? "" : m_currentEmissionColor;
-                string error = onConfirm?.Invoke(name, m_currentColor, emission);
+
+                // An emission color without a main color recolors nothing (ViewerColors.HasColors), so it isn't saved.
+                string savedColor = m_hasColor ? m_currentColor : "";
+                string emission = !m_hasColor || m_emissionLinked || IsSameColor(m_currentEmissionColor, m_currentColor) ? "" : m_currentEmissionColor;
+                string error = onConfirm?.Invoke(name, savedColor, emission);
 
                 if (error != null)
                 {
@@ -212,9 +240,26 @@ namespace WizshBoneTwitchIntegration.Gui
                 "Pick Viewer Emission Color", OnEmissionColorPicked, applyLive: true);
         }
 
+        private void SetHasColor(bool hasColor)
+        {
+            m_hasColor = hasColor;
+            m_colorLabel.text = hasColor ? ColorLabelText : NoColorLabelText;
+        }
+
+        // Removes the viewer's color; the swatches go back to white as the picker's start.
+        private void OnNoColor()
+        {
+            GuiHelper.CloseOpenColorPicker();
+            SetHasColor(false);
+            m_emissionLinked = true;
+            RebuildColorSwatch("#ffffff");
+            RebuildEmissionSwatch("#ffffff");
+        }
+
         private void OnColorPicked(string hex)
         {
             m_currentColor = hex;
+            SetHasColor(true);
 
             if (m_emissionLinked)
                 RebuildEmissionSwatch(hex);
@@ -252,7 +297,7 @@ namespace WizshBoneTwitchIntegration.Gui
             return label;
         }
 
-        private void CreateFieldLabel(string text, float y, float x = 0f, float width = FieldWidth)
+        private Text CreateFieldLabel(string text, float y, float x = 0f, float width = FieldWidth)
         {
             Text label = GUIManager.Instance.CreateText(
                 text:                text,
@@ -270,6 +315,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 addContentSizeFitter: false
             ).GetComponent<Text>();
             label.alignment = TextAnchor.MiddleLeft;
+            return label;
         }
 
         private Button CreateButton(float posX, Color textColor)

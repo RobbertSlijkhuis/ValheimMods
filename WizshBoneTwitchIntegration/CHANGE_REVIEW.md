@@ -38,7 +38,7 @@ Items 1-9 come from the commit message; item 10 lists files the message doesn't 
 | 13 | **Ward:** mode and radius sent once to the owner; no game applies a change before the ZDO shows it. | `TwitchSafeZoneControls.cs` | A lost request is accepted (the player tries again). | ok (2026-12-05) |
 | 14 | **Terrain edits:** the marker carries the edit and is the single source of truth; every game applies and resets the parts it owns; `WBTIRemoveTerrainEdit` asks the owner once. | `TerrainEditHelper.cs` (+383/-), `TwitchTerrainReset.cs` | | fixed, to test (2026-12-05): a timed edit from 1.0.2 is only reset after its owner has converted the time; other games wait (`TwitchTerrainReset.Poll`). |
 | 15 | **Freezes (creatures):** saved freeze record, zone question to the server, `ClearStaleRecord` before the AI acts; `Hold`/`Release` per zone. | `TwitchFreezeData.cs` (+338/-), `FreezeSyncHelper.cs` (new), `TwitchTimeStopZone.cs`, `TimeStopPatchesWBTI.cs`, `TwitchPersistentDestruction.cs` | | ok (2026-12-05). Two one-frame cases accepted, noted in `TIMESTOP_TODO.md` section 7. |
-| 16 | **Ownership request for freezes removed;** `TimeStopZone_WBTI` is a distant object so the owner always has the zone loaded. | `FreezeSyncHelper.cs`, `TwitchFreezeData.cs`, `TwitchPhysicsFreezeData.cs`, prefab + asset bundle | Unchecked: near loading area vs ownership area size; radius above 64 m. See `TIMESTOP_TODO.md`. | fixed, to test (2026-12-05): the ownership area always lies inside the near loading area. A large zone wasn't always loaded by a creature's owner (safe up to ~150 m with the lowest setting); the radius is now 1-50 m in the editor and when the zone is applied (also saved zones, and `Covers`). Limits now live on the data class that holds the value, the same for time stop (`TimeStopData`), windmill speed (`SpawnAbilityData`) and item quality (`ItemData`); the ward has none, so its limit is in `TwitchSafeZoneControls`, now 3-100 m. Each field shows its range. |
+| 16 | **Ownership request for freezes removed;** `TimeStopZone_WBTI` is a distant object so the owner always has the zone loaded. | `FreezeSyncHelper.cs`, `TwitchFreezeData.cs`, `TwitchPhysicsFreezeData.cs`, prefab + asset bundle | Unchecked: near loading area vs ownership area size; radius above 64 m. See `TIMESTOP_TODO.md`. | fixed, to test (2026-12-05; the time stop part tested in-game 2026-12-06): the ownership area always lies inside the near loading area. A large zone wasn't always loaded by a creature's owner (safe up to ~150 m with the lowest setting); the radius is now 1-50 m in the editor and when the zone is applied (also saved zones, and `Covers`). Limits now live on the data class that holds the value, the same for time stop (`TimeStopData`), windmill speed (`SpawnAbilityData`) and item quality (`ItemData`); the ward has none, so its limit is in `TwitchSafeZoneControls`, now 1-100 m. Each field shows its range. |
 | 17 | **`SetRedeemId`** no longer takes ownership; the owner writes the id. | `TwitchBasePersistentData.cs` | Each game looks up the redeem in its own list; two players with the same title but different ids write the owner's id. | ok (2026-12-05): covered by the item 8 fix (every game takes the owner's id). |
 | 18 | **`CLAUDE.md`:** rule for lost requests (send once, or through the server queue) and for owner-only effects. | `CLAUDE.md` | | ok (2026-12-05): vanilla example corrected to `Tameable.SetText`; the distant-object rule now names the radius limit. |
 | 19 | **Notes moved** to the project root; `TIMESTOP_TODO.md` added. | `MULTIPLAYER.md`, `SYNC_ISSUES.md`, `TIMESTOP_TODO.md` | | ok (2026-12-05): references fine. |
@@ -49,26 +49,5 @@ Collected during the review so everything can be tested in one go. Remove a line
 
 | Item | Test | Setup |
 |------|------|-------|
-| 2 | Player B (not the streamer) opens a chest with Interact on: its commandable and "Always follow owner" creatures follow B. | Multiplayer |
-| 2 | A chest with Interact off: its commandable and "Always follow owner" creatures follow the streamer. | Multiplayer |
-| 2 | A redeem creature at Size 1 is as big as a wild one of the same kind. | World with the Enemy speed/size setting changed |
-| 2 | That creature's ragdoll is as big as its body. | Same world |
-| 2 | That creature's attacks hit at normal range. | Same world |
-| 3 | A viewer with their own color claims a creature (`!claim`, and `claim:` by another player): every player sees the claim effect once. | Multiplayer, 3 players if possible |
-| 3 | That claim is released (`!unclaim`, `unclaim:`, and expiry): every player sees the effect once. | Same |
-| 3 | Same two checks with a Rocky (small effect). | Same |
-| 4 | A fire-damage shower object (projectile) lights a fire: the fire and the lingering ground fire still deal the redeem's damage and credit the redeemer, also when another player owns the area. | Multiplayer |
-| 5 | A shower object (e.g. a log) hurts a player while falling; once it lies on the ground it doesn't hurt players unless its prefab normally does. | Single player is enough |
-| 12 | On a host (the streamer hosts, player B joins): a viewer claims a tamed creature that player B owns (B stands next to it); right after, B renames it with the vanilla rename. Then `!unclaim` and a new claim on the same creature still go through. | Multiplayer, host |
-| 12 | A claim, rename and release on a creature whose owner walks away or logs out in between: the claim ends up the same on every game. | Multiplayer, dedicated server if possible |
-| 14 | A terrain edit (raise and dig, Circle and Rectangle) where player B owns part of the terrain: every part changes, and every part is reset when the timer runs out. `WBTIRemoveTerrainEdit` from B undoes it too. | Multiplayer |
-| 14 | A timed terrain edit from 1.0.2 that is still running: it resets once, at the end of its time, on every game. | Multiplayer, a 1.0.2 save |
-| 16 | The time stop radius field only accepts 1 to 50; a profile with a larger radius gives a 50 m zone (dome and freeze area). | Single player is enough |
-| 16 | The windmill speed (0-10), item quality (1-10) and ward radius (3-100) fields show their range and don't accept values outside it. A ward saved with a radius above 100 shows a 100 m dome and area after loading, and its radius text box opens with 100. | Single player is enough |
-| 16 | Player B stands at the edge of a 50 m time stop zone, the streamer at the center: creatures near B (owned by B) are frozen on both games and don't move or attack. | Multiplayer, lowest simulation distance if possible |
+| 4 | A fire-damage shower object (projectile) lights a fire: the fire and the lingering ground fire still deal the redeem's damage and credit the redeemer, also when another player owns the area. **Failed (2026-12-06):** once the fire starts it deals about 4 damage to a player who doesn't own the area, and about 45 to the owner. Not investigated yet. | Multiplayer |
 | 8 | A world with redeem objects from 1.0.2 (creatures, chests, traps, pieces), loaded by two players, the second one not the owner: the objects keep their settings and no errors appear in either log. | Multiplayer, a 1.0.2 save |
-
-## Already known to need a proper fix
-
-- Hazards in a time stop (rod timer, stuck hazards, overlapping zones, `Unfreeze` starting every timer): see
-  `TIMESTOP_TODO.md`.

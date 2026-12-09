@@ -3,8 +3,9 @@ using WizshBoneTwitchIntegration.Helpers;
 namespace WizshBoneTwitchIntegration.Models
 {
     /// <summary>
-    /// The general creature settings of the player who spawned an object, kept in its ZDO. They are fixed at spawn and
-    /// everyone uses them instead of their own. A surprise chest keeps them too, for the creatures that come out of it.
+    /// What the game of the player who spawned an object takes from its own files at spawn: its general creature
+    /// settings and the redeemer's colors from its viewers file. Kept in the object's ZDO, fixed at spawn, and everyone
+    /// uses them instead of their own. A surprise chest keeps them too, for the creatures that come out of it.
     /// </summary>
     internal class SpawnerSettings
     {
@@ -12,8 +13,13 @@ namespace WizshBoneTwitchIntegration.Models
         private static readonly int s_damageScaleHash ="WBTI_Spawner_DamageScale".GetStableHashCode();
         private static readonly int s_healthScaleHash = "WBTI_Spawner_HealthScale".GetStableHashCode();
         private static readonly int s_sameFactionHash = "WBTI_Creature_SameFaction".GetStableHashCode();
+        private static readonly int s_viewerColorHash         = "WBTI_Spawner_ViewerColor".GetStableHashCode();
+        private static readonly int s_viewerEmissionColorHash = "WBTI_Spawner_ViewerEmissionColor".GetStableHashCode();
 
         public bool sameFaction;
+
+        // The redeemer's colors. Null when saved without them: then each game looks them up in its own viewers file.
+        public ViewerColors viewerColors;
 
         // The "Health/damage scaling" setting. Off means nothing is scaled, also not a creature with a scale of its own.
         public bool scaling;
@@ -36,8 +42,8 @@ namespace WizshBoneTwitchIntegration.Models
             return ownScale != 0 ? ownScale : generalScale;
         }
 
-        /// <summary>This client's current settings.</summary>
-        public static SpawnerSettings Local()
+        /// <summary>This client's current settings, and its colors for <paramref name="redeemerName"/>.</summary>
+        public static SpawnerSettings Local(string redeemerName)
         {
             ProfileSettingsData settings = ProfileSettingsHelper.Current;
 
@@ -47,6 +53,7 @@ namespace WizshBoneTwitchIntegration.Models
                 scaling = settings.creaturesScaling,
                 damageScale = settings.creaturesDamageScale,
                 healthScale = settings.creaturesHealthScale,
+                viewerColors = ViewerColors.Lookup(redeemerName),
             };
         }
 
@@ -62,6 +69,7 @@ namespace WizshBoneTwitchIntegration.Models
                 scaling = zdo.GetBool(s_scalingHash, false),
                 damageScale = savedDamageScale,
                 healthScale = zdo.GetFloat(s_healthScaleHash, 0f),
+                viewerColors = ViewerColors.Read(zdo, s_viewerColorHash, s_viewerEmissionColorHash),
             };
         }
 
@@ -77,6 +85,7 @@ namespace WizshBoneTwitchIntegration.Models
             zdo.Set(s_scalingHash, scaling);
             zdo.Set(s_damageScaleHash, damageScale);
             zdo.Set(s_healthScaleHash, healthScale);
+            viewerColors?.Write(zdo, s_viewerColorHash, s_viewerEmissionColorHash);
         }
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
+using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Components
 {
@@ -12,13 +13,17 @@ namespace WizshBoneTwitchIntegration.Components
     internal class TwitchRagdollRecolor : MonoBehaviour
     {
         private static readonly int s_creatureKeyHash = "WBTI_RagdollRecolor_Key".GetStableHashCode();
-        private static readonly int s_redeemerHash = "WBTI_RagdollRecolor_Redeemer".GetStableHashCode();
         private static readonly int s_colorHash = "WBTI_RagdollRecolor_Color".GetStableHashCode();
         private static readonly int s_emissionHash = "WBTI_RagdollRecolor_Emission".GetStableHashCode();
         private static readonly int s_forceHash = "WBTI_RagdollRecolor_Force".GetStableHashCode();
+        private static readonly int s_viewerColorHash = "WBTI_RagdollRecolor_ViewerColor".GetStableHashCode();
+        private static readonly int s_viewerEmissionColorHash = "WBTI_RagdollRecolor_ViewerEmissionColor".GetStableHashCode();
 
-        // Called once, on the client that owns the freshly spawned ragdoll.
-        public static void Apply(GameObject ragdoll, string creatureKey, string redeemerName, string colorOverride, string emissionColorOverride, bool forceColor)
+        // Only read: a ragdoll saved before the viewer colors were saved looks them up by this name.
+        private static readonly int s_redeemerHash = "WBTI_RagdollRecolor_Redeemer".GetStableHashCode();
+
+        // Called once, on the client that owns the freshly spawned ragdoll. viewerColors: the dying creature's.
+        public static void Apply(GameObject ragdoll, string creatureKey, ViewerColors viewerColors, string colorOverride, string emissionColorOverride, bool forceColor)
         {
             ZNetView netView = ragdoll.GetComponent<ZNetView>();
 
@@ -28,7 +33,7 @@ namespace WizshBoneTwitchIntegration.Components
             ZDO zdo = netView.GetZDO();
 
             zdo.Set(s_creatureKeyHash, creatureKey);
-            zdo.Set(s_redeemerHash, redeemerName);
+            (viewerColors ?? new ViewerColors()).Write(zdo, s_viewerColorHash, s_viewerEmissionColorHash);
             zdo.Set(s_colorHash, colorOverride ?? "");
             zdo.Set(s_emissionHash, emissionColorOverride ?? "");
             zdo.Set(s_forceHash, forceColor);
@@ -55,11 +60,13 @@ namespace WizshBoneTwitchIntegration.Components
 
                 string colorOverride = zdo.GetString(s_colorHash, "");
                 string emissionColorOverride = zdo.GetString(s_emissionHash, "");
+                ViewerColors viewerColors = ViewerColors.Read(zdo, s_viewerColorHash, s_viewerEmissionColorHash)
+                    ?? ViewerColors.Lookup(zdo.GetString(s_redeemerHash, ""));
 
                 RecolorHelper.RecolorRagdoll(
                     creatureKey,
                     gameObject,
-                    zdo.GetString(s_redeemerHash, ""),
+                    viewerColors,
                     colorOverride == "" ? null : colorOverride,
                     zdo.GetBool(s_forceHash, false),
                     emissionColorOverride == "" ? null : emissionColorOverride);

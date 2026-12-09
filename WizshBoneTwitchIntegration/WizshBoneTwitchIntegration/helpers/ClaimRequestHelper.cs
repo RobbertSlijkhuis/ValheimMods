@@ -69,6 +69,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             // Null: leave the Tameable's saved name as it is.
             public string TamedName;
             public string Author = "";
+
+            // A claim's viewer colors, looked up by the game that made it. Null for the other kinds.
+            public ViewerColors Colors;
         }
 
         private enum State
@@ -132,13 +135,16 @@ namespace WizshBoneTwitchIntegration.Helpers
             s_queues.Clear();
         }
 
-        /// <summary>Gives the creature to <paramref name="userName"/>. <paramref name="tamedName"/> null leaves the saved name.</summary>
-        public static void RequestClaim(ZDO zdo, string userName, string channelId, bool permanent, string tamedName)
+        /// <summary>
+        /// Gives the creature to <paramref name="userName"/>, with the colors the claiming game has for that viewer.
+        /// <paramref name="tamedName"/> null leaves the saved name.
+        /// </summary>
+        public static void RequestClaim(ZDO zdo, string userName, string channelId, bool permanent, string tamedName, ViewerColors colors)
         {
             Send(new Request
             {
                 Id = zdo.m_uid, Kind = Kind.Claim, UserName = userName, ChannelId = channelId, Permanent = permanent,
-                TamedName = tamedName, Author = LocalAuthor(),
+                TamedName = tamedName, Author = LocalAuthor(), Colors = colors,
             });
         }
 
@@ -410,7 +416,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 case Kind.Claim:
                     return claim.userName == request.UserName && claim.channelId == request.ChannelId && claim.permanent == request.Permanent
-                        && (request.DisplayName == null || claim.displayName == request.DisplayName) && IsNameDone(request, zdo);
+                        && (request.DisplayName == null || claim.displayName == request.DisplayName)
+                        && (request.Colors == null || ViewerColors.Same(claim.colors, request.Colors)) && IsNameDone(request, zdo);
 
                 case Kind.Display:
                     if (claim.userName != request.UserName || (claim.channelId != "" && claim.channelId != request.ChannelId))
@@ -443,13 +450,17 @@ namespace WizshBoneTwitchIntegration.Helpers
                 case Kind.Claim:
                     // A new claimant starts without a shown name; the same claimant keeps its name unless one is given.
                     if (claim.userName != request.UserName)
-                        claim = new ClaimData { userName = request.UserName };
+                        claim = new ClaimData { userName = request.UserName, colors = new ViewerColors() };
 
                     claim.channelId = request.ChannelId;
                     claim.permanent = request.Permanent;
 
                     if (request.DisplayName != null)
                         claim.displayName = request.DisplayName;
+
+                    // Every claim takes the claiming game's colors, also from the same viewer again.
+                    if (request.Colors != null)
+                        claim.colors = request.Colors;
 
                     claim.Write(zdo);
                     TwitchBasePersistentData.SetFlag(zdo, PersistentComponentFlags.Creature, true);
@@ -500,6 +511,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             pkg.Write(request.TamedName != null);
             pkg.Write(request.TamedName ?? "");
             pkg.Write(request.Author ?? "");
+            pkg.Write(request.Colors != null);
+            pkg.Write(request.Colors?.color ?? "");
+            pkg.Write(request.Colors?.emissionColor ?? "");
         }
 
         private static Request Read(ZPackage pkg)
@@ -520,6 +534,12 @@ namespace WizshBoneTwitchIntegration.Helpers
             request.DisplayName = hasDisplayName ? displayName : null;
             request.TamedName = hasTamedName ? tamedName : null;
             request.Author = pkg.ReadString();
+
+            bool hasColors = pkg.ReadBool();
+            string color = pkg.ReadString();
+            string emissionColor = pkg.ReadString();
+
+            request.Colors = hasColors ? new ViewerColors { color = color, emissionColor = emissionColor } : null;
             return request;
         }
 

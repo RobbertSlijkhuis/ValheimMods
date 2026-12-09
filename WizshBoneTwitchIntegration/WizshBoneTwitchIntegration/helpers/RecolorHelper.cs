@@ -68,7 +68,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             { "Bat", BatRecolor },
             { "Bat_Swamp", BatRecolor },
             { "Bjorn", new List<RecolorCreatureData>() {
-                new RecolorCreatureData("Visual/Asora") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorBjorn, emissive = false, zebraMaterial = WizshBoneTwitchIntegration.Instance.materials.RecolorBjornZebra, ragdollPath = "Asora" },
+                new RecolorCreatureData("Visual/Asora") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorBjorn, emissive = false, ragdollPath = "Asora" },
                 new RecolorCreatureData("Visual/Plane") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorBjorn, emissive = false, ragdollPath = "Plane" },
                 new RecolorCreatureData("Visual/Cube.001") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorBjorn, emissive = true, ragdollPath = "Cube.001" },
                 new RecolorCreatureData("Visual/Cube.002") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorBjorn, emissive = true, ragdollPath = "Cube.002" },
@@ -251,7 +251,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 new RecolorCreatureData("Visual/Ulv/Fenring.001") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorFenring, emissive = true, ragdollPath = "Ulv_Ragdoll/Fenring.001" },
             }},
             { "Unbjorn", new List<RecolorCreatureData>() {
-                new RecolorCreatureData("Visual/Asora") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorVile, emissive = false, zebraMaterial = WizshBoneTwitchIntegration.Instance.materials.RecolorBjornZebra, ragdollPath = "Asora" },
+                new RecolorCreatureData("Visual/Asora") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorVile, emissive = false, ragdollPath = "Asora" },
                 new RecolorCreatureData("Visual/Plane") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorVile, emissive = false, ragdollPath = "Plane" },
                 new RecolorCreatureData("Visual/Cube.001") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorVile, emissive = true, ragdollPath = "Cube.001" },
                 new RecolorCreatureData("Visual/Cube.002") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorVile, emissive = true, ragdollPath = "Cube.002" },
@@ -263,7 +263,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 new RecolorCreatureData("Visual/WolfSmooth/M") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorWolf, emissive = true, ragdollPath = "WolfSmooth/M" },
             }},
             { "Wraith", new List<RecolorCreatureData>() {
-                new RecolorCreatureData("Visual/wraith/wraith") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorWraith, emissive = true, zebraMaterial = WizshBoneTwitchIntegration.Instance.materials.RecolorWraithZebra },
+                new RecolorCreatureData("Visual/wraith/wraith") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorWraith, emissive = true },
                 new RecolorCreatureData("Visual/wraith/chain") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorWraith, emissive = true },
                 new RecolorCreatureData("Visual/wraith/RagPlanes") { material = WizshBoneTwitchIntegration.Instance.materials.RecolorWraith, emissive = false },
                 new RecolorCreatureData("Visual/wraith/Armature/root/spine1/spine2/spine3/neck/head/Point light") { isLight = true },
@@ -284,13 +284,6 @@ namespace WizshBoneTwitchIntegration.Helpers
         // cache each renderer's pre-swap materials here (keyed by instance ID rather than the
         // Renderer itself, to avoid UnityEngine.Object's overridden equality as a dictionary key).
         private static readonly Dictionary<int, Material[]> m_originalGearMaterials = new Dictionary<int, Material[]>();
-
-        public static IEnumerator RecolorCreatureAfterDelay(string redeemerName, GameObject creature, float delay)
-        {
-            yield return new WaitForSeconds(delay);
-
-            RecolorCreature(redeemerName, creature);
-        }
 
         /// <summary>
         /// The two colors a recolor applies: <see cref="Main"/> tints the main texture, while
@@ -330,22 +323,19 @@ namespace WizshBoneTwitchIntegration.Helpers
             return hasColor || hasEmission;
         }
 
-        // Which colors a creature gets: a forced redeem override wins, then the redeemer's own
-        // viewer colors, then the redeem's (non-forced) override. False when none apply.
-        private static bool TryResolveColors(string redeemerName, string colorOverride, bool forceColor, string emissionColorOverride, out RecolorColors colors)
+        // Which colors a creature gets: a forced redeem override wins, then the viewer colors saved
+        // on it, then the redeem's (non-forced) override. False when none apply.
+        private static bool TryResolveColors(ViewerColors viewerColors, string colorOverride, bool forceColor, string emissionColorOverride, out RecolorColors colors)
         {
-            ViewerEntry viewerEntry = GetViewer(redeemerName);
-
             if (forceColor && TryParseColorOverride(colorOverride, emissionColorOverride, out RecolorColors forcedColors))
             {
                 colors = forcedColors;
                 return true;
             }
 
-            if (viewerEntry != null)
+            if (viewerColors != null && viewerColors.HasColors)
             {
-                viewerEntry.Init();
-                colors = new RecolorColors(viewerEntry.parsedColor, viewerEntry.parsedEmissionColor);
+                colors = viewerColors.ToRecolorColors();
                 return true;
             }
 
@@ -365,9 +355,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         // looked up by the creature's prefab name. The ragdoll has its own hierarchy, so only the
         // entries that declare a ragdollPath apply - the rest (gear, lights, particles, show/hide
         // toggles, renderers the ragdoll doesn't have) belong to the live body and are skipped.
-        public static void RecolorRagdoll(string creatureKey, GameObject ragdoll, string redeemerName, string colorOverride, bool forceColor, string emissionColorOverride)
+        public static void RecolorRagdoll(string creatureKey, GameObject ragdoll, ViewerColors viewerColors, string colorOverride, bool forceColor, string emissionColorOverride)
         {
-            if (!TryResolveColors(redeemerName, colorOverride, forceColor, emissionColorOverride, out RecolorColors colors))
+            if (!TryResolveColors(viewerColors, colorOverride, forceColor, emissionColorOverride, out RecolorColors colors))
                 return;
 
             List<RecolorCreatureData> list = GetRecolorCreatureDataByKey(creatureKey);
@@ -396,7 +386,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 // A ragdoll has no Character, so LevelEffects never swaps its materials and there is
                 // nothing to detach here (unlike RecolorCreature).
-                if (!TryApplyRecolorMaterial(skinnedMeshRenderer, meshRenderer, recolorCreatureData, redeemerName, out Material mat))
+                if (!TryApplyRecolorMaterial(skinnedMeshRenderer, meshRenderer, recolorCreatureData, out Material mat))
                 {
                     Jotunn.Logger.LogWarning($"[WBTI] Recolor material is null for ragdoll {ragdoll.name}: {recolorCreatureData.ragdollPath}, skipping");
                     continue;
@@ -406,18 +396,16 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
         }
 
-        // Puts the entry's recolor material (the zebra variant for that one viewer) into the
-        // renderer's material slot and returns the renderer's own copy of it, ready to tint. False
-        // when the entry has no material: creatureList captures Instance.materials.* once, in a
-        // static initializer, so a null means that material was missing from the asset bundle (or not
-        // loaded yet when RecolorHelper was first touched) and the entry is skipped, not thrown on.
-        private static bool TryApplyRecolorMaterial(SkinnedMeshRenderer skinnedMeshRenderer, MeshRenderer meshRenderer, RecolorCreatureData recolorCreatureData, string redeemerName, out Material mat)
+        // Puts the entry's recolor material into the renderer's material slot and returns the
+        // renderer's own copy of it, ready to tint. False when the entry has no material: creatureList
+        // captures Instance.materials.* once, in a static initializer, so a null means that material was
+        // missing from the asset bundle (or not loaded yet when RecolorHelper was first touched) and the
+        // entry is skipped, not thrown on.
+        private static bool TryApplyRecolorMaterial(SkinnedMeshRenderer skinnedMeshRenderer, MeshRenderer meshRenderer, RecolorCreatureData recolorCreatureData, out Material mat)
         {
             mat = null;
 
-            Material recolorMaterial = redeemerName == "yummyzebracakes" && recolorCreatureData.zebraMaterial != null
-                ? recolorCreatureData.zebraMaterial
-                : recolorCreatureData.material;
+            Material recolorMaterial = recolorCreatureData.material;
 
             if (recolorMaterial == null)
                 return false;
@@ -432,9 +420,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             return mat != null;
         }
 
-        public static void RecolorCreature(string redeemerName, GameObject creature, string colorOverride = null, bool forceColor = false, string emissionColorOverride = null)
+        public static void RecolorCreature(GameObject creature, ViewerColors viewerColors, string colorOverride = null, bool forceColor = false, string emissionColorOverride = null)
         {
-            if (!TryResolveColors(redeemerName, colorOverride, forceColor, emissionColorOverride, out RecolorColors colors))
+            if (!TryResolveColors(viewerColors, colorOverride, forceColor, emissionColorOverride, out RecolorColors colors))
                 return;
 
             List<RecolorCreatureData> list = GetRecolorCreatureDataByKey(creature.name);
@@ -529,7 +517,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                     continue;
                 }
 
-                if (!TryApplyRecolorMaterial(skinnedMeshRenderer, meshRenderer, recolorCreatureData, redeemerName, out Material mat))
+                if (!TryApplyRecolorMaterial(skinnedMeshRenderer, meshRenderer, recolorCreatureData, out Material mat))
                 {
                     Jotunn.Logger.LogWarning($"[WBTI] Recolor material is null for {creature.name}: {recolorCreatureData.transformPath}, skipping");
                     continue;
@@ -657,13 +645,22 @@ namespace WizshBoneTwitchIntegration.Helpers
                     continue;
                 }
 
-                if (skinnedMeshRenderer != null)
+                // Only this entry's slot, as SetupMaterials set it: another slot can be another entry's, or never recolored.
+                // sharedMaterials: .materials on the prefab's renderer would make copies of its materials.
+                Renderer renderer = skinnedMeshRenderer != null ? (Renderer)skinnedMeshRenderer : meshRenderer;
+                Renderer rendererOriginal = skinnedMeshRendererOriginal != null ? (Renderer)skinnedMeshRendererOriginal : meshRendererOriginal;
+                Material[] originalMaterials = rendererOriginal.sharedMaterials;
+                int index = recolorCreatureData.materialIndex;
+
+                if (index < originalMaterials.Length)
                 {
-                    skinnedMeshRenderer.materials = new Material[1] { skinnedMeshRendererOriginal.materials[0] };
-                }
-                else if (meshRenderer != null)
-                {
-                    meshRenderer.materials = new Material[1] { meshRendererOriginal.materials[0] };
+                    Material[] materials = renderer.sharedMaterials;
+
+                    if (index < materials.Length)
+                    {
+                        materials[index] = originalMaterials[index];
+                        renderer.sharedMaterials = materials;
+                    }
                 }
 
                 Transform visualTrans = creature.transform.Find("Visual");
@@ -703,6 +700,15 @@ namespace WizshBoneTwitchIntegration.Helpers
                     }
                 }
             }
+
+            // Puts a starred creature's star material back on the re-attached main renderer: LevelEffects only swaps it in
+            // Start and on SetLevel. Scale and the per-star enable objects are set to what they already are.
+            Transform creatureVisual = creature.transform.Find("Visual");
+            LevelEffects creatureLevelEffects = creatureVisual != null ? creatureVisual.GetComponent<LevelEffects>() : null;
+            Character character = creature.GetComponent<Character>();
+
+            if (creatureLevelEffects != null && character != null)
+                creatureLevelEffects.SetupLevelVisualization(character.GetLevel());
         }
 
         private static List<GameObject> GetArmorGearInstances(VisEquipment visEquipment)
@@ -828,9 +834,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             return obj != null && obj.GetComponent<Pet>() != null;
         }
 
-        public static bool CanRecolorPetRock(string name, GameObject obj)
+        public static bool CanRecolorPetRock(ViewerColors viewerColors, GameObject obj)
         {
-            return IsPetRock(obj) && IsRedeemerSpecialViewer(name);
+            return IsPetRock(obj) && viewerColors != null && viewerColors.HasColors;
         }
 
         // Suffix on the per-instance tinted material copies, so a re-tint/un-tint can tell its own
@@ -852,20 +858,18 @@ namespace WizshBoneTwitchIntegration.Helpers
         // is already tinted, with no per-frame re-tinting needed. The current face is swapped in
         // directly. Any other (non-face) material slot on the rock is tinted in place. Renderers under
         // an ItemStand attach point are skipped, so an item displayed on the Rocky isn't tinted.
-        public static void RecolorPetRock(string redeemerName, GameObject rock)
+        public static void RecolorPetRock(ViewerColors viewerColors, GameObject rock)
         {
-            ViewerEntry viewerEntry = GetViewer(redeemerName);
-
-            if (viewerEntry == null)
+            if (viewerColors == null || !viewerColors.HasColors)
                 return;
 
-            viewerEntry.Init();
+            RecolorColors viewer = viewerColors.ToRecolorColors();
             // The Standard shader multiplies the color into the rock's grey albedo texture, so the raw
             // viewer color ends up noticeably darker than it looks in the viewers list - blend it toward
             // white. The emission layer is texture x emission color, so it needs the same lift.
             RecolorColors colors = new RecolorColors(
-                Color.Lerp(viewerEntry.parsedColor, Color.white, PetRockBrighten),
-                Color.Lerp(viewerEntry.parsedEmissionColor, Color.white, PetRockBrighten));
+                Color.Lerp(viewer.Main, Color.white, PetRockBrighten),
+                Color.Lerp(viewer.Emission, Color.white, PetRockBrighten));
             GameObject original = PrefabManager.Instance.GetPrefab(rock.name.Replace("(Clone)", ""));
             int tinted = 0;
 
@@ -911,7 +915,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
 
             if (tinted == 0)
-                Jotunn.Logger.LogWarning($"[WBTI] Rocky recolor for {redeemerName} found nothing to tint on {rock.name}");
+                Jotunn.Logger.LogWarning($"[WBTI] Rocky recolor found nothing to tint on {rock.name}");
         }
 
         public static void UnColorPetRock(GameObject rock)
@@ -1079,14 +1083,38 @@ namespace WizshBoneTwitchIntegration.Helpers
             m_hasLoadedOnce = true;
         }
 
-        public static bool CanRecolorCreature(string name, string creature, string colorOverride = null, string emissionColorOverride = null)
+        // Applies the colors a creature or Rocky gets from its viewer colors (and the redeem's overrides); true when it
+        // did. removeOld: take off colors applied earlier when there are none now (a claim that changed hands); not on
+        // a first recolor, when nothing was applied yet.
+        public static bool ApplyColors(ViewerColors viewerColors, GameObject obj, string colorOverride, bool forceColor, string emissionColorOverride, bool removeOld)
         {
-            return IsCreatureInList(creature) && (IsRedeemerSpecialViewer(name) || colorOverride != null || !string.IsNullOrEmpty(emissionColorOverride));
+            if (IsPetRock(obj))
+            {
+                if (CanRecolorPetRock(viewerColors, obj))
+                {
+                    RecolorPetRock(viewerColors, obj);
+                    return true;
+                }
+
+                if (removeOld)
+                    UnColorPetRock(obj);
+            }
+            else if (CanRecolorCreature(viewerColors, obj.name, colorOverride, emissionColorOverride))
+            {
+                RecolorCreature(obj, viewerColors, colorOverride, forceColor, emissionColorOverride);
+                return true;
+            }
+            else if (removeOld && IsCreatureInList(obj.name))
+                UnColorCreature(obj);
+
+            return false;
         }
 
-        public static bool IsRedeemerSpecialViewer(string name)
+        public static bool CanRecolorCreature(ViewerColors viewerColors, string creature, string colorOverride = null, string emissionColorOverride = null)
         {
-            return m_viewers.Find(item => item.name == name.ToLower()) != null;
+            bool hasViewerColors = viewerColors != null && viewerColors.HasColors;
+
+            return IsCreatureInList(creature) && (hasViewerColors || colorOverride != null || !string.IsNullOrEmpty(emissionColorOverride));
         }
 
         public static bool IsCreatureInList(string prefabName)
@@ -1101,7 +1129,8 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         public static ViewerEntry GetViewer(string name)
         {
-            return m_viewers.Find(item => item.name == name.ToLower());
+            // Either side can have capitals: the editor saves lowercase names, a hand-edited file may not.
+            return m_viewers.Find(item => string.Equals(item.name, name, System.StringComparison.OrdinalIgnoreCase));
         }
     }
 }

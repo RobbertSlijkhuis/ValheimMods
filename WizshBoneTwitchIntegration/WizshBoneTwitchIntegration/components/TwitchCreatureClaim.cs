@@ -31,6 +31,15 @@ namespace WizshBoneTwitchIntegration.Components
 
         public string ClaimedUserName => m_assignment?.userName;
 
+        // The viewer colors the creature was recolored with (saved on it), so OnDestroy knows whether to take them off.
+        private ViewerColors m_viewerColors;
+
+        // The saved colors changed for the same claimant (TwitchCreaturePersistentData.OnZdoChanged).
+        public void SetColors(ViewerColors colors)
+        {
+            m_viewerColors = colors;
+        }
+
         // Fallback talk used for non-creature prefabs that have no MonsterAI -
         // NpcTalk.SayForce() calls m_animator.SetTrigger(), which NREs without one.
         private List<string> m_simpleTalkMessages;
@@ -148,8 +157,20 @@ namespace WizshBoneTwitchIntegration.Components
             else
                 gameObject.GetComponent<Tameable>()?.SetText(userName);
 
-            // This game makes the claim, so it plays the effect.
-            ApplyRecolor(playEffect: true);
+            // A re-claim replaces the previous claimant's colors. The claim effect plays only when the claimant changes,
+            // like on every other game (TwitchCreaturePersistentData.OnZdoChanged). The same claimant with the same
+            // colors needs no recolor. Just-added claim data leaves both to its Start (a first claim).
+            bool newClaimant = previousAssignment == null || previousAssignment.userName != userName;
+            ViewerColors previousColors = m_viewerColors;
+            m_viewerColors = persistentData != null ? persistentData.RedeemerColors : ViewerColors.Lookup(userName);
+
+            if (newClaimant || !m_viewerColors.SameAs(previousColors))
+            {
+                if (persistentData != null)
+                    persistentData.ApplyColors(removeOld: true, playEffect: newClaimant);
+                else if (RecolorHelper.ApplyColors(m_viewerColors, gameObject, null, false, null, removeOld: true) && newClaimant)
+                    PlayClaimEffect(gameObject);
+            }
 
             if (previousAssignment != null)
                 m_chatting.ReplaceCreatureAssignment(previousAssignment, m_assignment);
@@ -171,48 +192,29 @@ namespace WizshBoneTwitchIntegration.Components
             return creature.GetComponent<TwitchCreaturePersistentData>()?.IsFromRedeem ?? false;
         }
 
-        // Re-claiming an already-claimed creature (claim:-renaming it again) reuses this same
-        // component instead of tearing it down first, so a previous claim's color would otherwise
-        // stick around if the new name isn't a special viewer - reset to original in that case.
-        // RecolorCreature always replaces the material outright, so no reset is needed when the
-        // new name does recolor.
-        //
-        // playEffect: only on the game that makes the claim. The effect is networked, so a game that only applies
-        // another game's claim (from the ZDO) would show everyone a second one.
-        public void ApplyRecolor(bool playEffect)
-        {
-            if (RecolorHelper.IsPetRock(gameObject))
-            {
-                if (RecolorHelper.CanRecolorPetRock(m_assignment.userName, gameObject))
-                {
-                    RecolorHelper.RecolorPetRock(m_assignment.userName, gameObject);
-
-                    if (playEffect)
-                        PlayClaimEffect(gameObject);
-                }
-                else
-                    RecolorHelper.UnColorPetRock(gameObject);
-            }
-            else if (RecolorHelper.CanRecolorCreature(m_assignment.userName, m_assignment.creature.name))
-            {
-                RecolorHelper.RecolorCreature(m_assignment.userName, gameObject);
-
-                if (playEffect)
-                    PlayClaimEffect(gameObject);
-            }
-            else if (RecolorHelper.IsCreatureInList(m_assignment.creature.name))
-                RecolorHelper.UnColorCreature(gameObject);
-        }
-
         // Played when a viewer with their own colour claims the creature, and again when that claim is released:
-        // the creature's own spawn effect, or the small one for a Rocky.
-        private static void PlayClaimEffect(GameObject target)
+        // the creature's own spawn effect, or the small one for a Rocky. Every game plays it itself when it recolors, so
+        // it is created local-only (ZNetView.m_forceDisableInit, which makes its ZNetView remove itself in Awake); these
+        // prefabs start their TimedDestruction on Awake, which then removes the local copy. The flag is global: every
+        // ZNetView that wakes while it is set stays local, so it is set only for this one Create call, and always cleared again.
+        public static void PlayClaimEffect(GameObject target)
         {
             EffectList effects = RecolorHelper.IsPetRock(target)
                 ? WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectSmall
                 : CreatureHelper.GetValheimCreature(target.name)?.spawnEffects;
 
-            effects?.Create(target.transform.position, target.transform.rotation);
+            if (effects == null)
+                return;
+
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                effects.Create(target.transform.position, target.transform.rotation);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
         }
 
         // Duration == 0 means permanent - only self-expire timed claims. Runs on its own schedule
@@ -240,13 +242,17 @@ namespace WizshBoneTwitchIntegration.Components
         // the managing streamer's client stored in the ZDO, and whether the claim never expires. Also
         // called again, on an already-set-up component, when the ZDO says another viewer took the
         // creature over - the previous assignment is replaced.
-        public void ReInit(string userName, bool isSpawn, CreatureData creatureData = null, string displayName = null, bool permanent = false)
+        //
+        // colors: the viewer colors the creature is recolored with (see m_viewerColors).
+        public void ReInit(string userName, bool isSpawn, CreatureData creatureData = null, string displayName = null, bool permanent = false, ViewerColors colors = null)
         {
             if (userName == null)
             {
                 Jotunn.Logger.LogWarning("Cannot assign a user to this creature claim, user name is null");
                 return;
             }
+
+            m_viewerColors = colors;
 
             TwitchCreatureAssignment previousAssignment = m_assignment;
 
@@ -361,19 +367,18 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_creatureInteract != null)
                     Destroy(m_creatureInteract);
 
-                // The claim effect plays again on a real release only, not when the creature just unloads or dies, and
-                // only on the game that releases it: the effect is networked, and every other game gets the release
-                // from the ZDO (a remote release).
-                bool playReleaseEffect = m_isUnclaimDestroy && !m_isRemoteRelease;
+                // The claim effect plays again on a real release only, not when the creature just unloads or dies. Every
+                // game plays its own (local-only), with the colors coming off: also on a remote release.
+                bool playReleaseEffect = m_isUnclaimDestroy;
 
-                if (m_assignment?.creature != null && RecolorHelper.CanRecolorPetRock(m_assignment.userName, m_assignment.creature))
+                if (m_assignment?.creature != null && RecolorHelper.CanRecolorPetRock(m_viewerColors, m_assignment.creature))
                 {
                     RecolorHelper.UnColorPetRock(m_assignment.creature);
 
                     if (playReleaseEffect)
                         PlayClaimEffect(m_assignment.creature);
                 }
-                else if (m_assignment?.creature != null && RecolorHelper.CanRecolorCreature(m_assignment.userName, m_assignment.creature.name))
+                else if (m_assignment?.creature != null && RecolorHelper.CanRecolorCreature(m_viewerColors, m_assignment.creature.name))
                 {
                     RecolorHelper.UnColorCreature(m_assignment.creature);
 

@@ -17,13 +17,10 @@ Goal for the fix: one proper design, with performance in mind (no searching ever
   The game only gets it through the rebuilt asset bundle.
 - **Built and undone again:** two attempts at the hazard issues (see "Designs tried"). The hazard code was back to how
   it was before.
-- **Built, tested in single player, multiplayer not tested yet (later session, 2026-12-05):** the hazard design under
-  "Built: Hold/Release with paused timers" below. It fixes issues 2 to 5, and the per-game copies of frozen `Aoe`
-  effects (issue 6). Issue 1 is untouched; issue 7 is left open on purpose. Line numbers in issues 2 to 5 are from
-  before this change.
-- **Multiplayer tests still to do:** each player sees one frozen effect (Detonate, a monster's area attack); on the
-  other player's game the explosion is paused and plays out afterwards, and the rod and a ragdoll stay until the time
-  stop ends.
+- **Built, tested in single player and multiplayer (later session, 2026-12-05; multiplayer tested 2026-12-06):** the
+  hazard design under "Built: Hold/Release with paused timers" below. It fixes issues 2 to 5, and the per-game copies
+  of frozen `Aoe` effects (issue 6). Issue 1 is untouched; issue 7 is left open on purpose. Line numbers in issues 2 to
+  5 are from before this change.
 
 ## 1. The owner must have the zone loaded (distant flag)
 
@@ -154,8 +151,7 @@ checked whether such a hazard exists.
 
 ## 6. Frozen `Aoe` effects were created once per game
 
-Status: fixed by the built design. The effect itself tested in single player; one copy per player still needs a
-multiplayer test.
+Status: fixed by the built design, tested in single player and multiplayer (one copy per player).
 
 Verified:
 - `FreezeDamage` creates each frozen `Aoe`'s own `m_initiateEffect` itself (so it can be shown frozen) and runs on
@@ -239,7 +235,7 @@ stays a child, so it still goes along if the object is removed during the freeze
   `TwitchTrapTimeStopHold.TryHold`. The prefix must check "frozen right now", not "component exists", because
   `Unfreeze` restarts the timers before `Destroy(this)` takes effect. The user stopped here and had everything undone.
 
-- **Built: Hold/Release with paused timers** (later session, 2026-12-05; tested in single player, multiplayer not yet). The two designs above
+- **Built: Hold/Release with paused timers** (later session, 2026-12-05; tested in single player and multiplayer). The two designs above
   combined, so the timer search cost that stopped `Hold`/`Release` is gone:
   - `TwitchPhysicsFreezeData`: `Hold(zone)`/`Release(zone)`, unfreezes when the last zone lets go. The component is no
     longer destroyed on unfreeze (`IsFrozen` is the state), which removes the `Destroy(this)` edge case above.

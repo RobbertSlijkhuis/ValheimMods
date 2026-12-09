@@ -324,9 +324,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             ).GetComponent<Text>();
             nameText.alignment = TextAnchor.MiddleLeft;
 
+            // An emission color does nothing without a main color (ViewerColors.HasColors), so it shows "none" too.
+            bool hasColor = !string.IsNullOrEmpty(viewer.color);
+
             BuildColorCell(row, ColColorX, viewer.color);
-            BuildColorCell(row, ColEmissionX, EffectiveEmissionColor(viewer),
-                labelOverride: string.IsNullOrEmpty(viewer.emissionColor) ? SameAsColorLabel : null);
+            BuildColorCell(row, ColEmissionX, hasColor ? EffectiveEmissionColor(viewer) : "",
+                labelOverride: hasColor && string.IsNullOrEmpty(viewer.emissionColor) ? SameAsColorLabel : null);
 
             string effectsLabel = viewer.effects != null && viewer.effects.Count > 0
                 ? string.Join(", ", viewer.effects)
@@ -374,27 +377,33 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// </summary>
         private static void BuildColorCell(GameObject row, float columnX, string colorHex, string labelOverride = null)
         {
-            Color swatchColor = ParseColor(colorHex);
+            bool hasColor = !string.IsNullOrEmpty(colorHex);
 
             float colorLeftEdge = columnX - ColColorW / 2f;
             float swatchX = colorLeftEdge + SwatchInset + SwatchSize / 2f;
             float hexTextX = swatchX + SwatchSize / 2f + SwatchGap + HexTextWidth / 2f;
 
-            GameObject swatch = new GameObject("ColorSwatch");
-            swatch.transform.SetParent(row.transform, false);
+            // No swatch without a color: a white one would look like a white recolor.
+            GameObject swatch = null;
 
-            RectTransform swatchRt = swatch.AddComponent<RectTransform>();
-            swatchRt.anchorMin = new Vector2(0.5f, 0.5f);
-            swatchRt.anchorMax = new Vector2(0.5f, 0.5f);
-            swatchRt.pivot = new Vector2(0.5f, 0.5f);
-            swatchRt.sizeDelta = new Vector2(SwatchSize, SwatchSize);
-            swatchRt.anchoredPosition = new Vector2(swatchX, 0f);
+            if (hasColor)
+            {
+                swatch = new GameObject("ColorSwatch");
+                swatch.transform.SetParent(row.transform, false);
 
-            swatch.AddComponent<Image>().color = swatchColor;
-            GuiHelper.AddBorder(swatch, Color.black);
+                RectTransform swatchRt = swatch.AddComponent<RectTransform>();
+                swatchRt.anchorMin = new Vector2(0.5f, 0.5f);
+                swatchRt.anchorMax = new Vector2(0.5f, 0.5f);
+                swatchRt.pivot = new Vector2(0.5f, 0.5f);
+                swatchRt.sizeDelta = new Vector2(SwatchSize, SwatchSize);
+                swatchRt.anchoredPosition = new Vector2(swatchX, 0f);
+
+                swatch.AddComponent<Image>().color = ParseColor(colorHex);
+                GuiHelper.AddBorder(swatch, Color.black);
+            }
 
             Text hexText = GUIManager.Instance.CreateText(
-                text: labelOverride ?? (string.IsNullOrEmpty(colorHex) ? "-" : colorHex),
+                text: labelOverride ?? (hasColor ? colorHex : "none"),
                 parent: row.transform,
                 anchorMin: new Vector2(0.5f, 0.5f),
                 anchorMax: new Vector2(0.5f, 0.5f),
@@ -410,7 +419,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             ).GetComponent<Text>();
             hexText.alignment = TextAnchor.MiddleLeft;
 
-            if (!string.IsNullOrEmpty(colorHex))
+            if (hasColor)
             {
                 MakeCopyOnClick(swatch, colorHex);
                 MakeCopyOnClick(hexText.gameObject, colorHex);
@@ -445,7 +454,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 title: "New Viewer",
                 description: "Enter a name and colors for the new viewer.",
                 suggestedName: "",
-                suggestedColor: "#ffffff",
+                suggestedColor: "",
                 suggestedEmissionColor: "",
                 onConfirm: HandleCreateConfirm,
                 confirmText: "+ Add");
@@ -475,7 +484,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 title: "Edit Viewer",
                 description: "Update this viewer's name and colors.",
                 suggestedName: viewer.name,
-                suggestedColor: string.IsNullOrEmpty(viewer.color) ? "#ffffff" : viewer.color,
+                suggestedColor: viewer.color,
                 suggestedEmissionColor: viewer.emissionColor,
                 onConfirm: (name, color, emissionColor) => HandleEditConfirm(originalName, name, color, emissionColor),
                 confirmText: "Save");

@@ -1,5 +1,7 @@
 ﻿using System;
+using HarmonyLib;
 using UnityEngine;
+using UnityEngine.Events;
 using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Components
@@ -33,8 +35,15 @@ namespace WizshBoneTwitchIntegration.Components
         private readonly int radiusHash = "SafeZoneRadius_WBTI".GetStableHashCode();
 
         // The radius limits, in meters, used by the text box and wherever the radius is applied or written.
-        private const float MinRadius = 3f;
+        private const float MinRadius = 1f;
         private const float MaxRadius = 100f;
+
+        // The radius box is vanilla's TextInput, shared with signs and renames; it only limits the number of characters.
+        // This listener makes the text jump to the limit while typing, like the editor's number fields
+        // (GuiFieldBuilder.CreateIntField). It acts only while this ward's request is open, and removes itself otherwise.
+        private static readonly AccessTools.FieldRef<TextInput, TextReceiver> s_queuedReceiver =
+            AccessTools.FieldRefAccess<TextInput, TextReceiver>("m_queuedSign");
+        private UnityAction<string> m_radiusBoxListener;
         private readonly int visualModeHash = "SafeZoneVisualMode_WBTI".GetStableHashCode();
 
         // A player who doesn't own the ward asks the owner to write the change (see "Never take ownership to write" in
@@ -206,6 +215,7 @@ namespace WizshBoneTwitchIntegration.Components
                 }
 
                 TextInput.instance.RequestText(this, $"Enter radius ({MinRadius:G}-{MaxRadius:G})", 3);
+                WatchRadiusBox();
                 return true;
             }
             catch (Exception e)
@@ -243,6 +253,60 @@ namespace WizshBoneTwitchIntegration.Components
             }
             else
                 Request(SetRadiusRpc, floatValue);
+        }
+
+        // Added after RequestText, so the box's starting text (set in TextInput.Show) doesn't go through it.
+        private void WatchRadiusBox()
+        {
+            StopWatchingRadiusBox();
+            m_radiusBoxListener = OnRadiusBoxChanged;
+            TextInput.instance.m_inputField.onValueChanged.AddListener(m_radiusBoxListener);
+        }
+
+        private void StopWatchingRadiusBox()
+        {
+            if (m_radiusBoxListener == null)
+                return;
+
+            if (TextInput.instance != null)
+                TextInput.instance.m_inputField.onValueChanged.RemoveListener(m_radiusBoxListener);
+
+            m_radiusBoxListener = null;
+        }
+
+        private void OnRadiusBoxChanged(string text)
+        {
+            try
+            {
+                TextInput input = TextInput.instance;
+
+                // Closed, or the box now belongs to a sign, a rename or another ward.
+                if (input == null || !input.m_panel.activeSelf || !ReferenceEquals(s_queuedReceiver(input), this))
+                {
+                    StopWatchingRadiusBox();
+                    return;
+                }
+
+                // Anything but a digit is dropped here, not through the field's contentType: the field is shared, and a
+                // contentType left on it would strip the letters from the next sign's text when TextInput.Show sets it.
+                string shown = KeepDigits(text);
+
+                if (shown.Length > 0)
+                {
+                    float value = float.Parse(shown);
+                    float clamped = Mathf.Clamp(value, MinRadius, MaxRadius);
+
+                    if (clamped != value)
+                        shown = clamped.ToString("G");
+                }
+
+                if (shown != text)
+                    input.m_inputField.SetTextWithoutNotify(shown);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchSafeZoneControls.OnRadiusBoxChanged failed: " + e);
+            }
         }
 
         // Local-only: applies the radius to this client's copy of the ward. Never writes the ZDO.
@@ -287,6 +351,7 @@ namespace WizshBoneTwitchIntegration.Components
             try
             {
                 ShieldDomeHelper.HideDome(this);
+                StopWatchingRadiusBox();
             }
             catch (Exception e)
             {
@@ -303,6 +368,22 @@ namespace WizshBoneTwitchIntegration.Components
             }
 
             return true;
+        }
+
+        private static string KeepDigits(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return string.Empty;
+
+            var digits = new System.Text.StringBuilder(value.Length);
+
+            foreach (char character in value)
+            {
+                if (character >= '0' && character <= '9')
+                    digits.Append(character);
+            }
+
+            return digits.ToString();
         }
     }
 }
