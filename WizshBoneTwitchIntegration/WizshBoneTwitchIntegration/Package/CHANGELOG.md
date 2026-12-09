@@ -17,6 +17,7 @@
 - Added a "Max Twitch Wards" setting (0 means unlimited). Once the limit is reached, placing another ward is blocked with a message. Existing wards are kept if you lower the limit. On a dedicated server a client only counts the wards near it, so it can place more than the limit there.
 - Added a "Show safe zone message" setting (on by default) for the "Streamer is in a safe zone!" message.
 - The placement ghost of the ward no longer acts as a safe zone while you are positioning it.
+- The ward radius is now 1-100 m (was 3-1000), and its text box doesn't accept anything outside that. A ward saved with a larger radius uses 100 m.
 - The Settings tab now pairs "Twitch Ward buildable" with "Max Twitch Wards" and "Twitch Ward recipe" with "Show safe zone message", and "Show death counter" with "Show top death causers".
 
 #### Monsters
@@ -32,7 +33,10 @@
 - Claims made with `!claim` or `claim:` now have their own saved data. Existing claims are converted automatically. Fixed a `|` in a `claim:` name breaking the claim after a relog (also for existing claims), and a `claim:` rename that could overwrite the settings of an older redeem creature.
 - A claim now remembers the streamer by Twitch ID instead of name, so it keeps expiring and getting its number (`[2]`) after the streamer changes their Twitch name.
 - Fixed `claim:` on a tame that was already claimed keeping the old claim: the old viewer could still `!unclaim` it and its chat was handled twice. Fixed `claim:` without a name leaving a broken claim behind. Fixed a claimed tame keeping the viewer's name when released after a relog, and a Rocky losing its name when released.
-- Releasing a claim of a viewer with their own colour now plays the same effect as claiming. A Rocky now gets a small effect on claim and release too.
+- Releasing a claim of a viewer with their own colour now plays the same effect as claiming. A Rocky now gets a small effect on claim and release too. Every player sees the effect once, at the moment the colour changes.
+- A viewer's colours are now saved on the creature, its claim and its ragdoll, so every player sees the same colours, also players who don't have that viewer in their viewers list. They come from the viewers list of the player who spawned or claimed the creature. Existing creatures and claims get the colours of the player whose game converts them.
+- A viewer without a colour is no longer recoloured white. The viewer editor has a "No color" button to remove a viewer's colour. A viewer whose name has capitals in `viewers.yaml` now gets their colour too.
+- Fixed released creatures with more than one material (like Bonemass or a Lox) losing part of their look, and starred creatures losing their star tint.
 - Creatures summoned by a redeem's creature now follow the "ignore safe zone" setting of the redeem too.
 - Fixed a viewer's chat message replacing the talk message of the redeem itself.
 - Fixed the damage of creatures still being scaled with the "Health/damage scaling" setting off. A health or damage scale set on the creature itself replaces the general one, and only applies with the setting on.
@@ -79,6 +83,7 @@
 - Fixed surprise chests that could stay in the world forever after a relog, or when the player who opened them left. The chest now continues where it was, and old chests that are stuck open disappear by themselves.
 - Creatures from a surprise chest now follow the "ignore safe zone" setting of the redeem.
 - A surprise chest that has nothing to spawn is now refunded before its announcement is shown, and one that is about to spawn while the streamer is respawning is refunded too.
+- Fixed the opening effect of a surprise chest never disappearing, with an extra copy for every player nearby. It also no longer plays again for a chest that was already open when it loaded.
 
 ### 1.0.2
 ---

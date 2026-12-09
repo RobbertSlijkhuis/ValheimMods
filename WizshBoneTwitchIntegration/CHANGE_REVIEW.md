@@ -51,3 +51,4 @@ Collected during the review so everything can be tested in one go. Remove a line
 |------|------|-------|
 | 4 | A fire-damage shower object (projectile) lights a fire: the fire and the lingering ground fire still deal the redeem's damage and credit the redeemer, also when another player owns the area. **Failed (2026-12-06):** once the fire starts it deals about 4 damage to a player who doesn't own the area, and about 45 to the owner. Not investigated yet. | Multiplayer |
 | 8 | A world with redeem objects from 1.0.2 (creatures, chests, traps, pieces), loaded by two players, the second one not the owner: the objects keep their settings and no errors appear in either log. | Multiplayer, a 1.0.2 save |
+| 8 | Same world, with a different color for the redeemer in each player's viewers file: once the owner has converted a creature or claim, both players see the owner's colors without reloading (see `VIEWER_COLOR_TODO.md`, item 6). | Same |
