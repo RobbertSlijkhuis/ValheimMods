@@ -63,11 +63,12 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Upgrades <paramref name="data"/> (just deserialized from <paramref name="path"/>) in
+        /// Upgrades <paramref name="data"/> (just deserialized from <paramref name="yaml"/>) in
         /// place, as far as it can now: to <see cref="CurrentVersion"/> once the steps at spawn can
         /// run, otherwise to <see cref="LastReadVersion"/>. Returns true if the version went up. Idempotent.
+        /// <paramref name="source"/> (a file path, or what the text is) is only for the log.
         /// </summary>
-        public static bool Migrate(ModData data, string path)
+        public static bool Migrate(ModData data, string yaml, string source)
         {
             if (data == null || data.version >= CurrentVersion)
                 return false;
@@ -78,7 +79,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             // MIGRATION(1.0.1): profile step 1, at read. v0 -> v1: new-UI settings/title changes.
             if (data.version < 1)
             {
-                MigrateBoatSafezone(data, path);
+                MigrateBoatSafezone(data, yaml, source);
                 StripBakedTitlePrefix(data);
             }
 
@@ -94,7 +95,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (reachable <= from)
                 return false;
 
-            Jotunn.Logger.LogWarning($"[WBTI] Migrated profile file '{path}' from format v{from} to v{reachable}.");
+            Jotunn.Logger.LogWarning($"[WBTI] Migrated profile '{source}' from format v{from} to v{reachable}.");
             data.version = reachable;
             return true;
         }
@@ -227,12 +228,12 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// (true = boats act as a safezone), so the value is inverted. A profile that never set the
         /// old key already gets the equivalent default (allow = true, safezoneBoats = false).
         /// </summary>
-        private static void MigrateBoatSafezone(ModData data, string path)
+        private static void MigrateBoatSafezone(ModData data, string yaml, string source)
         {
             if (data.settings == null)
                 return;
 
-            bool? allowOnBoats = ReadLegacySettings(path)?.allowRedeemsOnBoats;
+            bool? allowOnBoats = ReadLegacySettings(yaml, source)?.allowRedeemsOnBoats;
             if (allowOnBoats.HasValue)
                 data.settings.safezoneBoats = !allowOnBoats.Value;
         }
@@ -271,7 +272,8 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         // MIGRATION(1.0.1): profile step 1 (boat safe zone).
-        private static LegacySettings ReadLegacySettings(string path)
+        // Reads the keys the current model no longer has from the same text the profile was read from.
+        private static LegacySettings ReadLegacySettings(string yaml, string source)
         {
             try
             {
@@ -280,12 +282,12 @@ namespace WizshBoneTwitchIntegration.Helpers
                     .IgnoreUnmatchedProperties()
                     .Build();
 
-                using (StreamReader reader = new StreamReader(path))
+                using (StringReader reader = new StringReader(yaml ?? ""))
                     return deserializer.Deserialize<LegacyModData>(reader)?.settings;
             }
             catch (System.Exception e)
             {
-                Jotunn.Logger.LogWarning($"[WBTI] Could not read legacy settings keys from '{path}': {e.Message}");
+                Jotunn.Logger.LogWarning($"[WBTI] Could not read legacy settings keys from '{source}': {e.Message}");
                 return null;
             }
         }
@@ -294,8 +296,8 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// Persists the migration for every profile on disk (one-time, at startup), so profiles
         /// that are never opened - and therefore never re-saved - still end up in the current
         /// format. The pre-migration file is kept next to it as profile.yaml.premigration.bak.
-        /// Read-only profiles are skipped: synced ones are re-downloaded and migrated in memory
-        /// on read anyway, and locked built-in ones are restored from stock before every read.
+        /// Read-only (locked built-in) profiles are skipped: they are restored from stock before
+        /// every read.
         /// </summary>
         public static void MigrateAllProfilesOnDisk()
         {

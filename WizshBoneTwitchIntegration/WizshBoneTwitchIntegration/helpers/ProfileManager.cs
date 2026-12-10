@@ -21,7 +21,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// <summary>
         /// Built-in profiles that always exist: they can be neither deleted nor renamed, and
         /// <see cref="Init"/> re-creates any that is missing from its stock content. <c>Locked</c>
-        /// ones are also read-only (like a synced profile) and are restored from their stock
+        /// ones are also read-only and are restored from their stock
         /// content before every read (see <see cref="TryGetLockedSeedWriter"/>), so they can't drift
         /// from what the mod ships. None are locked today: they are ordinary editable profiles
         /// that can be put back to their stock content with <see cref="ResetProfile"/>.
@@ -60,17 +60,17 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Content can't be edited: a synced profile (owned by whoever synced it) or a locked
-        /// built-in one. Gates every edit, import and copy-into path.
+        /// Content can't be edited: a locked built-in profile. Gates every edit, import and copy-into
+        /// path. A synced profile is no longer read-only (SYNC_ISSUES.md decisions 2 and 3).
         /// </summary>
         public static bool IsReadOnlyProfile(string name)
         {
-            return IsLockedProfile(name) || IsSyncedProfile(name);
+            return IsLockedProfile(name);
         }
 
         /// <summary>
-        /// Puts a built-in profile back to its stock redeems and settings and clears its synced
-        /// marker (so it is editable again). The caller reloads the data if it is the active one.
+        /// Puts a built-in profile back to its stock redeems and settings. The caller reloads the
+        /// data if it is the active one.
         /// </summary>
         public static bool ResetProfile(string name, out string error)
         {
@@ -84,11 +84,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                 string path = GetRedeemPath(name);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 profile.WriteSeed(path);
-
-                string syncedMarker = $"{ProfilesPath}/{name}/.synced";
-                if (File.Exists(syncedMarker))
-                    File.Delete(syncedMarker);
-
                 return true;
             }
 
@@ -138,7 +133,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         public static string ActiveProfile { get; private set; } = NormalProfileName;
 
         /// <summary>Why the active profile's redeems/settings were just replaced.</summary>
-        public enum ActiveProfileChange { Sync, Switch, Import, Reload }
+        public enum ActiveProfileChange { Sync, Switch, Import, Reload, Restore }
 
         /// <summary>
         /// Raised after the active profile's data was replaced wholesale (switched to another
@@ -146,6 +141,28 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// a working copy of the old data (e.g. an open redeem editor) must drop it.
         /// </summary>
         public static event System.Action<ActiveProfileChange> ActiveProfileDataReplaced;
+
+        /// <summary>
+        /// Reads the active profile's redeems and settings from disk again, after its file was replaced (reload, reset,
+        /// restore, sync). Goes through TwitchCustomRewards when there is one, so the Twitch rewards follow when
+        /// redeems are on. Raises <see cref="ActiveProfileDataReplaced"/> even when a part fails: a reload can fail
+        /// halfway (redeems read, settings not), and whatever holds the old data must still follow what is in memory.
+        /// False when a part failed.
+        /// </summary>
+        public static bool ReloadActiveProfile(ActiveProfileChange reason)
+        {
+            TwitchIntegration.TwitchCustomRewards customRewards =
+                Game.instance?.gameObject?.GetComponent<TwitchIntegration.TwitchCustomRewards>();
+
+            bool reloaded = customRewards != null
+                ? customRewards.ReloadRewards()
+                : RedeemHelper.Reload();
+
+            reloaded &= ProfileSettingsHelper.Reload();
+            RaiseActiveProfileDataReplaced(reason);
+
+            return reloaded;
+        }
 
         internal static void RaiseActiveProfileDataReplaced(ActiveProfileChange reason)
         {
@@ -315,15 +332,35 @@ namespace WizshBoneTwitchIntegration.Helpers
                 ExtraConfigHelper.WriteDefaultRedeemsTo(GetRedeemPath(ActiveProfile));
             }
 
+            DeleteSyncedMarkers();
             ProfileMigrationHelper.MigrateAllProfilesOnDisk();
+        }
+
+        // MIGRATION(1.0.3): synced profiles were marked read-only with an empty ".synced" file. Nothing reads it any
+        // more (SYNC_ISSUES.md decision 10); removed so a profile folder only holds what is used.
+        private static void DeleteSyncedMarkers()
+        {
+            foreach (string profileName in GetProfiles())
+            {
+                string marker = $"{ProfilesPath}/{profileName}/.synced";
+
+                try
+                {
+                    if (File.Exists(marker))
+                        File.Delete(marker);
+                }
+                catch (System.Exception e)
+                {
+                    Jotunn.Logger.LogWarning($"[WBTI] Could not delete the old synced marker of profile '{profileName}': {e.Message}");
+                }
+            }
         }
 
         /// <summary>
         /// Creates a profile. With no <paramref name="sourceProfile"/> it is empty (no redeems or
         /// creature groups, default settings); otherwise it is a copy of that profile's
         /// profile.yaml (redeems, creature groups and settings), which needn't be the active
-        /// profile. The .synced marker is not copied, so the new profile is locally owned.
-        /// The stock default redeems are only seeded by <see cref="Init"/>.
+        /// profile. The stock default redeems are only seeded by <see cref="Init"/>.
         /// </summary>
         public static bool CreateProfile(string name, out string error, string sourceProfile = null)
         {
@@ -376,8 +413,8 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// <summary>
         /// Copies a profile's profile.yaml (settings and all, since they now live in the same
         /// file) into a new profile with the given name. <paramref name="sourceProfile"/> defaults
-        /// to the active profile. The .synced marker is intentionally not copied so the clone is
-        /// locally owned. Fails if the name is invalid or a profile with that name already exists.
+        /// to the active profile. Only profile.yaml is copied (not its backups or leaderboards).
+        /// Fails if the name is invalid or a profile with that name already exists.
         /// </summary>
         public static bool CopyProfileTo(string newProfileName, out string error, string sourceProfile = null)
         {
@@ -440,9 +477,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             ActiveProfile = name;
             File.WriteAllText(ActiveProfileFile, name);
-            RedeemHelper.Reload();
-            ProfileSettingsHelper.Reload();
-            RaiseActiveProfileDataReplaced(ActiveProfileChange.Switch);
+            ReloadActiveProfile(ActiveProfileChange.Switch);
             return true;
         }
 
@@ -465,16 +500,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             Directory.Delete(profilePath, recursive: true);
             return true;
-        }
-
-        public static bool IsSyncedProfile(string profileName)
-        {
-            return File.Exists($"{ProfilesPath}/{profileName}/.synced");
-        }
-
-        internal static void MarkAsSynced(string profileName)
-        {
-            File.WriteAllText($"{ProfilesPath}/{profileName}/.synced", "");
         }
 
         /// <summary>
@@ -505,6 +530,21 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
+        /// The existing profile whose name matches <paramref name="profileName"/> apart from capitals, or the name as
+        /// given when there is none. Windows ignores capitals in folder names, so "myprofile" is the folder of
+        /// "MyProfile": a name typed or received with other capitals must be changed to this before it is compared
+        /// with another name (e.g. <see cref="ActiveProfile"/>), or it writes to a profile it doesn't recognise.
+        /// </summary>
+        public static string GetExistingProfileName(string profileName)
+        {
+            if (string.IsNullOrEmpty(profileName))
+                return profileName;
+
+            return GetProfiles().FirstOrDefault(p => string.Equals(p, profileName, System.StringComparison.OrdinalIgnoreCase))
+                ?? profileName;
+        }
+
+        /// <summary>
         /// The checks <see cref="ImportProfileTo"/> would reject on. Callers that need to do
         /// something irreversible before importing (e.g. turning redeems off) run this first so
         /// a doomed import doesn't cost the user anything.
@@ -512,6 +552,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         public static bool ValidateImport(string sourceFilePath, string targetProfileName, out string error)
         {
             error = null;
+            targetProfileName = GetExistingProfileName(targetProfileName);
 
             if (!File.Exists(sourceFilePath))
             {
@@ -540,6 +581,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         {
             profileCreated = false;
 
+            // Matched to the existing folder's spelling, so the active-profile check below sees it.
+            targetProfileName = GetExistingProfileName(targetProfileName);
+
             if (!ValidateImport(sourceFilePath, targetProfileName, out error))
                 return false;
 
@@ -550,7 +594,15 @@ namespace WizshBoneTwitchIntegration.Helpers
                 profileCreated = true;
             }
 
-            File.Copy(sourceFilePath, GetRedeemPath(targetProfileName), overwrite: true);
+            string targetPath = GetRedeemPath(targetProfileName);
+
+            // The profile it replaces goes into its backups (SYNC_ISSUES.md decision 8) once the imported file is
+            // safely copied next to it; a failed backup throws, so the import doesn't go on without one.
+            FileReplaceHelper.WriteThenSwap(targetPath,
+                p => File.Copy(sourceFilePath, p, overwrite: true),
+                File.Exists(targetPath)
+                    ? () => ProfileBackupHelper.Add(targetProfileName, ProfileBackupHelper.SourceImport, Path.GetFileName(sourceFilePath))
+                    : (System.Func<System.Action>)null);
 
             // Settings now live inside profile.yaml (see ModData.settings), so importing the
             // file carries them along automatically. A source file with no "settings:" key just
@@ -558,11 +610,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             // as "use defaults" - no separate settings file needs writing here.
 
             if (targetProfileName == ActiveProfile)
-            {
-                RedeemHelper.Reload();
-                ProfileSettingsHelper.Reload();
-                RaiseActiveProfileDataReplaced(ActiveProfileChange.Import);
-            }
+                ReloadActiveProfile(ActiveProfileChange.Import);
 
             return true;
         }
@@ -580,12 +628,6 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (IsProtectedProfile(oldName))
             {
                 error = $"Cannot rename '{oldName}' - it is a built-in profile.";
-                return false;
-            }
-
-            if (IsSyncedProfile(oldName))
-            {
-                error = $"Cannot rename '{oldName}' - it is a synced (read-only) profile.";
                 return false;
             }
 

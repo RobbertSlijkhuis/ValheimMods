@@ -352,16 +352,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         {
             data.version = FormatVersion;
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-
-            // Temp file + replace, so a crash mid-write can't leave a truncated stats file.
-            string tempPath = path + ".tmp";
-            File.WriteAllText(tempPath, s_serializer.Serialize(data));
-
-            if (File.Exists(path))
-                File.Replace(tempPath, path, null);
-            else
-                File.Move(tempPath, path);
+            // Written next to the file and swapped in, so a crash mid-write can't leave a truncated stats file.
+            string text = s_serializer.Serialize(data);
+            FileReplaceHelper.WriteThenSwap(path, p => File.WriteAllText(p, text));
         }
 
         private static LeaderboardFile ReadFile(string path)

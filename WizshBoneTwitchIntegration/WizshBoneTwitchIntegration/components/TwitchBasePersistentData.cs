@@ -163,6 +163,12 @@ namespace WizshBoneTwitchIntegration.Components
 
                 StartClaimWatcher();
 
+                // Boats, chests, portals and crops carry their own indestructible/safe zone settings. The ward adds its
+                // own (TwitchSafeZoneControls), as it is a custom piece.
+                TwitchBuiltSettings.Kind? builtKind = TwitchBuiltSettings.KindOf(gameObject);
+                if (builtKind != null)
+                    TwitchBuiltSettings.Ensure(gameObject, builtKind.Value);
+
                 var flags = (PersistentComponentFlags)m_netView.GetZDO().GetInt(s_activeComponentsHash, 0);
 
                 m_isRedeemSpawn = flags.HasFlag(PersistentComponentFlags.RedeemSpawn);

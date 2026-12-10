@@ -74,14 +74,20 @@ namespace WizshBoneTwitchIntegration.Models
         public float deathSoundVolume = 1f; // 0..1, on top of Valheim's master/SFX volume
 
         /// <summary>
-        /// Copies the personal preferences - the settings a read-only (synced or locked built-in)
-        /// profile still lets its user change: everything under Chatting and HUD, plus enable
-        /// redeems on login, auto resolve and the redeem discount. Everything else is the
-        /// profile's fixed content. Keep in sync with the Settings/Home tab sections that stay
-        /// editable on a read-only profile.
+        /// Copies the player's own settings: the ones an accepted sync keeps (SYNC_ISSUES.md
+        /// decision 4) and a locked built-in profile still lets its user change. That is the
+        /// Settings tab's whole Redeems section (login, auto resolve, prefix, the three rejects)
+        /// plus the discount, all of Chatting, Deaths and Status HUD, and "Show safe zone message".
+        /// Everything else is the profile's shared content. Keep in sync with the Settings/Home tab
+        /// rows that stay editable on a locked profile.
         /// </summary>
         public void CopyPersonalSettingsFrom(ProfileSettingsData source)
         {
+            redeemTitlePrefix = source.redeemTitlePrefix;
+            rejectWhenPaused = source.rejectWhenPaused;
+            rejectWhenSleeping = source.rejectWhenSleeping;
+            rejectWhenTeleporting = source.rejectWhenTeleporting;
+
             chattingEnabled = source.chattingEnabled;
             chattingBlackList = source.chattingBlackList;
             chattingClaimDuration = source.chattingClaimDuration;

@@ -12,12 +12,25 @@
 - Removed the "Quick test redeem key" setting and the WBTISetQuickRedeem command. Redeems can still be tested with the Test button in the Redeems tab and the WBTIUseRedeem command.
 - A redeem that fails because of an unexpected error is now refunded automatically, and the viewer is told in chat ("something went wrong!"). Before, it was left unresolved in the redeem history.
 - Fixed number fields reading 1.5 as a different number when your PC uses a decimal comma. Both 1.5 and 1,5 now work.
+- Added a Messages button to the window's top bar. It lists this session's messages: every notification, and every profile sync you sent or received.
+
+#### Profiles
+- **Sync now asks first.** A synced profile is no longer written to the other players' games straight away. Each player gets a message ("Profile 'X' from Y is waiting - press F3"); opening the window shows who sent it and which redeems it adds and removes, with Accept, Decline and Later.
+- The player who syncs sees a panel on the right side of the screen with every player it went to and their answer as it comes in (waiting, accepted, declined, failed, replaced by a newer sync, or left the game). Close it with its X; the sync's entry under Messages opens it again.
+- Accepting a sync keeps your own settings: the whole Redeems section (enable on login, auto resolve, prefix, the three "reject when" settings), the discount, Chatting, Deaths, Status HUD and "Show safe zone message". A profile you didn't have yet is added as it was sent.
+- Synced profiles are no longer read-only. You can edit, rename and sync them again like any other profile. Old synced profiles are unlocked automatically.
+- The built-in profiles "Normal" and "Chatting only" can now be synced too. Reset still puts yours back to the original.
+- Added backups: before a sync or an import replaces a profile, the version it replaces is kept. Each profile keeps its last 5, with the date and where the new version came from. The new Backups button in the Profiles tab lists them, with a Restore button for each. Backups stay on your PC: they are never synced, exported or copied. Your own edits don't make a backup.
+- Before, a sync kept only one copy of the profile it replaced (`profile.yaml.bak`), and your next save overwrote it.
 
 #### Twitch Ward
 - Added a "Max Twitch Wards" setting (0 means unlimited). Once the limit is reached, placing another ward is blocked with a message. Existing wards are kept if you lower the limit. On a dedicated server a client only counts the wards near it, so it can place more than the limit there.
 - Added a "Show safe zone message" setting (on by default) for the "Streamer is in a safe zone!" message.
 - The placement ghost of the ward no longer acts as a safe zone while you are positioning it.
-- The ward radius is now 1-100 m (was 3-1000), and its text box doesn't accept anything outside that. A ward saved with a larger radius uses 100 m.
+- The ward radius is now 1-100 m (was 3-1000). A ward saved with a larger radius uses 100 m.
+- Using a ward now opens a settings panel with its radius and whether it pushes and burns creatures. Any player can change them, and every player sees the change.
+- **Built things now keep the settings they were built with**, for every player: a ward's push and burn, a boat's safe zone, push and burn, and whether a boat, chest, portal or crop is indestructible. Before, every player's game used their own profile's settings, so players with different profiles saw a different world. The settings now only apply to things you build from then on. Things built before this update get the settings of the player whose game loads them first.
+- A trader's safe zone no longer pushes, burns or blocks creatures, arrows or hits. It only stops redeems for the streamer.
 - The Settings tab now pairs "Twitch Ward buildable" with "Max Twitch Wards" and "Twitch Ward recipe" with "Show safe zone message", and "Show death counter" with "Show top death causers".
 
 #### Monsters

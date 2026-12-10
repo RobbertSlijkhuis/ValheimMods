@@ -28,6 +28,20 @@ namespace WizshBoneTwitchIntegration.Gui
             Set(on, "redeems-over-limit", "Redeems need fixing! (over Twitch's limit)", Color.red, PriorityProblem);
         }
 
+        /// <summary>
+        /// Synced profiles are waiting for this player's answer (SYNC_ISSUES.md decision 13). On while any offer waits;
+        /// the offer dialog opens with the window.
+        /// </summary>
+        public static void SetSyncOffer(int waiting, ProfileSyncHelper.SyncOffer next)
+        {
+            string key = WindowKeyHelper.Describe();
+            string text = waiting == 1 && next != null
+                ? $"Profile '{next.ProfileName}' from {next.SenderName} is waiting - press {key}"
+                : $"{waiting} synced profiles are waiting - press {key}";
+
+            Set(waiting > 0, "sync-offer", text, GUIManager.Instance?.ValheimOrange ?? Color.yellow, PriorityNotice);
+        }
+
         private static void Set(bool on, string id, string text, Color color, int priority, Func<bool> visibleWhen = null)
         {
             WizshBoneGUI gui = Game.instance?.gameObject.GetComponent<WizshBoneGUI>();

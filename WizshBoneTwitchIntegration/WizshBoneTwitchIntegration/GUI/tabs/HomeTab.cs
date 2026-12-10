@@ -175,13 +175,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             int totalRedeems = RedeemHelper.redeems.Count;
             int enabledRedeems = RedeemHelper.redeems.Count(r => r.enabled);
 
-            // A synced profile's redeems are read-only - only its owner can change and re-sync
-            // them. Every Home setting (chatting, auto-resolve, enable-on-login, discount) stays
-            // editable; on Home only "Create a new redeem" is locked. The same goes for a locked
-            // built-in profile: these are personal preferences, not part of its fixed content.
-            bool isSynced = ProfileManager.IsReadOnlyProfile(ProfileManager.ActiveProfile);
+            // A locked built-in profile's redeems are read-only. Every Home setting (chatting,
+            // auto-resolve, enable-on-login, discount) stays editable; on Home only "Create a new
+            // redeem" is locked: these are personal preferences, not part of its fixed content.
+            bool isReadOnly = ProfileManager.IsReadOnlyProfile(ProfileManager.ActiveProfile);
 
-            BuildActiveProfileCard(CardTopCenter(0, 0), totalRedeems, isSynced);
+            BuildActiveProfileCard(CardTopCenter(0, 0), totalRedeems, isReadOnly);
 
             BuildToggleCard(
                 CardTopCenter(0, 1), "Redeem status",
@@ -221,7 +220,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             createBtnObj.SetActive(true);
             Button createBtn = createBtnObj.GetComponent<Button>();
             createBtn.onClick.AddListener(() => OnCreateRedeemRequested?.Invoke());
-            createBtn.interactable = !isSynced;
+            createBtn.interactable = !isReadOnly;
         }
 
         private static Vector2 CardTopCenter(int row, int col)
@@ -265,16 +264,14 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         // ── card builders ────────────────────────────────────────────────────────────────────
 
-        private void BuildActiveProfileCard(Vector2 topCenter, int totalRedeems, bool isSynced)
+        private void BuildActiveProfileCard(Vector2 topCenter, int totalRedeems, bool isReadOnly)
         {
             GameObject card = GuiHelper.CreateCard(m_overviewRoot, topCenter, CardWidth, CardHeight);
 
             GuiHelper.CreateCardTitle(card, "Active profile", CardWidth - 24f);
             GuiHelper.CreateCardText(card, ProfileManager.ActiveProfile, -54f, 22, GUIManager.Instance.ValheimOrange, CardWidth - 24f, height: 30f);
 
-            string readOnlyNote = ProfileManager.IsLockedProfile(ProfileManager.ActiveProfile) ? " - built-in, read-only"
-                : isSynced ? " - synced, read-only"
-                : "";
+            string readOnlyNote = isReadOnly ? " - built-in, read-only" : "";
             GuiHelper.CreateCardDescription(card, $"{totalRedeems} redeems configured" + readOnlyNote, CardWidth - 24f);
         }
 

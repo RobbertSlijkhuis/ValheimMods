@@ -24,7 +24,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         public static void TryBlock(Projectile projectile)
         {
-            if (!TwitchSafeZone.HasActiveSafeZones || !TwitchSafeZone.KeepsMonstersOut)
+            if (!TwitchSafeZone.HasActiveSafeZones)
                 return;
 
             ZNetView nview = projectile.GetComponent<ZNetView>();
@@ -41,7 +41,8 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             // Only where the projectile is matters, not where it was fired from: one fired by a
             // monster that clipped into the zone is destroyed on its first step too.
-            if (!TwitchSafeZone.IsInsideEnabledSafeZone(position))
+            // Only zones that keep monsters out (push on); the zone test checks that per zone.
+            if (!TwitchSafeZone.IsInsideMonsterBlockingZone(position))
                 return;
 
             // Deliberately not Projectile.OnHit (which vanilla's shield calls): that would run

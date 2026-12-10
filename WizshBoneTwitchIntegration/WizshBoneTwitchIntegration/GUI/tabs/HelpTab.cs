@@ -40,9 +40,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "your entire setup at once. You can import, export, copy and even sync profiles. That lets you share " +
                 "a profile, make a copy to adjust it slightly, or make sure you and your friends have the same " +
                 "Redeems and Settings." +
-                "\n\nBuilt-in profiles (Normal and Chatting only, shown in grey-blue) ship with the mod. They can't be renamed, deleted or synced, but Reset puts one back to its original redeems and settings." +
-                "\n\nSynced profiles are read-only for everyone except the owner, so only the owner can push changes. " +
-                "This prevents drift: some redeems read values from their configuration, and those must be the same for everyone!" +
+                "\n\nBuilt-in profiles (Normal and Chatting only, shown in grey-blue) ship with the mod. They can't be renamed or deleted, but Reset puts one back to its original redeems and settings." +
+                "\n\nSync sends a profile to every player online. Each player is asked first (press F3 when the message shows), " +
+                "and keeps their own Redeems, Chatting, Deaths and Status HUD settings. The profile it replaces is kept under Backups. " +
+                "You see who accepted it, and can look it up again under Messages." +
                 "\n\nA redeem history (the last 1000 redeems) is kept, which allows you to complete redeems or refund points. " +
                 "If you like to have control over that, I recommend keeping auto-resolve off.",
             ["Redeems"] =

@@ -35,6 +35,9 @@ namespace WizshBoneTwitchIntegration.Commands
         {
             m_report = new SelfTestReport("WBTI");
             m_report.LogHeader("Profile");
+
+            if (m_report.RefuseWhileRedeemsLive("Profile"))
+                return;
             m_testProfiles.Clear();
 
             bool keepProfiles = args.Any(a => a.Equals("--keep", StringComparison.OrdinalIgnoreCase));
@@ -186,12 +189,15 @@ namespace WizshBoneTwitchIntegration.Commands
                 RedeemHelper.redeems?.Count == (reloadedActive?.redeems?.Count ?? -1),
                 "Import (overwrite, active): RedeemHelper reflects the reload");
 
-            // 8. Import into a synced (read-only) profile is rejected
-            string syncedName = NewTestName("synced");
-            m_report.Check(ProfileManager.CreateProfile(syncedName, out _), "Synced: create profile");
-            Track(syncedName);
-            ProfileManager.MarkAsSynced(syncedName);
-            m_report.Check(!ProfileManager.ImportProfileTo(exportPath, syncedName, out _, out _), "Import: rejected for synced profile");
+            // 8. Backups (SYNC_ISSUES.md decision 8): an import over a profile backs up the version it replaced, a new
+            // profile gets none.
+            List<ProfileBackupEntry> overBackups = ProfileBackupHelper.Read(overwriteTarget);
+            m_report.Check(
+                overBackups.Count == 1 && overBackups[0].source == ProfileBackupHelper.SourceImport && overBackups[0].from == Path.GetFileName(exportPath),
+                "Backups: import over a profile adds one, with source Import and the file name");
+            m_report.Check(!ProfileBackupHelper.HasBackups(importNewName), "Backups: import as a new profile adds none");
+            TestBackups();
+            TestCompareRedeems();
 
             // 9. ResolveImportProfileName (pure string logic, no filesystem involved)
             m_report.Check(ProfileManager.ResolveImportProfileName("myprofile (1).yaml") == "myprofile", "ResolveImportProfileName: strips '(1)' suffix");
@@ -226,6 +232,15 @@ namespace WizshBoneTwitchIntegration.Commands
                 m_report.Check(
                     replacements.Count == 2 && replacements[1] == ProfileManager.ActiveProfileChange.Import,
                     "Event: importing over the active profile raises Import");
+
+                // Windows ignores capitals in folder names: the same profile typed in other capitals is still the active one.
+                ProfileManager.ImportProfileTo(exportPath, copyTarget.ToUpperInvariant(), out bool createdUpper, out _);
+                m_report.Check(
+                    !createdUpper && replacements.Count == 3 && replacements[2] == ProfileManager.ActiveProfileChange.Import,
+                    "Event: importing over the active profile in other capitals raises Import too");
+                m_report.Check(
+                    ProfileManager.GetExistingProfileName(copyTarget.ToUpperInvariant()) == copyTarget,
+                    "GetExistingProfileName: other capitals give the existing folder's name");
             }
             finally
             {
@@ -289,7 +304,6 @@ namespace WizshBoneTwitchIntegration.Commands
                 "Rename: folder actually renamed on disk");
 
             m_report.Check(!ProfileManager.RenameProfile(renameTargetNew, copyTarget, out _), "Rename: colliding name rejected");
-            m_report.Check(!ProfileManager.RenameProfile(syncedName, syncedName + "_x", out _), "Rename: synced profile rejected");
 
             string sourceRenamed = source + "_renamed";
             m_report.Check(ProfileManager.RenameProfile(source, sourceRenamed, out _), "Rename: active profile rename succeeds");
@@ -299,6 +313,98 @@ namespace WizshBoneTwitchIntegration.Commands
 
             // 14. Delete - last on purpose: doubles as the run's actual teardown (unless --keep).
             TestDelete(originalActive, keepProfiles);
+        }
+
+        /// <summary>
+        /// At most <see cref="ProfileBackupHelper.MaxBackups"/>, newest first; a restore puts the version back and adds
+        /// no backup itself. Each version has one redeem titled with its number, so they can be told apart.
+        /// </summary>
+        private void TestBackups()
+        {
+            string name = NewTestName("bk");
+            m_report.Check(ProfileManager.CreateProfile(name, out _), "Backups: create profile");
+            Track(name);
+            string path = ProfileManager.GetRedeemPath(name);
+
+            const int Versions = ProfileBackupHelper.MaxBackups + 2;
+            for (int i = 1; i <= Versions; i++)
+            {
+                ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { new RedeemData { title = "Version " + i } });
+                ProfileBackupHelper.Add(name, ProfileBackupHelper.SourceSync, "Sender " + i);
+            }
+
+            List<ProfileBackupEntry> backups = ProfileBackupHelper.Read(name);
+            m_report.Check(backups.Count == ProfileBackupHelper.MaxBackups, $"Backups: at most {ProfileBackupHelper.MaxBackups} are kept");
+            m_report.Check(
+                backups.Count > 0 && backups[0].from == "Sender " + Versions && backups[backups.Count - 1].from == "Sender " + (Versions - ProfileBackupHelper.MaxBackups + 1),
+                "Backups: newest first, the oldest dropped");
+            m_report.Check(backups.Count > 0 && backups[0].redeemCount == 1, "Backups: redeem count stored");
+
+            // Restore the oldest kept one.
+            int oldest = backups.Count - 1;
+            m_report.Check(ProfileBackupHelper.Restore(name, backups[oldest], out string restoreError), "Backups: restore succeeds " + (restoreError ?? ""));
+            m_report.Check(File.ReadAllText(path) == backups[oldest].yaml, "Backups: restore puts that version back");
+            m_report.Check(ProfileBackupHelper.Read(name).Count == backups.Count, "Backups: a restore adds no backup");
+            m_report.Check(!ProfileBackupHelper.Restore(name, null, out _), "Backups: no backup given is rejected");
+
+            // The list as the Backups dialog showed it, then a sync adds a backup at the top (every row moves down):
+            // the row's own backup is still the one put back.
+            ProfileBackupEntry shownNewest = backups[0];
+            ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { new RedeemData { title = "Arrived later" } });
+            ProfileBackupHelper.Add(name, ProfileBackupHelper.SourceSync, "Later sender");
+            ProfileBackupHelper.Restore(name, shownNewest, out _);
+            m_report.Check(File.ReadAllText(path) == shownNewest.yaml, "Backups: restore puts back the shown backup, even after a new one was added");
+            m_report.Check(!File.Exists(path + ".incoming"), "Backups: restore leaves no file next to the profile");
+
+            // A replace that fails after the backup was made takes it back out again.
+            string backupsBefore = File.ReadAllText(ProfileBackupHelper.GetPath(name));
+            Action undoBackup = ProfileBackupHelper.Add(name, ProfileBackupHelper.SourceSync, "Undone");
+            undoBackup();
+            m_report.Check(File.ReadAllText(ProfileBackupHelper.GetPath(name)) == backupsBefore, "Backups: undo puts the list back as it was");
+
+            // A backups file that can't be read is kept aside, never overwritten.
+            string backupsPath = ProfileBackupHelper.GetPath(name);
+            const string Damaged = "backups: [ this is not: valid";
+            File.WriteAllText(backupsPath, Damaged);
+            ProfileBackupHelper.Add(name, ProfileBackupHelper.SourceSync, "After damage");
+            string[] aside = Directory.GetFiles(Path.GetDirectoryName(backupsPath), Path.GetFileName(backupsPath) + ".unreadable-*");
+            m_report.Check(aside.Length == 1 && File.ReadAllText(aside[0]) == Damaged, "Backups: an unreadable file is kept aside unchanged");
+            m_report.Check(ProfileBackupHelper.Read(name).Count == 1, "Backups: a new list is started next to it");
+        }
+
+        /// <summary>The sync offer dialog's added/removed redeems, compared by redeem id (not title).</summary>
+        private void TestCompareRedeems()
+        {
+            string name = NewTestName("cmp");
+            m_report.Check(ProfileManager.CreateProfile(name, out _), "Compare: create profile");
+            Track(name);
+            string path = ProfileManager.GetRedeemPath(name);
+
+            var kept = new RedeemData { id = RedeemIdHelper.NewId(), title = "Kept" };
+            var gone = new RedeemData { id = RedeemIdHelper.NewId(), title = "Gone" };
+            ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { kept, gone });
+            string ownYaml = File.ReadAllText(path);
+
+            // The incoming version: "Kept" renamed, "Gone" removed, "New" added.
+            var renamed = new RedeemData { id = kept.id, title = "Kept, renamed" };
+            var added = new RedeemData { id = RedeemIdHelper.NewId(), title = "New" };
+            string tempPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.yaml");
+            ExtraConfigHelper.WriteRedeemsConfig(tempPath, null, null, new List<RedeemData> { renamed, added });
+            var offer = new ProfileSyncHelper.SyncOffer { ProfileName = name, SenderName = "Test", Data = ExtraConfigHelper.ReadRedeemsConfigFromText(File.ReadAllText(tempPath)) };
+            File.Delete(tempPath);
+
+            ProfileSyncHelper.CompareRedeems(offer, out List<string> addedTitles, out List<string> removedTitles, out bool isNew, out int incomingCount);
+            m_report.Check(!isNew && incomingCount == 2, "Compare: existing profile, two incoming redeems");
+            m_report.Check(addedTitles.SequenceEqual(new[] { "New" }), "Compare: added by id");
+            m_report.Check(removedTitles.SequenceEqual(new[] { "Gone" }), "Compare: removed by id, a rename is neither");
+
+            var sameOffer = new ProfileSyncHelper.SyncOffer { ProfileName = name, SenderName = "Test", Data = ExtraConfigHelper.ReadRedeemsConfigFromText(ownYaml) };
+            ProfileSyncHelper.CompareRedeems(sameOffer, out addedTitles, out removedTitles, out _, out _);
+            m_report.Check(addedTitles.Count == 0 && removedTitles.Count == 0, "Compare: the same profile adds and removes nothing");
+
+            var newOffer = new ProfileSyncHelper.SyncOffer { ProfileName = NewTestName("cmp_none"), SenderName = "Test", Data = ExtraConfigHelper.ReadRedeemsConfigFromText(ownYaml) };
+            ProfileSyncHelper.CompareRedeems(newOffer, out _, out _, out bool isNewProfile, out _);
+            m_report.Check(isNewProfile, "Compare: a profile this player doesn't have is new");
         }
 
         // MIGRATION(1.0.3): profile step 3, "commandable". Remove with the other MIGRATION(1.0.3) parts.

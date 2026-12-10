@@ -34,6 +34,9 @@ namespace WizshBoneTwitchIntegration.Commands
             m_report = new SelfTestReport("WBTI");
             m_report.LogHeader("Redeem");
 
+            if (m_report.RefuseWhileRedeemsLive("Redeem"))
+                return;
+
             bool keepProfiles = args.Any(a => a.Equals("--keep", StringComparison.OrdinalIgnoreCase));
 
             string originalActive = ProfileManager.ActiveProfile;

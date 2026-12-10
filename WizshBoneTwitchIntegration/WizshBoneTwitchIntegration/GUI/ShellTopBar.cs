@@ -47,6 +47,12 @@ namespace WizshBoneTwitchIntegration.Gui
         /// </summary>
         public const float LoginButtonCenterX = 460f;
 
+        // Between the Login button (ends at 530) and the credit text (starts at 680).
+        private const float MessagesButtonCenterX = 605f;
+
+        /// <summary>Wired up by <see cref="WizshBoneShellGUI"/>: opens/closes the Messages list (<see cref="MessagesPanel"/>).</summary>
+        public Action OnMessagesRequested;
+
         private TwitchAuth m_auth;
         private TwitchCustomRewards m_customRewards;
 
@@ -114,6 +120,18 @@ namespace WizshBoneTwitchIntegration.Gui
             loginBtnObj.SetActive(true);
             loginBtnObj.GetComponent<Button>().onClick.AddListener(Login);
             m_loginButtonText = loginBtnObj.GetComponentInChildren<Text>();
+
+            GameObject messagesBtnObj = GuiHelper.CreateButton(
+                text:      "Messages",
+                parent:    root.transform,
+                anchorMin: new Vector2(0f, 0.5f),
+                anchorMax: new Vector2(0f, 0.5f),
+                position:  new Vector2(MessagesButtonCenterX, 0f),
+                width:     120f,
+                height:    36f
+            );
+            messagesBtnObj.SetActive(true);
+            messagesBtnObj.GetComponent<Button>().onClick.AddListener(() => OnMessagesRequested?.Invoke());
 
             Text credit = GUIManager.Instance.CreateText(
                 text:                $"Created by {Emphasis.Of("DeathWizsh")}",

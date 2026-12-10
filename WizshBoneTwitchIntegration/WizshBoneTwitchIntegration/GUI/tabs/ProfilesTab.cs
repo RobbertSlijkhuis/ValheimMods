@@ -7,6 +7,7 @@ using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
 using WizshBoneTwitchIntegration.Helpers;
+using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Gui.Tabs
@@ -26,6 +27,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private readonly ConfirmDialog m_confirmDialog = new ConfirmDialog();
         private readonly InputDialog m_inputDialog = new InputDialog();
         private readonly NewProfileDialog m_newProfileDialog = new NewProfileDialog();
+        private readonly ProfileBackupsDialog m_backupsDialog = new ProfileBackupsDialog();
 
         private readonly ColumnSortState m_sortState = new ColumnSortState("name");
         private readonly List<(string Text, string SortKey, Text Label)> m_sortableHeaders = new List<(string, string, Text)>();
@@ -64,29 +66,31 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private const float NewProfileBtnWidth = 130f;
         private const float ImportToolbarBtnWidth = 90f;
 
-        private const float ColNameW    = 400f;
+        // Name is 305 (room for MaxProfileNameLength = 21 characters) so the Actions column fits Backups too.
+        private const float ColNameW    = 305f;
         private const float ColRedeemsW = 150f;
-        private const float ColActionsW = 370f;
+        private const float ColActionsW = 465f;
 
         // Name is the only column flush with the list's true left edge - inset just its text,
         // not the column boundary itself, so ColRedeemsX/ColActionsX (both derived from ColNameW)
         // don't shift.
         private const float ColNameTextW = ColNameW - ListRow.LeftPadding;
-        private const float ColNameX    = LeftEdgeX + ListRow.LeftPadding + ColNameTextW / 2f; // -254
-        private const float ColRedeemsX = LeftEdgeX + ColNameW + ColRedeemsW / 2f;           //  15
-        private const float ColActionsX = RightEdgeX - ColActionsW / 2f;                     // 259
+        private const float ColNameX    = LeftEdgeX + ListRow.LeftPadding + ColNameTextW / 2f; // -301.5
+        private const float ColRedeemsX = LeftEdgeX + ColNameW + ColRedeemsW / 2f;           //  -80
+        private const float ColActionsX = RightEdgeX - ColActionsW / 2f;                     // 211.5
 
         // Built-in profiles use the same blue-ish as the Redeems tab's Type column (the active
         // profile still shows orange).
         private static readonly Color BuiltInNameColor = new Color(0.56f, 0.7f, 0.79f, 1f);
 
         // Row action buttons chain left-to-right within the Actions column: Copy, Export, Sync,
-        // Rename, then Reload/Delete share the rightmost slot, sized against this tab's own Actions
-        // column bounds. There is no per-row Import (dropped per user feedback - only the
+        // Backups, Rename, then Reload/Delete share the rightmost slot, sized against this tab's own
+        // Actions column bounds. There is no per-row Import (dropped per user feedback - only the
         // toolbar's Import remains).
         private const float CopyBtnWidth   = 70f;
         private const float ExportBtnWidth = 80f;
         private const float SyncBtnWidth   = 80f;
+        private const float BackupsBtnWidth = 90f;
         private const float RenameBtnWidth = 80f;
         private const float ReloadDeleteWidth = 40f;
 
@@ -95,7 +99,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private const float BtnCopyX         = ActionsClusterLeft + CopyBtnWidth / 2f;
         private const float BtnExportX       = BtnCopyX + CopyBtnWidth / 2f + ListRow.ItemSpacing + ExportBtnWidth / 2f;
         private const float BtnSyncX         = BtnExportX + ExportBtnWidth / 2f + ListRow.ItemSpacing + SyncBtnWidth / 2f;
-        private const float BtnRenameX       = BtnSyncX + SyncBtnWidth / 2f + ListRow.ItemSpacing + RenameBtnWidth / 2f;
+        private const float BtnBackupsX      = BtnSyncX + SyncBtnWidth / 2f + ListRow.ItemSpacing + BackupsBtnWidth / 2f;
+        private const float BtnRenameX       = BtnBackupsX + BackupsBtnWidth / 2f + ListRow.ItemSpacing + RenameBtnWidth / 2f;
         private const float BtnReloadDeleteX = BtnRenameX + RenameBtnWidth / 2f + ListRow.ItemSpacing + ReloadDeleteWidth / 2f;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
@@ -141,6 +146,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             m_confirmDialog.Init();
             m_inputDialog.Init();
             m_newProfileDialog.Init();
+            m_backupsDialog.Init();
 
             GuiHelper.CreateTitle("Profiles", m_root, new Vector2(LeftEdgeX + TitleWidth / 2f, TitleY), width: TitleWidth);
             GuiHelper.CreateTabDescription(
@@ -302,7 +308,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         {
             string profileName = profile;
             bool isActive = profile == ProfileManager.ActiveProfile;
-            bool isSynced = ProfileManager.IsSyncedProfile(profile);
             bool isProtected = ProfileManager.IsProtectedProfile(profile);
 
             var (row, rowBackground) = ListRow.Create(m_profileListContainer, "ProfileRow", yOffset);
@@ -366,8 +371,13 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             revealOnHover.Add(exportBtn);
 
             GameObject syncBtn = ListRow.CreateActionButton(row, "Sync", BtnSyncX, SyncBtnWidth, ListRow.ItemHeight, Color.yellow, () => OnRowSync(profileName));
-            syncBtn.GetComponent<Button>().interactable = !isSynced && !isProtected;
+            syncBtn.GetComponent<Button>().interactable = !ProfileManager.IsLockedProfile(profile);
             revealOnHover.Add(syncBtn);
+
+            // The file only exists once a sync or import has replaced this profile (ProfileBackupHelper).
+            GameObject backupsBtn = ListRow.CreateActionButton(row, "Backups", BtnBackupsX, BackupsBtnWidth, ListRow.ItemHeight, Color.yellow, () => OnShowBackups(profileName));
+            backupsBtn.GetComponent<Button>().interactable = ProfileBackupHelper.HasBackups(profileName);
+            revealOnHover.Add(backupsBtn);
 
             // Built-in profiles can't be renamed (or deleted, below); they get Reset instead.
             GameObject renameResetBtn;
@@ -378,7 +388,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             else
             {
                 renameResetBtn = ListRow.CreateActionButton(row, "Rename", BtnRenameX, RenameBtnWidth, ListRow.ItemHeight, Color.cyan, () => OnRenameProfile(profileName));
-                renameResetBtn.GetComponent<Button>().interactable = !isSynced;
             }
             revealOnHover.Add(renameResetBtn);
 
@@ -519,6 +528,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         {
             try
             {
+                // Matched to an existing profile's spelling first ("normal" is the "Normal" folder), so the active
+                // profile check below sees it.
+                targetName = ProfileManager.GetExistingProfileName(targetName);
+
                 // Importing over the active profile while redeems are live replaces the redeems
                 // under their Twitch rewards, so it asks first (see LiveRedeemsPrompt). Validated
                 // up front: a rejected import must not turn redeems off. Returning null closes the
@@ -616,20 +629,70 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 return;
             }
 
-            if (ProfileManager.IsProtectedProfile(sourceProfile))
+            if (ProfileManager.IsLockedProfile(sourceProfile))
             {
-                ToastNotifications.Show("Built-in profiles can't be synced.", ToastType.Warning);
+                ToastNotifications.Show("Locked built-in profiles can't be synced.", ToastType.Warning);
                 return;
             }
 
-            if (ProfileManager.IsSyncedProfile(sourceProfile))
+            // Each player is asked first; the answers show in the sync status panel, and the toast saying who it went
+            // to comes when the server has sent it on (ProfileSyncHelper).
+            ProfileSyncHelper.SentSync sent = ProfileSyncHelper.SendProfileToAll(sourceProfile, out string error);
+            if (sent == null)
             {
-                ToastNotifications.Show("Only the original owner can sync this profile.", ToastType.Warning);
+                ToastNotifications.Show("Sync failed: " + error, ToastType.Error);
                 return;
             }
 
-            ProfileSyncHelper.SendProfileToAll(sourceProfile);
-            ToastNotifications.Show($"Profile '{sourceProfile}' synced to all online players.", ToastType.Success);
+            Game.instance?.gameObject.GetComponent<WizshBoneGUI>()?.ShowSyncStatus(sent.SyncId);
+        }
+
+        private void OnShowBackups(string name)
+        {
+            m_backupsDialog.Show(name, backup => OnRestoreBackup(name, backup));
+        }
+
+        // Restoring over the active profile with redeems live replaces the redeems under their Twitch rewards, so it
+        // asks first, like import (see LiveRedeemsPrompt). Any other profile is just written.
+        private void OnRestoreBackup(string name, ProfileBackupEntry backup)
+        {
+            Func<string> perform = () =>
+            {
+                try
+                {
+                    return ProfileBackupHelper.Restore(name, backup, out string error) ? null : "Restore failed: " + error;
+                }
+                catch (Exception e)
+                {
+                    Jotunn.Logger.LogWarning("[WBTI] Profile restore failed: " + e);
+                    return "Restore failed: " + e.Message;
+                }
+            };
+
+            if (name == ProfileManager.ActiveProfile)
+            {
+                LiveRedeemsPrompt.Request(
+                    m_confirmDialog,
+                    title: "Restore Backup",
+                    actionDescription: $"Restoring '{name}' now can break them",
+                    perform: perform,
+                    onOpenHistory: () => OnOpenHistoryRequested?.Invoke(),
+                    onDone: () => OnBackupRestored(name),
+                    onNotDone: null);
+                return;
+            }
+
+            string restoreError = perform();
+            if (restoreError != null)
+                ToastNotifications.Show(restoreError, ToastType.Error);
+            else
+                OnBackupRestored(name);
+        }
+
+        private void OnBackupRestored(string name)
+        {
+            ToastNotifications.Show($"Profile '{name}' restored from its backup.", ToastType.Success);
+            RefreshList();
         }
 
         private void OnReloadProfile(string name)
@@ -638,29 +701,16 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             if (name != ProfileManager.ActiveProfile)
                 return;
 
-            bool reloaded = ReloadActiveProfileData();
+            bool reloaded = ProfileManager.ReloadActiveProfile(ProfileManager.ActiveProfileChange.Reload);
 
             ToastNotifications.Show(reloaded
                 ? $"Profile '{name}' reloaded."
                 : $"Failed to reload profile '{name}'.", reloaded ? ToastType.Success : ToastType.Error);
         }
 
-        private static bool ReloadActiveProfileData()
-        {
-            TwitchCustomRewards customRewards = Game.instance?.gameObject?.GetComponent<TwitchCustomRewards>();
-
-            bool reloaded = customRewards != null
-                ? customRewards.ReloadRewards()
-                : RedeemHelper.Reload();
-
-            reloaded &= ProfileSettingsHelper.Reload();
-
-            if (reloaded)
-                ProfileManager.RaiseActiveProfileDataReplaced(ProfileManager.ActiveProfileChange.Reload);
-
-            return reloaded;
-        }
-
+        // Resetting the active profile with redeems live replaces the redeems under their Twitch rewards, so after the
+        // reset's own confirm it asks again, like import and restore (see LiveRedeemsPrompt). The confirm dialog hides
+        // itself before it calls onConfirm, so the prompt can reuse it.
         private void OnResetProfile(string name)
         {
             m_confirmDialog.Show(
@@ -668,28 +718,51 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 description: $"Reset '{name}' to its original redeems and settings?\nYour changes to it will be lost.",
                 onConfirm:   () =>
                 {
-                    try
+                    if (name == ProfileManager.ActiveProfile)
                     {
-                        if (!ProfileManager.ResetProfile(name, out string error))
-                        {
-                            ToastNotifications.Show("Reset failed: " + error, ToastType.Error);
-                            return;
-                        }
+                        LiveRedeemsPrompt.Request(
+                            m_confirmDialog,
+                            title: "Reset Profile",
+                            actionDescription: $"Resetting '{name}' now can break them",
+                            perform: () => ResetAndReport(name),
+                            onOpenHistory: () => OnOpenHistoryRequested?.Invoke(),
+                            onDone: RefreshList,
+                            onNotDone: RefreshList);
+                        return;
+                    }
 
-                        bool ok = name != ProfileManager.ActiveProfile || ReloadActiveProfileData();
-                        ToastNotifications.Show(ok
-                            ? $"Profile '{name}' reset."
-                            : $"Profile '{name}' was reset on disk but could not be reloaded.", ok ? ToastType.Success : ToastType.Error);
-                    }
-                    catch (Exception e)
-                    {
-                        Jotunn.Logger.LogWarning("[WBTI] Profile reset failed: " + e);
-                        ToastNotifications.Show("Reset failed: " + e.Message, ToastType.Error);
-                    }
+                    string error = ResetAndReport(name);
+                    if (error != null)
+                        ToastNotifications.Show(error, ToastType.Error);
 
                     RefreshList();
                 }
             );
+        }
+
+        /// <summary>
+        /// Resets the profile, reloads it when it is the active one and shows the success toast. Returns an error
+        /// message, or null on success.
+        /// </summary>
+        private static string ResetAndReport(string name)
+        {
+            try
+            {
+                if (!ProfileManager.ResetProfile(name, out string error))
+                    return "Reset failed: " + error;
+
+                if (name == ProfileManager.ActiveProfile
+                    && !ProfileManager.ReloadActiveProfile(ProfileManager.ActiveProfileChange.Reload))
+                    return $"Profile '{name}' was reset on disk but could not be reloaded.";
+
+                ToastNotifications.Show($"Profile '{name}' reset.", ToastType.Success);
+                return null;
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning("[WBTI] Profile reset failed: " + e);
+                return "Reset failed: " + e.Message;
+            }
         }
 
         private void OnRenameProfile(string name)

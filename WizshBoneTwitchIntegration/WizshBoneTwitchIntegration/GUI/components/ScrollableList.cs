@@ -108,6 +108,15 @@ namespace WizshBoneTwitchIntegration.Gui
             rt.sizeDelta = new Vector2(rt.sizeDelta.x, height);
         }
 
+        /// <summary>
+        /// The whole scroll view (background, viewport and scrollbar) a content <see cref="GameObject"/> returned by
+        /// <see cref="CreateFixed"/> or <see cref="CreateStretched"/> sits in, e.g. to show or hide the list as a whole.
+        /// </summary>
+        public static GameObject GetRoot(GameObject content)
+        {
+            return content.GetComponentInParent<ScrollRect>(true).gameObject;
+        }
+
         // ── private helpers ──────────────────────────────────────────────────
 
         private static GameObject CreateScrollRoot(

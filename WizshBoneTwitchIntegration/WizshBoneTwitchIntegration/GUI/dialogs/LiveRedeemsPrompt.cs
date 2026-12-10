@@ -6,7 +6,7 @@ namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
     /// The one place a GUI action that replaces the active profile's redeems (switching profile,
-    /// importing over the active one) goes through. With redeems live it asks first (Cancel /
+    /// importing over, restoring a backup over or resetting the active one) goes through. With redeems live it asks first (Cancel /
     /// Continue, plus Open history when unresolved redeems exist); otherwise it just performs the
     /// action. The decision logic lives in <see cref="LiveRedeemsHelper"/>.
     /// </summary>

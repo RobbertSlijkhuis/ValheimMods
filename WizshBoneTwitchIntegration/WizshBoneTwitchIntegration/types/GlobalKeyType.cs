@@ -13,6 +13,7 @@ namespace WizshBoneTwitchIntegration.Types
         public static string DefeatedYagluth => "defeated_goblinking";
         public static string DefeatedQueen => "defeated_queen";
         public static string DefeatedFader => "defeated_fader";
+        public static string DefeatedFrozenKing => "defeated_frozenking";
         public static string KilledBat => "killedBat";
         public static string KilledTroll => "killedtroll";
         public static string killedSurtling => "killed_surtling";
@@ -31,6 +32,7 @@ namespace WizshBoneTwitchIntegration.Types
             new KeyValuePair<string, string>(DefeatedYagluth, "Defeated Yagluth"),
             new KeyValuePair<string, string>(DefeatedQueen, "Defeated the Queen"),
             new KeyValuePair<string, string>(DefeatedFader, "Defeated Fader"),
+            new KeyValuePair<string, string>(DefeatedFrozenKing, "Defeated the Frozen King"),
             new KeyValuePair<string, string>(KilledBat, "Killed a Bat"),
             new KeyValuePair<string, string>(KilledTroll, "Killed a Troll"),
             new KeyValuePair<string, string>(killedSurtling, "Killed a Surtling"),

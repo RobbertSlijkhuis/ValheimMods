@@ -28,7 +28,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (monster == null)
                 return false;
 
-            if (!TwitchSafeZone.HasActiveSafeZones || !ProfileSettingsHelper.Current.wardPushCreatures)
+            if (!TwitchSafeZone.HasActiveSafeZones)
                 return false;
 
             // The creature test goes first: it costs at most three GetComponent calls (one for the vast
@@ -41,7 +41,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             // zone is tested at the monster's own height.
             point.y = monster.transform.position.y;
 
-            return TwitchSafeZone.IsNearEnabledSafeZone(point, margin);
+            // Only zones that keep monsters out (push on); the zone test checks that per zone.
+            return TwitchSafeZone.IsNearMonsterBlockingZone(point, margin);
         }
     }
 }

@@ -1,5 +1,6 @@
 using Jotunn.Managers;
 using System;
+using System.Linq;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.TwitchIntegration;
@@ -28,6 +29,9 @@ namespace WizshBoneTwitchIntegration.Gui
         private readonly ConfirmDialog m_exitConfirmDialog = new ConfirmDialog();
         private readonly StatusMessageHUD m_statusMessageHUD = new StatusMessageHUD();
         private readonly DeathCounterHUD m_deathCounterHUD = new DeathCounterHUD();
+        private readonly WardControlsDialog m_wardControlsDialog = new WardControlsDialog();
+        private readonly SyncOfferDialog m_syncOfferDialog = new SyncOfferDialog();
+        private readonly SyncStatusHUD m_syncStatusHUD = new SyncStatusHUD();
 
         private TwitchAuth m_auth;
         private TwitchCustomRewards m_customRewards;
@@ -49,6 +53,10 @@ namespace WizshBoneTwitchIntegration.Gui
                 m_exitConfirmDialog.Init();
                 m_statusMessageHUD.Init();
                 m_deathCounterHUD.Init();
+                m_wardControlsDialog.Init();
+                m_syncOfferDialog.Init();
+                m_syncStatusHUD.Init();
+                ProfileSyncHelper.OffersChanged += OnSyncOffersChanged;
                 GUIManager.OnCustomGUIAvailable -= OnGUIAvailable;
             }
             catch (Exception e)
@@ -63,6 +71,7 @@ namespace WizshBoneTwitchIntegration.Gui
             // always on-screen, so it updates every frame regardless of IsVisible.
             m_hud.UpdateHUD();
             m_statusMessageHUD.SyncVisibility();
+            m_syncStatusHUD.SyncVisibility();
             m_deathCounterHUD.Refresh();
 
             InputBlockGate.Verify();
@@ -81,6 +90,9 @@ namespace WizshBoneTwitchIntegration.Gui
             {
                 m_shell.Show(m_auth, m_customRewards);
                 m_shell.ShowNewsIfUnseen();
+
+                // A received sync is answered when the window opens (SYNC_ISSUES.md decision 13); on top of the news.
+                ShowNextSyncOffer();
             }
             catch (Exception e)
             {
@@ -104,6 +116,9 @@ namespace WizshBoneTwitchIntegration.Gui
             // dialog may still hold InputBlockGate pushes - release them so the static count doesn't
             // carry over into the next session (see InputBlockGate.Reset).
             GUIManager.OnCustomGUIAvailable -= OnGUIAvailable;
+            ProfileSyncHelper.OffersChanged -= OnSyncOffersChanged;
+            m_syncStatusHUD.Dispose();
+            m_shell.Dispose();
             InputBlockGate.Reset();
 
             // The next session starts with the status panel hidden again until its player spawns.
@@ -119,6 +134,73 @@ namespace WizshBoneTwitchIntegration.Gui
         public bool ShowExitConfirm(string title, string description, Action onConfirm, Action onCancel = null, string confirmText = "Confirm", string cancelText = "Cancel")
         {
             return m_exitConfirmDialog.Show(title, description, onConfirm, onCancel, confirmText, cancelText);
+        }
+
+        /// <summary>
+        /// Shows a Twitch Ward's settings panel (radius, push, burn) - called by
+        /// <see cref="Components.TwitchSafeZoneControls"/> when the ward is used, also with the window closed.
+        /// False when it couldn't be shown (not initialised yet).
+        /// </summary>
+        public bool ShowWardControls(int radius, bool push, bool burn, Action<int, bool, bool> onSave)
+        {
+            return m_wardControlsDialog.Show(radius, push, burn, onSave);
+        }
+
+        /// <summary>Shows the sender's status panel for a sync (from the Profiles tab, or its entry under Messages).</summary>
+        public void ShowSyncStatus(string syncId)
+        {
+            m_syncStatusHUD.Show(syncId);
+        }
+
+        // An offer came in, was answered or was pushed out by a newer one.
+        // - The offer shown is gone: show the next one, if any.
+        // - None is shown and the window is open: show it now. The mouse is free then, and the "press F3" in the
+        //   message would only close the window. With the window closed the offer waits for it to open (decision 13).
+        private void OnSyncOffersChanged()
+        {
+            ProfileSyncHelper.SyncOffer shown = m_syncOfferDialog.Offer;
+
+            if (shown != null)
+            {
+                if (ProfileSyncHelper.Offers.Contains(shown))
+                    return;
+
+                m_syncOfferDialog.Hide();
+                ShowNextSyncOffer();
+                return;
+            }
+
+            if (m_shell.IsVisible)
+                ShowNextSyncOffer();
+        }
+
+        private void ShowNextSyncOffer()
+        {
+            ProfileSyncHelper.SyncOffer offer = ProfileSyncHelper.NextOffer;
+
+            if (offer == null || m_syncOfferDialog.IsVisible)
+                return;
+
+            m_syncOfferDialog.Show(offer, ProfileSyncHelper.Offers.Count, accept => AnswerSyncOffer(offer, accept));
+        }
+
+        private void AnswerSyncOffer(ProfileSyncHelper.SyncOffer offer, bool accept)
+        {
+            if (!accept)
+            {
+                ProfileSyncHelper.Decline(offer);
+                ToastNotifications.Show($"Declined profile '{offer.ProfileName}' from {offer.SenderName}.", ToastType.Warning);
+            }
+            else if (ProfileSyncHelper.Accept(offer, out string error))
+            {
+                ToastNotifications.Show($"Profile '{offer.ProfileName}' from {offer.SenderName} accepted.", ToastType.Success);
+            }
+            else
+            {
+                ToastNotifications.Show($"Profile '{offer.ProfileName}' could not be taken: {error}", ToastType.Error);
+            }
+
+            ShowNextSyncOffer();
         }
 
         /// <summary>

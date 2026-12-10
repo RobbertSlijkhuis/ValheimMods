@@ -146,8 +146,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             WizshBoneGUI gui = Game.instance?.gameObject.GetComponent<WizshBoneGUI>();
             gui?.RepositionHUD();
 
-            // safezoneBoats/safezoneTraders switch ship/trader zones on and off, which the debug
-            // bounds outline should follow.
+            // safezoneTraders switches trader zones on and off (and safezoneBoats boat zones that have no
+            // saved setting yet, see TwitchBuiltSettings), which the debug bounds outline should follow.
             ColliderBoundsHelper.Reevaluate();
 
             Jotunn.Managers.PrefabManager prefabManager = Jotunn.Managers.PrefabManager.Instance;

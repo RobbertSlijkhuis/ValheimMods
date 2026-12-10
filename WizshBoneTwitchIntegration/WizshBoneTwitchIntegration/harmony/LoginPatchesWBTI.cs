@@ -37,6 +37,24 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
         }
 
+        // Game.OnDestroy runs when the game session ends in any way: logout and disconnect load the main menu scene,
+        // which destroys Game, and quitting destroys every object.
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Game), "OnDestroy")]
+        public static void GameOnDestroy_Postfix()
+        {
+            try
+            {
+                // Sync offers and the Messages list are for one game session only.
+                ProfileSyncHelper.ResetSession();
+                MessageLog.Clear();
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning("[WBTI] Could not clear the session's syncs and messages in GameOnDestroy_Postfix: " + e);
+            }
+        }
+
         // Game.Start, not Awake: ZRoutedRpc is created in ZNet.Awake, which isn't guaranteed to have
         // run before Game.Awake. Vanilla registers its own RPCs in Game.Start for the same reason.
         [HarmonyPostfix]

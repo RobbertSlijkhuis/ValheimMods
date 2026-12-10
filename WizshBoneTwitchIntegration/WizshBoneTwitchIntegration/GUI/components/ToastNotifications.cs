@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Gui
 {
@@ -81,6 +82,9 @@ namespace WizshBoneTwitchIntegration.Gui
         /// </summary>
         public static void Show(string message, ToastType type)
         {
+            // Logged first, so a toast that can't show (the window was never opened yet) can still be read under Messages.
+            MessageLog.AddToast(message, type);
+
             if (s_container == null)
             {
                 Jotunn.Logger.LogWarning("[WBTI] ToastNotifications.Show called before Init().");

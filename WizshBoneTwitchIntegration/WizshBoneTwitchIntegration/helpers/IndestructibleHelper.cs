@@ -5,15 +5,15 @@ namespace WizshBoneTwitchIntegration.Helpers
 {
     internal static class IndestructibleHelper
     {
+        // From the object's own built settings (TwitchBuiltSettings), so every game gives the same answer. Redeem-spawned
+        // pieces are never protected.
         public static bool ShouldProtect(GameObject target)
         {
             if (target.GetComponent<TwitchPiecePersistentData>() != null)
                 return false;
 
-            return (ProfileSettingsHelper.Current.indestructibleBoats && target.GetComponent<Ship>() != null) ||
-                (ProfileSettingsHelper.Current.indestructibleChests && target.GetComponent<Container>() != null && target.GetComponent<Piece>()?.m_primaryTarget == true) ||
-                (ProfileSettingsHelper.Current.indestructiblePortals && target.GetComponent<TeleportWorld>() != null) ||
-                (ProfileSettingsHelper.Current.indestructibleVegetables && target.GetComponent<Plant>()?.m_needCultivatedGround == true);
+            TwitchBuiltSettings builtSettings = target.GetComponent<TwitchBuiltSettings>();
+            return builtSettings != null && builtSettings.Has(TwitchBuiltSettings.Flags.Indestructible);
         }
     }
 }

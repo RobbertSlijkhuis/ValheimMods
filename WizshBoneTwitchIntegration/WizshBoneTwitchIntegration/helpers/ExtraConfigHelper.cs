@@ -91,11 +91,12 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (existing == null)
                 return;
 
-            ModData stock = DeserializeYaml<ModData>(path);
+            string stockYaml = File.ReadAllText(path);
+            ModData stock = DeserializeYamlText<ModData>(stockYaml, path);
             if (stock == null)
                 return;
 
-            ProfileMigrationHelper.Migrate(stock, path);
+            ProfileMigrationHelper.Migrate(stock, stockYaml, path);
 
             if (existing.settings != null)
             {
@@ -135,8 +136,28 @@ namespace WizshBoneTwitchIntegration.Helpers
                 RestoreLockedProfile(path, writeSeed);
 
             EnsureRedeemsFileExists(path);
-            ModData data = DeserializeYaml<ModData>(path);
-            migrated = ProfileMigrationHelper.Migrate(data, path);
+            return ParseProfile(ReadAllText(path), path, out migrated);
+        }
+
+        /// <summary>
+        /// Reads a whole profile.yaml given as text (a received sync, a backup) the same way
+        /// <see cref="ReadRedeemsConfig(string, out bool)"/> reads a file: migrated, with non-null lists and redeem ids.
+        /// Null when the text is empty.
+        /// </summary>
+        public static ModData ReadRedeemsConfigFromText(string yaml)
+        {
+            if (string.IsNullOrEmpty(yaml))
+                return null;
+
+            return ParseProfile(yaml, "profile text (sync or backup)", out _);
+        }
+
+        // Turns profile text into a profile: the one place both a file and text go through.
+        // source (the file path, or what the text is) is only for the log.
+        private static ModData ParseProfile(string yaml, string source, out bool migrated)
+        {
+            ModData data = DeserializeYamlText<ModData>(yaml, source);
+            migrated = ProfileMigrationHelper.Migrate(data, yaml, source);
 
             // A profile with zero redeems/creatureGroups serializes as a bare "redeems:"/
             // "creatureGroups:" key (see WriteRedeemsConfig), which YamlDotNet deserializes back as
@@ -398,14 +419,21 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         private static T DeserializeYaml<T>(string path) where T : class
         {
-            string fileContent;
+            return DeserializeYamlText<T>(ReadAllText(path), path);
+        }
 
+        private static string ReadAllText(string path)
+        {
             using (StreamReader reader = new StreamReader(path))
-                fileContent = reader.ReadToEnd();
+                return reader.ReadToEnd();
+        }
 
+        // source (the file path, or what the text is) is only for the log.
+        private static T DeserializeYamlText<T>(string fileContent, string source) where T : class
+        {
             if (string.IsNullOrEmpty(fileContent))
             {
-                Jotunn.Logger.LogError($"Could not read yaml file or it is empty: {path}");
+                Jotunn.Logger.LogError($"[WBTI] Could not read yaml or it is empty: {source}");
                 return null;
             }
 

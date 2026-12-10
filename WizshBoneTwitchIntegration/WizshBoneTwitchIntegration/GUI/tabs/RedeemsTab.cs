@@ -188,6 +188,15 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 Game.instance.gameObject.GetComponent<TwitchCustomRewards>().RefreshChannelRewardCounts();
         }
 
+        /// <summary>
+        /// Unsubscribes from the static <see cref="TwitchCustomRewards.ChannelRewardCountsChanged"/>, which outlives this
+        /// tab. Called by <see cref="WizshBoneShellGUI.Dispose"/> at the end of the session.
+        /// </summary>
+        public void Dispose()
+        {
+            TwitchCustomRewards.ChannelRewardCountsChanged -= OnChannelRewardCountsChanged;
+        }
+
         // A lookup finished (or logout cleared it) while the tab may already be open - e.g. it was opened
         // before logging in. Only touches the label when the list view is actually showing; the wizard
         // and other tabs refresh it themselves when they come back (RefreshList).
@@ -332,8 +341,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// <summary>
         /// Called when the active profile's redeems were replaced (sync, switch, import or reload).
         /// An open wizard was working on the old data - saving it would fail, or add the redeem to
-        /// the wrong profile - and for a profile that just became synced would still allow saving
-        /// over it, so it is closed without saving before the list refreshes.
+        /// the wrong profile - or overwrite what just came in, so it is closed without saving before
+        /// the list refreshes.
         /// </summary>
         public void OnActiveProfileReplaced(ProfileManager.ActiveProfileChange reason)
         {
@@ -353,6 +362,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 case ProfileManager.ActiveProfileChange.Sync:   return "This profile was just updated by a sync";
                 case ProfileManager.ActiveProfileChange.Switch: return "The active profile was switched";
                 case ProfileManager.ActiveProfileChange.Import: return "This profile was just replaced by an import";
+                case ProfileManager.ActiveProfileChange.Restore: return "This profile was just restored from a backup";
                 default:                                        return "This profile was reloaded from disk";
             }
         }
@@ -537,10 +547,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             m_titleText.text = $"REDEEMS ({RedeemHelper.redeems.Count})";
             UpdateSlotsText();
 
-            // A synced profile is read-only here: no new redeems, no toggling/deleting, and Edit
+            // A locked built-in profile is read-only here: no new redeems, no toggling/deleting, and Edit
             // becomes a view-only "Show" (see BuildRow).
-            bool isSynced = IsActiveProfileSynced();
-            m_newRedeemBtn.interactable = !isSynced;
+            bool isReadOnly = IsActiveProfileReadOnly();
+            m_newRedeemBtn.interactable = !isReadOnly;
 
             float yOffset = -(ListRow.ListTopPadding + ListRow.ItemHeight / 2f);
             int rowIndex = 0;
@@ -554,7 +564,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     && redeem.type.IndexOf(m_searchText, StringComparison.OrdinalIgnoreCase) < 0)
                     continue;
 
-                BuildRow(redeem, yOffset, rowIndex, isSynced);
+                BuildRow(redeem, yOffset, rowIndex, isReadOnly);
                 yOffset -= ListRow.ItemHeight + ListRow.ItemSpacing;
                 rowIndex++;
             }
@@ -563,8 +573,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             contentRt.sizeDelta = new Vector2(contentRt.sizeDelta.x, Mathf.Abs(yOffset) + ListRow.ItemHeight / 2f);
         }
 
-        // Synced or locked built-in: either way the active profile's redeems can't be edited.
-        private static bool IsActiveProfileSynced()
+        // A locked built-in profile's redeems can't be edited.
+        private static bool IsActiveProfileReadOnly()
         {
             return ProfileManager.IsReadOnlyProfile(ProfileManager.ActiveProfile);
         }
@@ -574,19 +584,16 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// already disabled/hidden for read-only profiles (see <see cref="BuildRow"/>); this is the
         /// backstop for entry points that aren't a button on this tab (Home's "Create a new redeem").
         /// </summary>
-        private static bool BlockedBySync()
+        private static bool BlockedByReadOnly()
         {
-            if (!IsActiveProfileSynced())
+            if (!IsActiveProfileReadOnly())
                 return false;
 
-            string reason = ProfileManager.IsLockedProfile(ProfileManager.ActiveProfile)
-                ? "This is a built-in profile and read-only."
-                : "This profile is synced and read-only - only the owner can change it.";
-            ToastNotifications.Show(reason, ToastType.Warning);
+            ToastNotifications.Show("This is a built-in profile and read-only.", ToastType.Warning);
             return true;
         }
 
-        private void BuildRow(RedeemData redeem, float yOffset, int rowIndex, bool isSynced)
+        private void BuildRow(RedeemData redeem, float yOffset, int rowIndex, bool isReadOnly)
         {
             RedeemData captured = redeem;
 
@@ -596,8 +603,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             Color toggleColor = captured.enabled ? new Color(0.2f, 0.8f, 0.2f) : new Color(0.8f, 0.2f, 0.2f);
             GameObject toggleBtn = ListRow.CreateActionButton(row, captured.enabled ? "On" : "Off", ColOnX - 5f, ColOnTextW - 10f, ListRow.ItemHeight, toggleColor, () => OnToggleRedeem(captured));
             toggleBtn.SetActive(true);
-            // Still shows On/Off on a synced profile, just can't be flipped.
-            toggleBtn.GetComponent<Button>().interactable = !isSynced;
+            // Still shows On/Off on a read-only profile, just can't be flipped.
+            toggleBtn.GetComponent<Button>().interactable = !isReadOnly;
 
             // Shows the Twitch-facing (prefixed) title - RedeemData.title itself is stored
             // prefix-free, see RedeemManager.GetFullTitle.
@@ -660,8 +667,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             testBtn.AddComponent<TooltipTrigger>().Init("Trigger redeem", "Triggers this redeem's effect in-game right now, no Twitch redemption needed.");
             revealOnHover.Add(testBtn);
 
-            // A synced profile can be looked at but not changed: "Show" opens the wizard view-only.
-            GameObject editBtn = isSynced
+            // A read-only profile can be looked at but not changed: "Show" opens the wizard view-only.
+            GameObject editBtn = isReadOnly
                 ? ListRow.CreateActionButton(row, "Show", BtnEditX, ActionBtnWidth, ListRow.ItemHeight, GUIManager.Instance.ValheimBeige, () => OpenView(captured))
                 : ListRow.CreateActionButton(row, "Edit", BtnEditX, ActionBtnWidth, ListRow.ItemHeight, Color.cyan, () => OpenEdit(captured));
             revealOnHover.Add(editBtn);
@@ -669,8 +676,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             GameObject copyBtn = ListRow.CreateActionButton(row, "Copy", BtnCopyX, ActionBtnWidth, ListRow.ItemHeight, GUIManager.Instance.ValheimBeige, () => OnCopyRedeem(captured));
             revealOnHover.Add(copyBtn);
 
-            // No Delete on a synced profile (hidden rather than disabled, like the old GUI).
-            if (!isSynced)
+            // No Delete on a read-only profile (hidden rather than disabled, like the old GUI).
+            if (!isReadOnly)
             {
                 GameObject deleteBtn = ListRow.CreateActionButton(row, "X", BtnDeleteX, DeleteBtnWidth, ListRow.ItemHeight, Color.red, () => OnDeleteRedeem(captured));
                 deleteBtn.SetActive(true);
@@ -688,7 +695,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// </summary>
         public void OpenCreate()
         {
-            if (BlockedBySync())
+            if (BlockedByReadOnly())
                 return;
 
             m_listRoot.SetActive(false);
@@ -697,7 +704,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private void OpenEdit(RedeemData redeem)
         {
-            if (BlockedBySync())
+            if (BlockedByReadOnly())
                 return;
 
             m_listRoot.SetActive(false);
@@ -725,7 +732,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private void OnToggleRedeem(RedeemData redeem)
         {
-            if (BlockedBySync())
+            if (BlockedByReadOnly())
                 return;
 
             TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
@@ -833,7 +840,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private void OnDeleteRedeem(RedeemData redeem)
         {
-            if (BlockedBySync())
+            if (BlockedByReadOnly())
                 return;
 
             string fullTitle = RedeemManager.GetFullTitle(redeem);

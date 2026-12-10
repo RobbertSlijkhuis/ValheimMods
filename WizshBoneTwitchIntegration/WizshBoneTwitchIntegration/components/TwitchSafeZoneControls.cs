@@ -1,12 +1,11 @@
 ﻿using System;
-using HarmonyLib;
 using UnityEngine;
-using UnityEngine.Events;
+using WizshBoneTwitchIntegration.Gui;
 using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Components
 {
-    internal class TwitchSafeZoneControls : MonoBehaviour, Hoverable, Interactable, TextReceiver
+    internal class TwitchSafeZoneControls : MonoBehaviour, Hoverable, Interactable
     {
         // Shared across every client via ZDO (see the ZDO replication pattern in CLAUDE.md) - any player
         // can be the one to cycle it via alt+use, not just the owner, so the shield dome and
@@ -24,6 +23,10 @@ namespace WizshBoneTwitchIntegration.Components
         private Transform parentTrans;
         private VisualMode visualMode;
 
+        // The ward's push and burn, saved on the ward (SYNC_ISSUES.md decisions 3 and 12). TwitchSafeZone reads them;
+        // this class changes them from the ward panel and re-reads them when another game changed them.
+        private TwitchBuiltSettings m_builtSettings;
+
         // Caches the last VisualMode this instance actually applied, so Update() can detect a
         // change made by any client (including this one) and react exactly once - mirrors
         // TwitchSurpriseChest's m_openHandledLocally pattern.
@@ -34,16 +37,10 @@ namespace WizshBoneTwitchIntegration.Components
         private float radius;
         private readonly int radiusHash = "SafeZoneRadius_WBTI".GetStableHashCode();
 
-        // The radius limits, in meters, used by the text box and wherever the radius is applied or written.
+        // The radius limits, in meters, used by the ward panel and wherever the radius is applied or written.
         private const float MinRadius = 1f;
         private const float MaxRadius = 100f;
 
-        // The radius box is vanilla's TextInput, shared with signs and renames; it only limits the number of characters.
-        // This listener makes the text jump to the limit while typing, like the editor's number fields
-        // (GuiFieldBuilder.CreateIntField). It acts only while this ward's request is open, and removes itself otherwise.
-        private static readonly AccessTools.FieldRef<TextInput, TextReceiver> s_queuedReceiver =
-            AccessTools.FieldRefAccess<TextInput, TextReceiver>("m_queuedSign");
-        private UnityAction<string> m_radiusBoxListener;
         private readonly int visualModeHash = "SafeZoneVisualMode_WBTI".GetStableHashCode();
 
         // A player who doesn't own the ward asks the owner to write the change (see "Never take ownership to write" in
@@ -52,6 +49,8 @@ namespace WizshBoneTwitchIntegration.Components
         // tries again. Never resent, so an older request can't arrive after a newer one.
         private const string SetModeRpc = "WBTI_Ward_SetMode";
         private const string SetRadiusRpc = "WBTI_Ward_SetRadius";
+        private const string SetPushRpc = "WBTI_Ward_SetPush";
+        private const string SetBurnRpc = "WBTI_Ward_SetBurn";
 
         public void Awake()
         {
@@ -61,6 +60,10 @@ namespace WizshBoneTwitchIntegration.Components
 
                 if (m_netView == null || !m_netView.IsValid())
                     return;
+
+                // The ward is a custom piece, so it adds its own built settings here rather than through
+                // TwitchBasePersistentData. Written from the builder's settings when the ward is placed.
+                m_builtSettings = TwitchBuiltSettings.Ensure(transform.parent.gameObject, TwitchBuiltSettings.Kind.Ward);
 
                 projectorTransform = transform.Find("projector");
                 colliderTrans = transform.parent.Find("safezone");
@@ -74,14 +77,16 @@ namespace WizshBoneTwitchIntegration.Components
 
                 m_netView.Register<int>(SetModeRpc, RPC_SetMode);
                 m_netView.Register<float>(SetRadiusRpc, RPC_SetRadius);
+                m_netView.Register<bool>(SetPushRpc, RPC_SetPush);
+                m_netView.Register<bool>(SetBurnRpc, RPC_SetBurn);
 
-                // The mode and radius only ever change from a player interacting (see Interact()),
+                // The mode, radius, push and burn only ever change from a player interacting (see Interact()),
                 // so a twice-a-second check is plenty responsive without paying a per-frame Update() cost.
                 InvokeRepeating(nameof(CheckSyncedState), 0.5f, 0.5f);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Could not finish TwitchSafeZoneControls Awake: " + e);
+                Jotunn.Logger.LogError("[WBTI] Could not finish TwitchSafeZoneControls Awake: " + e);
             }
         }
 
@@ -93,6 +98,9 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
 
                 ZDO zdo = m_netView.GetZDO();
+
+                // Push and burn: TwitchSafeZone reads them from here on every query, so a re-read is all a change needs.
+                m_builtSettings?.Refresh();
 
                 // Clamped the same way ApplyRadius does: m_appliedRadius holds the clamped value, so
                 // comparing the raw ZDO value would never match an out-of-range one and re-apply
@@ -113,7 +121,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchSafeZoneControls.CheckSyncedState failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchSafeZoneControls.CheckSyncedState failed: " + e);
             }
         }
 
@@ -132,7 +140,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchSafeZoneControls.RPC_SetMode failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchSafeZoneControls.RPC_SetMode failed: " + e);
             }
         }
 
@@ -143,7 +151,7 @@ namespace WizshBoneTwitchIntegration.Components
                 if (!m_netView.IsValid() || !m_netView.IsOwner())
                     return;
 
-                // The sender may be a modified game: the owner clamps, the same as SetText.
+                // The sender may be a modified game: the owner clamps, the same as the ward panel.
                 if (float.IsNaN(value))
                     return;
 
@@ -151,7 +159,33 @@ namespace WizshBoneTwitchIntegration.Components
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchSafeZoneControls.RPC_SetRadius failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchSafeZoneControls.RPC_SetRadius failed: " + e);
+            }
+        }
+
+        private void RPC_SetPush(long sender, bool on)
+        {
+            try
+            {
+                // SetFlag writes only on the owner.
+                m_builtSettings?.SetFlag(TwitchBuiltSettings.Flags.PushCreatures, on);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] TwitchSafeZoneControls.RPC_SetPush failed: " + e);
+            }
+        }
+
+        private void RPC_SetBurn(long sender, bool on)
+        {
+            try
+            {
+                // SetFlag writes only on the owner.
+                m_builtSettings?.SetFlag(TwitchBuiltSettings.Flags.BurnCreatures, on);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] TwitchSafeZoneControls.RPC_SetBurn failed: " + e);
             }
         }
 
@@ -167,7 +201,7 @@ namespace WizshBoneTwitchIntegration.Components
             string title = "Twitch Ward (Active)\n";
             string inputString = Localization.instance.Localize("[<color=yellow>$KEY_Use</color>]");
             string inputAltString = Localization.instance.Localize("[<color=yellow>$KEY_AltPlace + $KEY_Use</color>]");
-            string text = $"{inputString} Change radius\n{inputAltString} Cycle shield/projector/hidden";
+            string text = $"{inputString} Ward settings\n{inputAltString} Cycle shield/projector/hidden";
             return title + text;
         }
 
@@ -214,13 +248,11 @@ namespace WizshBoneTwitchIntegration.Components
                     return true;
                 }
 
-                TextInput.instance.RequestText(this, $"Enter radius ({MinRadius:G}-{MaxRadius:G})", 3);
-                WatchRadiusBox();
-                return true;
+                return OpenSettingsPanel();
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError(e);
+                Jotunn.Logger.LogError("[WBTI] TwitchSafeZoneControls.Interact failed: " + e);
                 return false;
             }
         }
@@ -230,82 +262,67 @@ namespace WizshBoneTwitchIntegration.Components
             return false;
         }
 
-        // The radius the ward has, within the limits: a ward saved with a larger one shows the size it really is.
-        public string GetText()
+        // The panel shows the values the ward has now (from the ZDO, within the limits).
+        private bool OpenSettingsPanel()
         {
-            return $"{m_appliedRadius}";
+            WizshBoneGUI gui = Game.instance?.gameObject.GetComponent<WizshBoneGUI>();
+
+            if (gui == null || m_builtSettings == null)
+                return false;
+
+            m_builtSettings.Refresh();
+
+            return gui.ShowWardControls(
+                Mathf.RoundToInt(m_appliedRadius),
+                m_builtSettings.Has(TwitchBuiltSettings.Flags.PushCreatures),
+                m_builtSettings.Has(TwitchBuiltSettings.Flags.BurnCreatures),
+                SaveSettings);
         }
 
-        public void SetText(string value)
-        {
-            if (string.IsNullOrEmpty(value) || !IsDigitsOnly(value))
-                return;
-
-            float floatValue = Mathf.Clamp(float.Parse(value), MinRadius, MaxRadius);
-
-            // Any player can change the radius, not just the owner. The owner writes it and applies it right away;
-            // CheckSyncedState() applies it on every other client. A non-owner doesn't apply it itself: until the
-            // owner's write arrives, CheckSyncedState would set the old radius back.
-            if (m_netView.IsOwner())
-            {
-                m_netView.GetZDO().Set(radiusHash, floatValue);
-                ApplyRadius(floatValue);
-            }
-            else
-                Request(SetRadiusRpc, floatValue);
-        }
-
-        // Added after RequestText, so the box's starting text (set in TextInput.Show) doesn't go through it.
-        private void WatchRadiusBox()
-        {
-            StopWatchingRadiusBox();
-            m_radiusBoxListener = OnRadiusBoxChanged;
-            TextInput.instance.m_inputField.onValueChanged.AddListener(m_radiusBoxListener);
-        }
-
-        private void StopWatchingRadiusBox()
-        {
-            if (m_radiusBoxListener == null)
-                return;
-
-            if (TextInput.instance != null)
-                TextInput.instance.m_inputField.onValueChanged.RemoveListener(m_radiusBoxListener);
-
-            m_radiusBoxListener = null;
-        }
-
-        private void OnRadiusBoxChanged(string text)
+        // Any player can change the ward, not just the owner. Only what changed is sent. The owner writes it and applies
+        // the radius right away; CheckSyncedState() applies everything on every other client. A non-owner doesn't apply
+        // anything itself: until the owner's write arrives, CheckSyncedState would set the old values back.
+        private void SaveSettings(int newRadius, bool push, bool burn)
         {
             try
             {
-                TextInput input = TextInput.instance;
+                if (m_netView == null || !m_netView.IsValid())
+                    return;
 
-                // Closed, or the box now belongs to a sign, a rename or another ward.
-                if (input == null || !input.m_panel.activeSelf || !ReferenceEquals(s_queuedReceiver(input), this))
+                float radiusValue = Mathf.Clamp(newRadius, MinRadius, MaxRadius);
+                bool radiusChanged = !Mathf.Approximately(radiusValue, m_appliedRadius);
+                bool pushChanged = push != m_builtSettings.Has(TwitchBuiltSettings.Flags.PushCreatures);
+                bool burnChanged = burn != m_builtSettings.Has(TwitchBuiltSettings.Flags.BurnCreatures);
+
+                if (m_netView.IsOwner())
                 {
-                    StopWatchingRadiusBox();
+                    if (radiusChanged)
+                    {
+                        m_netView.GetZDO().Set(radiusHash, radiusValue);
+                        ApplyRadius(radiusValue);
+                    }
+
+                    if (pushChanged)
+                        m_builtSettings.SetFlag(TwitchBuiltSettings.Flags.PushCreatures, push);
+
+                    if (burnChanged)
+                        m_builtSettings.SetFlag(TwitchBuiltSettings.Flags.BurnCreatures, burn);
+
                     return;
                 }
 
-                // Anything but a digit is dropped here, not through the field's contentType: the field is shared, and a
-                // contentType left on it would strip the letters from the next sign's text when TextInput.Show sets it.
-                string shown = KeepDigits(text);
+                if (radiusChanged)
+                    Request(SetRadiusRpc, radiusValue);
 
-                if (shown.Length > 0)
-                {
-                    float value = float.Parse(shown);
-                    float clamped = Mathf.Clamp(value, MinRadius, MaxRadius);
+                if (pushChanged)
+                    Request(SetPushRpc, push);
 
-                    if (clamped != value)
-                        shown = clamped.ToString("G");
-                }
-
-                if (shown != text)
-                    input.m_inputField.SetTextWithoutNotify(shown);
+                if (burnChanged)
+                    Request(SetBurnRpc, burn);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchSafeZoneControls.OnRadiusBoxChanged failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchSafeZoneControls.SaveSettings failed: " + e);
             }
         }
 
@@ -351,39 +368,11 @@ namespace WizshBoneTwitchIntegration.Components
             try
             {
                 ShieldDomeHelper.HideDome(this);
-                StopWatchingRadiusBox();
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchSafeZoneControls.OnDestroy failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchSafeZoneControls.OnDestroy failed: " + e);
             }
-        }
-
-        private bool IsDigitsOnly(string value)
-        {
-            foreach (char character in value)
-            {
-                if (character < '0' || character > '9')
-                    return false;
-            }
-
-            return true;
-        }
-
-        private static string KeepDigits(string value)
-        {
-            if (string.IsNullOrEmpty(value))
-                return string.Empty;
-
-            var digits = new System.Text.StringBuilder(value.Length);
-
-            foreach (char character in value)
-            {
-                if (character >= '0' && character <= '9')
-                    digits.Append(character);
-            }
-
-            return digits.ToString();
         }
     }
 }

@@ -4,6 +4,7 @@ using UnityEngine;
 using WizshBoneTwitchIntegration.Configs;
 using WizshBoneTwitchIntegration.Gui;
 using WizshBoneTwitchIntegration.Helpers;
+using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Components
@@ -23,6 +24,10 @@ namespace WizshBoneTwitchIntegration.Components
         private Collider m_collider;
         private bool m_isShipZone;
         private bool m_isTraderZone;
+
+        // The boat's or ward's own settings (on the parent, which has the ZNetView). Looked up on first use: a ward's
+        // child zone can wake before its parent has them.
+        private TwitchBuiltSettings m_builtSettings;
         private readonly string playerIdentifier = "Player(Clone)";
 
         // Tracks how many safe zones the local player is currently standing in,
@@ -220,18 +225,18 @@ namespace WizshBoneTwitchIntegration.Components
             return Overlaps(origin, radius, false);
         }
 
-        // The shared zone test behind all the public queries. enabledOnly skips zones whose collider
-        // is off or that the profile settings currently switch off (see IsEnabledBySettings).
-        // ClosestPoint works in world space for the ward capsule, trader capsule and the ship's
-        // rotated box alike.
-        private static bool Overlaps(Vector3 origin, float radius, bool enabledOnly)
+        // The shared zone test behind all the public queries. monsterBlockingOnly skips zones whose
+        // collider is off, that are switched off (see IsEnabledBySettings), or that don't keep
+        // monsters out (see KeepsMonstersOut). ClosestPoint works in world space for the ward
+        // capsule, trader capsule and the ship's rotated box alike.
+        private static bool Overlaps(Vector3 origin, float radius, bool monsterBlockingOnly)
         {
             foreach (TwitchSafeZone safeZone in s_activeSafeZones)
             {
                 if (safeZone.m_collider == null)
                     continue;
 
-                if (enabledOnly && (!safeZone.m_collider.enabled || !safeZone.IsEnabledBySettings()))
+                if (monsterBlockingOnly && (!safeZone.m_collider.enabled || !safeZone.IsEnabledBySettings() || !safeZone.KeepsMonstersOut()))
                     continue;
 
                 if (Vector3.Distance(origin, safeZone.m_collider.ClosestPoint(origin)) <= radius)
@@ -277,42 +282,72 @@ namespace WizshBoneTwitchIntegration.Components
             return true;
         }
 
-        // True if the point is inside any enabled safe zone. Deliberately only looks at where the
-        // projectile / victim is, never where the attack came from: a monster that clips into a zone
+        // True if the point is inside a zone that keeps monsters out. Deliberately only looks at where
+        // the projectile / victim is, never where the attack came from: a monster that clips into a zone
         // (pushed in, or spawned there) must not get a free pass for being "already inside".
-        public static bool IsInsideEnabledSafeZone(Vector3 point)
+        public static bool IsInsideMonsterBlockingZone(Vector3 point)
         {
             // ClosestPoint returns the point itself when it is inside; the tolerance absorbs float noise.
             return Overlaps(point, 0.01f, true);
         }
 
-        // Like IsInsideEnabledSafeZone, but also true within `margin` of an enabled zone's collider
+        // Like IsInsideMonsterBlockingZone, but also true within `margin` of such a zone's collider
         // (used to keep idle wander destinations a body's width clear of the edge).
-        public static bool IsNearEnabledSafeZone(Vector3 point, float margin)
+        public static bool IsNearMonsterBlockingZone(Vector3 point, float margin)
         {
             return Overlaps(point, margin, true);
         }
 
         public static bool HasActiveSafeZones => s_activeSafeZones.Count > 0;
 
-        // False when the profile lets spawned monsters into zones (push is off). Their projectiles and
-        // hits are then left alone too: only monsters kept out are also stopped from attacking into a
-        // zone (SafeZoneProjectileHelper, SafeZoneDamageHelper). Independent of burning.
-        public static bool KeepsMonstersOut => ProfileSettingsHelper.Current.wardPushCreatures;
+        // Whether this zone pushes spawned monsters out. Only zones that do also stop their projectiles
+        // and hits (SafeZoneProjectileHelper, SafeZoneDamageHelper) and their wandering in
+        // (SafeZoneAIHelper). Independent of burning. From the boat's or ward's own settings, so every
+        // game agrees; a trader's zone never acts on creatures (traders have the vanilla "no monsters"
+        // area, see SYNC_ISSUES.md decision 3).
+        private bool KeepsMonstersOut()
+        {
+            return !m_isTraderZone && HasBuiltSetting(TwitchBuiltSettings.Flags.PushCreatures);
+        }
 
-        // False while the profile settings switch this kind of zone off: a ship's zone with
-        // safezoneBoats off, a trader's with safezoneTraders off (wards are always on). The zone and
-        // its collider stay in place either way - only new entries and creature handling are gated
-        // on this - so it's also what the debug bounds outline follows.
+        private bool BurnsMonsters()
+        {
+            return !m_isTraderZone && HasBuiltSetting(TwitchBuiltSettings.Flags.BurnCreatures);
+        }
+
+        // False while this zone is switched off: a ship's zone saved without a safe zone, a trader's with
+        // the streamer's own safezoneTraders off (wards are always on). The zone and its collider stay in
+        // place either way - only new entries and creature handling are gated on this - so it's also
+        // what the debug bounds outline follows.
         private bool IsEnabledBySettings()
         {
-            if (m_isShipZone && !ProfileSettingsHelper.Current.safezoneBoats)
+            if (m_isShipZone && !HasBuiltSetting(TwitchBuiltSettings.Flags.SafeZone))
                 return false;
 
             if (m_isTraderZone && !ProfileSettingsHelper.Current.safezoneTraders)
                 return false;
 
             return true;
+        }
+
+        private bool HasBuiltSetting(TwitchBuiltSettings.Flags flag)
+        {
+            if (m_builtSettings == null && transform.parent != null)
+                m_builtSettings = transform.parent.GetComponent<TwitchBuiltSettings>();
+
+            if (m_builtSettings != null)
+                return m_builtSettings.Has(flag);
+
+            // Not added (yet): this game's own settings, as before built settings existed.
+            ProfileSettingsData settings = ProfileSettingsHelper.Current;
+
+            switch (flag)
+            {
+                case TwitchBuiltSettings.Flags.SafeZone: return settings.safezoneBoats;
+                case TwitchBuiltSettings.Flags.PushCreatures: return settings.wardPushCreatures;
+                case TwitchBuiltSettings.Flags.BurnCreatures: return settings.wardBurnCreatures;
+                default: return false;
+            }
         }
 
         public void Awake()
@@ -462,7 +497,10 @@ namespace WizshBoneTwitchIntegration.Components
             // No player-name check needed here: IsWardTargetCreature requires the Twitch creature
             // components, which a player never has (and it avoids a Unity .name string allocation
             // per overlapping collider per physics step).
-            if (!ProfileSettingsHelper.Current.wardBurnCreatures && !ProfileSettingsHelper.Current.wardPushCreatures)
+            bool burns = BurnsMonsters();
+            bool pushes = KeepsMonstersOut();
+
+            if (!burns && !pushes)
                 return;
 
             if (!IsEnabledBySettings())
@@ -471,10 +509,10 @@ namespace WizshBoneTwitchIntegration.Components
             if (!IsWardTargetCreature(collider.gameObject, out Humanoid humanoid) || humanoid == null)
                 return;
 
-            if (ProfileSettingsHelper.Current.wardBurnCreatures)
+            if (burns)
                 SafeZoneBurnHelper.Apply(humanoid);
 
-            if (ProfileSettingsHelper.Current.wardPushCreatures)
+            if (pushes)
                 SafeZonePushHelper.PushOut(humanoid, m_collider);
         }
 

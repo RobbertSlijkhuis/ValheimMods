@@ -89,7 +89,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private RedeemData m_working;
         private bool m_isEdit;
 
-        // View-only mode (a redeem in a synced profile): every step's fields are shown but can't
+        // View-only mode (a redeem in a locked built-in profile): every step's fields are shown but can't
         // be changed, and nothing can be saved. Done with one CanvasGroup per step root whose
         // `interactable` is switched off - that disables every Selectable underneath (inputs,
         // toggles, buttons, dropdowns, color swatches), including ones step-2 forms build later,
@@ -305,7 +305,7 @@ namespace WizshBoneTwitchIntegration.Gui
         /// <summary>
         /// Opens <paramref name="redeem"/> like <see cref="OpenEdit"/>, but view-only: every field
         /// is visible and can be browsed (Back/Next, scrolling), yet nothing can be changed or
-        /// saved. Used for redeems in a synced profile.
+        /// saved. Used for redeems in a locked built-in profile.
         /// </summary>
         public void OpenView(RedeemData redeem, bool pointsEditable = false)
         {
@@ -456,7 +456,7 @@ namespace WizshBoneTwitchIntegration.Gui
             m_stepTitleText.text = validStep ? titles[m_step] : "";
             string viewPrefix = !m_readOnly ? ""
                 : m_pointsEditable ? "View only (built-in profile, only Points can be changed) - "
-                : "View only (synced profile) - ";
+                : "View only (built-in profile) - ";
             m_stepDescriptionText.text = validStep ? viewPrefix + descriptions[m_step] : "";
         }
 
