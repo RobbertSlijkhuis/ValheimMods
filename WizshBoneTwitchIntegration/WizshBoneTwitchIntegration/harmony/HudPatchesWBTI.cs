@@ -118,67 +118,30 @@ namespace WizshBoneTwitchIntegration.Harmony
         }
 
         [HarmonyPostfix]
-        [HarmonyPatch(typeof(EnemyHud), "UpdateHuds")]
-        public static void UpdateHuds_Postfix(ref EnemyHud __instance, Player player, Sadle sadle, float dt)
+        [HarmonyPatch(typeof(EnemyHud), "Awake")]
+        public static void EnemyHudAwake_Postfix(EnemyHud __instance)
         {
             try
             {
-                RectTransform hudBase = __instance.transform.Find("HudRoot/HudBase") as RectTransform;
-                RectTransform level4Trans = hudBase.transform.Find("level_custom_4") as RectTransform;
-
-                if (level4Trans == null)
-                    HudHelper.GenerateLevels(hudBase);
-
-                foreach (KeyValuePair<Character, HudData> hud in __instance.m_huds)
-                {
-                    HudData value = hud.Value;
-
-                    if (value == null || value.m_level3 == null)
-                        continue;
-
-                    int level = value.m_character.GetLevel();
-
-                    RectTransform hudLevel2 = value.m_level3.parent.Find("level_custom_2") as RectTransform;
-                    RectTransform hudLevel3 = value.m_level3.parent.Find("level_custom_3") as RectTransform;
-                    RectTransform hudLevel4 = value.m_level3.parent.Find("level_custom_4") as RectTransform;
-                    RectTransform hudLevel5 = value.m_level3.parent.Find("level_custom_5") as RectTransform;
-                    RectTransform hudLevel6 = value.m_level3.parent.Find("level_custom_6") as RectTransform;
-                    RectTransform hudLevel7 = value.m_level3.parent.Find("level_custom_7") as RectTransform;
-                    RectTransform hudLevel8 = value.m_level3.parent.Find("level_custom_8") as RectTransform;
-                    RectTransform hudLevel9 = value.m_level3.parent.Find("level_custom_9") as RectTransform;
-                    RectTransform hudLevel10 = value.m_level3.parent.Find("level_custom_10") as RectTransform;
-
-                    if (hudLevel2 != null)
-                        hudLevel2.gameObject.SetActive(level >= 4);
-
-                    if (hudLevel3 != null)
-                        hudLevel3.gameObject.SetActive(level >= 4);
-
-                    if (hudLevel4 != null)
-                        hudLevel4.gameObject.SetActive(level >= 4);
-
-                    if (hudLevel5 != null)
-                        hudLevel5.gameObject.SetActive(level >= 5);
-
-                    if (hudLevel6 != null)
-                        hudLevel6.gameObject.SetActive(level >= 6);
-
-                    if (hudLevel7 != null)
-                        hudLevel7.gameObject.SetActive(level >= 7);
-
-                    if (hudLevel8 != null)
-                        hudLevel8.gameObject.SetActive(level >= 8);
-
-                    if (hudLevel9 != null)
-                        hudLevel9.gameObject.SetActive(level >= 9);
-
-                    if (hudLevel10 != null)
-                        hudLevel10.gameObject.SetActive(level == 10);
-                }
+                HudHelper.GenerateLevels(__instance);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in UpdateHuds_Postfix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in EnemyHudAwake_Postfix: " + e);
+            }
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(EnemyHud), "UpdateHuds")]
+        public static void UpdateHuds_Postfix(EnemyHud __instance)
+        {
+            try
+            {
+                HudHelper.UpdateLevels(__instance);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in UpdateHuds_Postfix: " + e);
             }
         }
     }
