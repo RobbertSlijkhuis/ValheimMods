@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.Types;
 
@@ -74,6 +75,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 layouts[i] = new Step2RowLayout(roots[i], list.CardContentTopY, list.CardContentWidth);
 
             Toggle commandable = null;
+            Action refreshEquipItems = null;
 
             generalHead?.Invoke(layouts[0]);
             BuildGeneralTab(layouts[0], creature, onLabelChanged, allowDropsDefault, onPrefabPicked: () =>
@@ -84,8 +86,10 @@ namespace WizshBoneTwitchIntegration.Gui
                 // Not built yet while the General tab picks the first creature for a new entry.
                 if (commandable != null)
                     commandable.isOn = creature.commandable;
+
+                refreshEquipItems?.Invoke();
             });
-            BuildAppearanceTab(layouts[1], creature);
+            refreshEquipItems = BuildAppearanceTab(layouts[1], creature);
             commandable = BuildBehaviorTab(layouts[2], creature);
             BuildSpawnTab(layouts[3], creature);
 
@@ -159,7 +163,8 @@ namespace WizshBoneTwitchIntegration.Gui
                     creature.name ?? "", "Redeemer's name", v => creature.name = string.IsNullOrEmpty(v) ? null : v, defaultValue: ""));
         }
 
-        private static void BuildAppearanceTab(Step2RowLayout layout, CreatureData creature)
+        // Returns the action that fits Equip items to the current prefab, for when the prefab changes.
+        private static Action BuildAppearanceTab(Step2RowLayout layout, CreatureData creature)
         {
             BuildColorRow(layout, creature);
 
@@ -169,21 +174,53 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => layout.ToggleRow("Force color", $"Makes the {Emphasis.Of("Color")} above win even when the redeemer is a registered viewer with their own personal color. Off by default, so a viewer's own color takes priority.",
                     creature.forceColor, v => creature.forceColor = v, defaultValue: false));
 
-            List<string> equipValues = creature.equipItems ?? (creature.equipItems = new List<string>());
-            List<DropdownOption> equipOptions = RedeemPrefabCatalog.EquippableItemPrefabs;
+            // The row keeps this list for its reset button too, so a prefab change refills it in place
+            // instead of handing the row a new one.
+            var equipOptions = new List<DropdownOption>();
 
-            // A saved item that is no longer in the catalog still has to show up (and stay checked).
-            foreach (string value in equipValues)
-                equipOptions = RedeemPrefabCatalog.EnsureIncludesCurrentValue(equipOptions, value);
+            SearchableChecklist equipItems = layout.ChecklistRow("Equip items",
+                "Items the creature wears or holds, e.g. a helmet or a tankard. They are added to the creature's inventory and equipped; the slot is chosen by the item type and replaces whatever was there. A held item can be swapped out for a weapon when the creature has a target. Only available for Skeletons and Draugr (Draugr: held items and helmets only), and only lists the items this creature can use; picking another creature removes the ones it can't.",
+                equipOptions, creature.equipItems ?? new List<string>(), v => creature.equipItems = v);
 
-            layout.ChecklistRow("Equip items",
-                "Items the creature wears or holds, e.g. a helmet or a tankard. They are added to the creature's inventory and equipped; the slot is chosen by the item type and replaces whatever was there. A held item can be swapped out for a weapon when the creature has a target.",
-                equipOptions, equipValues, v => creature.equipItems = v);
+            Action refresh = () => RefreshEquipItems(equipItems, equipOptions, creature);
+            refresh();
 
             List<string> removeValues = creature.removeEquipment ?? (creature.removeEquipment = new List<string>());
             layout.ChecklistRow("Remove equipment",
                 $"Parts of the creature's default loadout to take away before the {Emphasis.Of("Equip items")} are equipped. Removed items leave its inventory, so it can't use them again. Warning: removing weapons also removes a creature's natural attacks and can leave it unable to attack. A weapon you add above sits alongside its default weapons unless you remove those too.",
                 RemoveEquipmentOptions, removeValues, v => creature.removeEquipment = v);
+
+            return refresh;
+        }
+
+        // Fits Equip items to the creature's current prefab: removes saved items it can't use, lists
+        // only the items it can use, and disables the list when it isn't a supported creature.
+        // Runs when the creature is opened and when its prefab changes, so a profile is cleaned up as
+        // soon as the creature is opened (and saved with the redeem). CreatureGearHelper skips such
+        // items at spawn too, for profiles not opened since.
+        private static void RefreshEquipItems(SearchableChecklist checklist, List<DropdownOption> options, CreatureData creature)
+        {
+            string prefab = creature.prefabName;
+            List<string> values = creature.equipItems ?? (creature.equipItems = new List<string>());
+
+            values.RemoveAll(item => !RedeemPrefabCatalog.CanEquip(prefab, item));
+
+            options.Clear();
+            options.AddRange(RedeemPrefabCatalog.GetEquippableItemsFor(prefab));
+
+            // A saved item that is no longer in the catalog still has to show up (and stay checked).
+            List<DropdownOption> withSaved = options;
+            foreach (string value in values)
+                withSaved = RedeemPrefabCatalog.EnsureIncludesCurrentValue(withSaved, value);
+
+            if (withSaved != options)
+            {
+                options.Clear();
+                options.AddRange(withSaved);
+            }
+
+            checklist.SetOptions(options, values);
+            checklist.Interactable = CreatureGearHelper.IsGearSupported(prefab);
         }
 
         // Returns the Commandable toggle, which changes along with the prefab.

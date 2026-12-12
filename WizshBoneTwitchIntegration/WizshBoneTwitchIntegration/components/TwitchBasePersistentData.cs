@@ -155,6 +155,71 @@ namespace WizshBoneTwitchIntegration.Components
             CancelInvoke(nameof(WriteRedeemIdWhenOwner));
         }
 
+        // MIGRATION(1.0.3): commit 6b3f5a53 made boats, chests, portals and crops indestructible by writing -1 into the
+        // saved health and keeping the original under "WBTI_origHealth". Commit 65b0dfac replaced that with the damage
+        // patches but never wrote the original back, so those objects still have -1, and vanilla skips every hit on an
+        // object whose saved health is <= 0 (WearNTear.RPC_Damage/ApplyDamage, Destructible.RPC_Damage): they can't be
+        // damaged at all, whatever the indestructible setting says. The owner writes the original back and sets the key
+        // to NaN (a removal can't reach other games). Every game that loads the object runs this; one that isn't the owner checks again until the owner has
+        // done it or it becomes the owner itself (the server hands out an owner within 2 s when there is none). Never
+        // takes ownership (see "Never take ownership to write" in CLAUDE.md).
+        private static readonly int s_legacyOrigHealthHash = "WBTI_origHealth".GetStableHashCode();
+        private const float LegacyHealthRetryInterval = 2f;
+
+        private void StartLegacyHealthRestore()
+        {
+            if (float.IsNaN(m_netView.GetZDO().GetFloat(s_legacyOrigHealthHash, float.NaN)))
+                return;
+
+            if (!TryRestoreLegacyHealth())
+                InvokeRepeating(nameof(RestoreLegacyHealthWhenOwner), LegacyHealthRetryInterval, LegacyHealthRetryInterval);
+        }
+
+        private void RestoreLegacyHealthWhenOwner()
+        {
+            try
+            {
+                if (m_netView == null || !m_netView.IsValid() || TryRestoreLegacyHealth())
+                    CancelInvoke(nameof(RestoreLegacyHealthWhenOwner));
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] TwitchBasePersistentData.RestoreLegacyHealthWhenOwner failed: " + e);
+            }
+        }
+
+        // True when done: the key is NaN or missing (this owner set it to NaN, or the owner did and this game got the
+        // ZDO, or it was never set).
+        private bool TryRestoreLegacyHealth()
+        {
+            ZDO zdo = m_netView.GetZDO();
+            float original = zdo.GetFloat(s_legacyOrigHealthHash, float.NaN);
+
+            if (float.IsNaN(original))
+                return true;
+
+            if (!m_netView.IsOwner())
+                return false;
+
+            // Only the -1 the old code wrote. A piece repaired with the hammer since then already has its health back
+            // (vanilla WearNTear.RPC_Repair) and keeps it; only the key is removed.
+            if (zdo.GetFloat(ZDOVars.s_health, 0f) < 0f)
+            {
+                zdo.Set(ZDOVars.s_health, original);
+
+                // Same as vanilla WearNTear.RPC_Repair: every game updates the piece's damage visual.
+                if (GetComponent<WearNTear>() != null)
+                    m_netView.InvokeRPC(ZNetView.Everybody, "RPC_HealthChanged", original);
+
+                Jotunn.Logger.LogWarning($"[WBTI] Restored the health of '{name}' to {original}: it had -1 from the old indestructible setting.");
+            }
+
+            // NaN, not RemoveFloat: a removal stays on this game only (no revision bump, and a received ZDO only adds
+            // keys, ZDO.Deserialize), so every other game would keep retrying. NaN reaches every game and the save.
+            zdo.Set(s_legacyOrigHealthHash, float.NaN);
+            return true;
+        }
+
         public void Awake()
         {
             try
@@ -169,6 +234,9 @@ namespace WizshBoneTwitchIntegration.Components
                 m_redeemId = m_netView.GetZDO().GetString(s_redeemIdHash, "");
 
                 StartClaimWatcher();
+
+                // MIGRATION(1.0.3): health left at -1 by the old indestructible setting.
+                StartLegacyHealthRestore();
 
                 // Boats, chests, portals and crops carry their own indestructible/safe zone settings. The ward adds its
                 // own (TwitchSafeZoneControls), as it is a custom piece.
