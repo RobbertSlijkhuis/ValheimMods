@@ -16,31 +16,20 @@ namespace WizshBoneTwitchIntegration.Commands
         {
             try
             {
-                int removed = 0;
-
-                // The weather zone is a trigger volume on an unknown layer, so it's looked up by
-                // component instead of an overlap query. TwitchPersistentDestruction is added to the
-                // EnvZone_WBTI prefab in code and vanilla EnvZones don't have it, so it identifies
-                // the Twitch-spawned ones without depending on the redeem's duration or config.
-                foreach (EnvZone envZone in UnityEngine.Object.FindObjectsByType<EnvZone>(FindObjectsSortMode.None))
+                foreach (GameObject zone in RedeemSpawnHelper.Find(
+                    (zdo, go) => TwitchBasePersistentData.HasRedeemSpawnMark(zdo) && go.GetComponent<EnvZone>() != null))
                 {
-                    if (envZone.GetComponent<TwitchPersistentDestruction>() == null)
-                        continue;
-
-                    ZNetViewHelper.Destroy(envZone.gameObject);
-                    removed++;
+                    ZNetViewHelper.Destroy(zone);
                 }
 
                 // Destroying a zone doesn't fire OnTriggerExit, so a forced weather would otherwise
                 // stay on until the player walks somewhere else.
                 if (EnvMan.instance != null)
                     EnvMan.instance.SetForceEnvironment("");
-
-                Jotunn.Logger.LogWarning($"[WBTI] Removed {removed} weather zone(s)");
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError(e);
+                Jotunn.Logger.LogError($"[WBTI] {Name}: {e}");
             }
         }
     }

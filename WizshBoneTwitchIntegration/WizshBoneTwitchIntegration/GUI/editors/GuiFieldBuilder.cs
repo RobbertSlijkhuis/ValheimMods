@@ -1,9 +1,9 @@
 using System;
-using System.Globalization;
 using Jotunn.GUI;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Gui
 {
@@ -141,9 +141,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
             input.onValueChanged.AddListener(val =>
             {
-                // Both 1.5 and 1,5 are one and a half, whatever the PC's language: with a Dutch one, for example, a plain
-                // TryParse reads the dot as a thousands separator and returns 15.
-                if (!float.TryParse(val.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out float result))
+                if (!NumberHelper.TryParseFloat(val, out float result))
                     return;
 
                 float clamped = Mathf.Clamp(result, min, max);

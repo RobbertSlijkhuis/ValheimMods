@@ -16,36 +16,26 @@ namespace WizshBoneTwitchIntegration.Commands
         {
             try
             {
-                float scanRadius = 30f;
+                float scanRadius = 100f;
 
                 if (args.Length > 0)
                 {
-                    scanRadius = float.Parse(args[0]);
+                    if (!NumberHelper.TryParseFloat(args[0], out scanRadius))
+                        throw new Exception("Invalid radius: " + args[0]);
                 }
 
                 if (Player.m_localPlayer == null)
                     throw new Exception("Player is null");
 
-                // Boats aren't Pieces, so they aren't confined to the "piece" layer like doors/windmills -
-                // scan every layer. TwitchPersistentDamage is only attached when the redeem's spawnAbilityData
-                // sets a damage block, which isn't guaranteed for every boat redeem, so it can't be used to
-                // identify these - use the always-set TwitchBasePersistentData.IsRedeemSpawn tag instead,
-                // narrowed down by Ship to make sure it's a boat and not some other redeem-spawned object.
-                Collider[] objects = Physics.OverlapSphere(Player.m_localPlayer.transform.position, scanRadius, ~0);
-
-                foreach (Collider obj in objects)
+                foreach (GameObject boat in RedeemSpawnHelper.Find(Player.m_localPlayer.transform.position, scanRadius,
+                    (zdo, go) => TwitchBasePersistentData.HasRedeemSpawnMark(zdo) && go.GetComponent<Ship>() != null))
                 {
-                    GameObject gameObject = obj.transform.root.gameObject;
-
-                    if (gameObject.GetComponent<Ship>() != null && gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn == true)
-                    {
-                        ZNetViewHelper.Destroy(gameObject);
-                    }
+                    ZNetViewHelper.Destroy(boat);
                 }
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError(e);
+                Jotunn.Logger.LogError($"[WBTI] {Name}: {e}");
             }
         }
     }

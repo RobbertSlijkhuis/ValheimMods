@@ -203,6 +203,26 @@ stays a child, so it still goes along if the object is removed during the freeze
   - Fix if it ever shows up: keep the component (`m_frozen` as the state, like `TwitchPhysicsFreezeData`), apply and
     undo only what `ApplyFreeze` changed, stop `Poll` while unfrozen; `FreezeSyncHelper.ClearStaleRecord` (`:94`) and
     `TwitchPhysicsFreezeData` (`:238`) then must check "frozen" instead of "has the component".
+- **A zone removed early unfreezes its creatures late** (found 2026-12-12, with the new `WBTIRemoveTimeStop` command,
+  `commands/RemoveTimeStopCommand.cs`). This is a real problem for that command. The command removes zones with
+  `ZNetViewHelper.Destroy`, the same call a normal end makes (`TwitchPersistentDestruction.Expire`). The difference is
+  on the creature: its record keeps the zone's end time (`TwitchTimeStopZone.HandleCharacterEnter`, `freeze.Hold(...)`),
+  and on `Release` it unfreezes at once only when that time has passed (`TwitchFreezeData.Poll`, the `m_zoneEndAt`
+  check). At a normal end it has; after an early removal it hasn't, so the owner has to ask the server
+  (`FreezeSyncHelper.AskZone`). The first question goes out at once, but if the server hasn't processed the destroy
+  yet the next one comes only after `ZoneQueryInterval` (5 s). Players and physics objects are released at once
+  (`TwitchTimeStopZone.OnDestroy`); only creatures with a saved record wait.
+  Options:
+  - Leave it (current state): up to ~5 s late, but it does always unfreeze. No extra code.
+  - Proper fix: `TwitchTimeStopZone.OnDestroy` tells a destroyed zone (its ZDO is gone) from an unloaded one (its ZDO
+    still exists) and releases its creatures as ended, so they unfreeze at once on every game that has the zone loaded
+    (the zone is distant, so the creatures' owners have it). Not verified yet: that on a destroy the ZDO is already gone
+    from `ZDOMan` when `OnDestroy` runs, and on an unload it isn't (decompile `ZNetScene.Destroy` /
+    `ZNetScene.RemoveObjects` / `ZDOMan` to check). Cost: a change in `TwitchTimeStopZone.OnDestroy` and
+    `TwitchFreezeData.Release`, and a multiplayer retest of zone end, unload and removal.
+  - Calling `TwitchPersistentDestruction.Expire` (or anything else the normal end calls) from the command doesn't help:
+    a normal end also comes down to the same `ZNetViewHelper.Destroy`; only the creature's record decides.
+  Left as is for now (user's choice, 2026-12-12); the command only uses `ZNetViewHelper.Destroy`.
 - **`CharacterTimedDestruction`** (a creature's lifetime) is not paused while frozen. Left out on purpose: no game code
   adds or calls it (prefabs not checked), and its `Trigger()` picks a random time we can't see.
 

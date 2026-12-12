@@ -408,6 +408,7 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new RemoveMistCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveTrapsCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveWeatherCommand());
+            CommandManager.Instance.AddConsoleCommand(new RemoveTimeStopCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveTerrainEditCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveDoorsCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveWindmillsCommand());

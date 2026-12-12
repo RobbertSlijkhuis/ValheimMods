@@ -32,7 +32,7 @@ namespace WizshBoneTwitchIntegration.Commands
             }
 
             float interval = 3f;
-            if (float.TryParse(args[0], out float parsed))
+            if (NumberHelper.TryParseFloat(args[0], out float parsed))
                 interval = parsed;
 
             int maxLoops = DefaultLoops;

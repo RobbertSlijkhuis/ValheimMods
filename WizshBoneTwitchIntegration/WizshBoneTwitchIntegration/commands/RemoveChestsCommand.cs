@@ -16,35 +16,28 @@ namespace WizshBoneTwitchIntegration.Commands
         {
             try
             {
-                float scanRadius = 30f;
+                float scanRadius = 100f;
 
                 if (args.Length > 0)
                 {
-                    scanRadius = float.Parse(args[0]);
+                    if (!NumberHelper.TryParseFloat(args[0], out scanRadius))
+                        throw new Exception("Invalid radius: " + args[0]);
                 }
 
                 if (Player.m_localPlayer == null)
                     throw new Exception("Player is null");
 
-                // TwitchSurpriseChest is baked onto the ChestIron/ChestGold prefabs themselves at
-                // startup, so it's present on every iron/gold chest in the world - including ordinary
-                // ones never touched by a redeem. Require TwitchBasePersistentData.IsRedeemSpawn too,
-                // so this only matches chests actually spawned by a redeem.
-                Collider[] objects = Physics.OverlapSphere(Player.m_localPlayer.transform.position, scanRadius, LayerMask.GetMask("Default"));
-
-                foreach (Collider obj in objects)
+                // TwitchSurpriseChest is on every iron/gold chest prefab, also ordinary ones never touched by a redeem,
+                // so the redeem marker is what tells them apart.
+                foreach (GameObject chest in RedeemSpawnHelper.Find(Player.m_localPlayer.transform.position, scanRadius,
+                    (zdo, go) => TwitchBasePersistentData.HasRedeemSpawnMark(zdo) && go.GetComponent<TwitchSurpriseChest>() != null))
                 {
-                    GameObject gameObject = obj.transform.root.gameObject;
-
-                    if (gameObject.GetComponent<TwitchSurpriseChest>() != null && gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn == true)
-                    {
-                        ZNetViewHelper.Destroy(gameObject);
-                    }
+                    ZNetViewHelper.Destroy(chest);
                 }
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError(e);
+                Jotunn.Logger.LogError($"[WBTI] {Name}: {e}");
             }
         }
     }

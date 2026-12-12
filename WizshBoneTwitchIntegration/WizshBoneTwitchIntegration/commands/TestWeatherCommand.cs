@@ -27,7 +27,7 @@ namespace WizshBoneTwitchIntegration.Commands
             }
 
             float seconds = DefaultSecondsPerWeather;
-            if (args.Length > 0 && float.TryParse(args[0], out float parsed) && parsed >= 1f)
+            if (args.Length > 0 && NumberHelper.TryParseFloat(args[0], out float parsed) && parsed >= 1f)
                 seconds = parsed;
 
             StartTest(seconds);

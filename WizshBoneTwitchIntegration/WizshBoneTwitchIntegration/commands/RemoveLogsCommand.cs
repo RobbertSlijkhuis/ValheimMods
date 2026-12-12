@@ -16,38 +16,30 @@ namespace WizshBoneTwitchIntegration.Commands
         {
             try
             {
-                float scanRadius = 30f;
+                float scanRadius = 100f;
 
                 if (args.Length > 0)
                 {
-                    scanRadius = float.Parse(args[0]);
+                    if (!NumberHelper.TryParseFloat(args[0], out scanRadius))
+                        throw new Exception("Invalid radius: " + args[0]);
                 }
 
                 if (Player.m_localPlayer == null)
                     throw new Exception("Player is null");
 
-                // Logs aren't Pieces, so they aren't confined to the "piece" layer - scan every layer.
-                // They fall through the ImpactEffect branch of SpawnAbilityExtension (falling debris that
-                // deals impact damage). TwitchPersistentDestruction is only attached there when the redeem's
-                // duration > 0 (0 = indefinite/never auto-cleanup), so it can't be used to identify these -
-                // use the always-set TwitchBasePersistentData.IsRedeemSpawn tag instead, narrowed down by
-                // ImpactEffect to make sure it's debris and not some other redeem-spawned object.
-                Collider[] objects = Physics.OverlapSphere(Player.m_localPlayer.transform.position, scanRadius, ~0);
-
-                foreach (Collider obj in objects)
+                // Logs are falling debris from a shower: the ImpactEffect branch of SpawnAbilityExtension.
+                // Boats have an ImpactEffect too but belong to WBTIRemoveBoats.
+                foreach (GameObject log in RedeemSpawnHelper.Find(Player.m_localPlayer.transform.position, scanRadius,
+                    (zdo, go) => TwitchBasePersistentData.HasRedeemSpawnMark(zdo)
+                        && go.GetComponentInChildren<ImpactEffect>(true) != null
+                        && go.GetComponent<Ship>() == null))
                 {
-                    GameObject gameObject = obj.transform.root.gameObject;
-
-                    if (gameObject.GetComponentInChildren<ImpactEffect>(true) != null
-                        && gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn == true)
-                    {
-                        ZNetViewHelper.Destroy(gameObject);
-                    }
+                    ZNetViewHelper.Destroy(log);
                 }
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError(e);
+                Jotunn.Logger.LogError($"[WBTI] {Name}: {e}");
             }
         }
     }

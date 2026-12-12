@@ -85,21 +85,23 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "If a redeem leaves something behind that gets in your way, you can clean it up with the remove commands. " +
                 "Open the in-game console (F5) and type one of them. They only remove things spawned by this mod, never " +
                 "your own builds or vanilla creatures." +
-                "\n\nMost commands remove everything within 30 meters of you. Add a number to change the radius, for example " +
-                "\"WBTIRemoveCreatures 60\"." +
-                "\n\n- WBTIRemoveCreatures: spawned creatures" +
-                "\n- WBTIRemoveBoats: spawned boats" +
-                "\n- WBTIRemoveChests: surprise chests" +
-                "\n- WBTIRemoveDoors: spawned doors" +
-                "\n- WBTIRemoveTraps: spawned traps" +
-                "\n- WBTIRemoveWindmills: spawned windmills" +
-                "\n- WBTIRemoveLogs: spawned logs" +
-                "\n- WBTIRemoveMist: spawned mist (default radius is 100 meters)" +
-                "\n- WBTIRemoveWeather: spawned weather zones and restores the normal weather. This one has no radius, " +
-                "it removes all of them." +
-                "\n- WBTIRemoveTerrainEdit: undoes terrain edits, including permanent ones, and restores the original terrain " +
-                "(default radius is 100 meters). Terrain edits made before this command existed can't be undone." +
-                "\n\nTip: if you are not sure which one you need, run the matching command while standing next to the problem.",
+                "\n\nMost commands remove everything within 100 meters of you. Add a number to change the radius, for example " +
+                "\"WBTIRemoveCreatures 30\"." +
+                "\n\n- WBTIRemoveCreatures" +
+                "\n- WBTIRemoveBoats" +
+                "\n- WBTIRemoveChests" +
+                "\n- WBTIRemoveDoors" +
+                "\n- WBTIRemoveTraps" +
+                "\n- WBTIRemoveWindmills" +
+                "\n- WBTIRemoveLogs" +
+                "\n- WBTIRemoveMist" +
+                "\n- WBTIRemoveWeather" +
+                "\n- WBTIRemoveTimeStop" +
+                "\n- WBTIRemoveTerrainEdit" +
+                "\n\n- WBTIRemoveWeather also restores the normal weather." +
+                "\n- WBTIRemoveTimeStop also unfreezes what the time stop zones froze." +
+                "\n- WBTIRemoveTerrainEdit restores the original terrain, also for permanent edits. Permanent terrain edits " +
+                "made before version 1.0.3 can't be undone.",
         };
 
         private static readonly Color EnabledColor = new Color(0.95f, 0.65f, 0.2f, 1f);

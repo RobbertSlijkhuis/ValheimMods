@@ -15,11 +15,6 @@ namespace WizshBoneTwitchIntegration.Components
     {
         private const float DebugOutlineHeight = 6f;
 
-        // Every loaded terrain-edit marker on this client, so WBTIRemoveTerrainEdit can find them (the
-        // marker has no collider to overlap-query). Includes permanent edits (duration <= 0), which
-        // never run a countdown but still need a marker to know what to undo.
-        public static readonly HashSet<TwitchTerrainReset> Instances = new HashSet<TwitchTerrainReset>();
-
         private ZNetView m_netView;
 
         private const float CheckInterval = 0.25f;
@@ -73,7 +68,6 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_netView == null || !m_netView.IsValid())
                     return;
 
-                Instances.Add(this);
                 m_netView.Register(ResetNowRpc, RPC_ResetNow);
 
                 ZDO zdo = m_netView.GetZDO();
@@ -156,6 +150,15 @@ namespace WizshBoneTwitchIntegration.Components
                 m_editSettings = settings;
                 m_editStamps = stamps;
             }
+        }
+
+        // MIGRATION(1.0.3): 1.0.0 to 1.0.2 terrain edits.
+        // A marker from 1.0.0 or 1.0.1 has no redeem marker (IsRedeemSpawn): it was spawned without
+        // ZNetViewHelper.Instantiate, and converting it doesn't add one. Every marker up to 1.0.2 has the old start
+        // text, which converting doesn't clear, so WBTIRemoveTerrainEdit still finds those by it.
+        public static bool IsOldMarker(ZDO zdo)
+        {
+            return zdo != null && zdo.GetString(KeyStarted, "") != "";
         }
 
         // MIGRATION(1.0.3): 1.0.2 terrain edits.
@@ -266,7 +269,6 @@ namespace WizshBoneTwitchIntegration.Components
 
         public void OnDestroy()
         {
-            Instances.Remove(this);
             ColliderBoundsHelper.Unregister(gameObject);
             RedeemTimerHelper.Unregister(this);
         }

@@ -16,31 +16,26 @@ namespace WizshBoneTwitchIntegration.Commands
         {
             try
             {
-                float scanRadius = 30f;
+                float scanRadius = 100f;
 
                 if (args.Length > 0)
                 {
-                    scanRadius = float.Parse(args[0]);
+                    if (!NumberHelper.TryParseFloat(args[0], out scanRadius))
+                        throw new Exception("Invalid radius: " + args[0]);
                 }
 
                 if (Player.m_localPlayer == null)
                     throw new Exception("Player is null");
 
-                Collider[] objects = Physics.OverlapSphere(Player.m_localPlayer.transform.position, scanRadius, LayerMask.GetMask("piece"));
-
-                foreach (Collider obj in objects)
+                foreach (GameObject windmill in RedeemSpawnHelper.Find(Player.m_localPlayer.transform.position, scanRadius,
+                    (zdo, go) => TwitchBasePersistentData.HasRedeemSpawnMark(zdo) && go.GetComponent<TwitchWindmillPersistentData>() != null))
                 {
-                    GameObject gameObject = obj.transform.root.gameObject;
-
-                    if (gameObject.GetComponent<TwitchWindmillPersistentData>() != null && gameObject.GetComponent<TwitchPiecePersistentData>() != null)
-                    {
-                        ZNetViewHelper.Destroy(gameObject);
-                    }
+                    ZNetViewHelper.Destroy(windmill);
                 }
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError(e);
+                Jotunn.Logger.LogError($"[WBTI] {Name}: {e}");
             }
         }
     }
