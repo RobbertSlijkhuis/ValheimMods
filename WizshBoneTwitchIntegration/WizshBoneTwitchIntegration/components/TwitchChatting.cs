@@ -40,7 +40,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
             catch (System.Exception e)
             {
-                Jotunn.Logger.LogError("TwitchChatting.Awake failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchChatting.Awake failed: " + e);
             }
         }
 
@@ -52,7 +52,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
             catch (System.Exception e)
             {
-                Jotunn.Logger.LogError("TwitchChatting.TickClaimRequests failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchChatting.TickClaimRequests failed: " + e);
             }
         }
 
@@ -78,9 +78,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             RefreshIndexDisplayForOwner(assignment.userName);
         }
 
-        // A creature whose claim was re-assigned in place (another viewer took it over) keeps its
-        // claim component, so the old assignment must be dropped without RemoveCreatureAssignment -
-        // that would destroy the component.
+        // A creature whose claim was re-assigned in place (another viewer took it over) keeps its claim component;
+        // the old assignment is swapped for the new one.
         public void ReplaceCreatureAssignment(TwitchCreatureAssignment oldAssignment, TwitchCreatureAssignment newAssignment)
         {
             m_creatureAssignments.Remove(oldAssignment);
@@ -96,22 +95,14 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 RefreshIndexDisplayForOwner(userName);
         }
 
+        // Only drops the assignment. The claim component goes on its own: when the creature goes away, or when the ZDO
+        // shows a release (ClaimHelper.Apply).
         public void RemoveCreatureAssignment(TwitchCreatureAssignment assignment)
         {
             if (assignment == null)
             {
-                Jotunn.Logger.LogWarning("Could not find creature assignment to remove!");
+                Jotunn.Logger.LogWarning("[WBTI] Could not find creature assignment to remove!");
                 return;
-            }
-
-            if (assignment.creature != null)
-            {
-                TwitchCreatureClaim creatureClaim = assignment.creature.GetComponent<TwitchCreatureClaim>();
-
-                // Only destroy the claim component if the creature itself is still alive.
-                // If the creature is being destroyed, OnDestroy already called us — don't re-trigger it.
-                if (creatureClaim != null && assignment.creature.activeInHierarchy)
-                    Destroy(creatureClaim);
             }
 
             m_creatureAssignments.Remove(assignment);
@@ -153,7 +144,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         // one stable snapshot, THEN releases them. Releasing a claim renumbers its still-remaining
         // siblings (RefreshIndexDisplayForOwner) - resolving everyone who matches before releasing
         // anyone means that renumbering can never change which claim(s) this call already decided
-        // to target, unlike re-deriving "who's number N" fresh after each release mid-loop.
+        // to target, unlike re-deriving "who's number N" fresh after each release mid-loop. Only
+        // sends release requests: each claim goes once its ZDO shows the release.
         public void UnclaimForUser(string userName, string target)
         {
             List<TwitchCreatureAssignment> owned = m_creatureAssignments
@@ -180,7 +172,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
 
             foreach (TwitchCreatureAssignment assignment in toRelease)
-                assignment.creature?.GetComponent<TwitchCreatureClaim>()?.Release();
+                assignment.creature?.GetComponent<TwitchCreatureClaim>()?.RequestRelease();
         }
 
         public bool ContainsCreatureAssignment(TwitchCreatureAssignment assignment)
@@ -237,11 +229,30 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
             catch (System.Exception e)
             {
-                Jotunn.Logger.LogError("TwitchChatting.ChattingScan failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchChatting.ChattingScan failed: " + e);
             }
         }
 
-        public void ScanAndAssignUsers(bool bypassGate = false, bool forceClaim = false, string forceClaimUserName = null)
+        // Whether a creature can be offered or claimed from chat: not claimed in its ZDO and not from a redeem. A claim
+        // component without a ZDO claim is a creature from a redeem. Right after a "!claim", until this game's copy of the
+        // ZDO has the claim (up to about 2 s on a streamer whose game is a client), the creature can still be offered;
+        // a second "!claim" on it is then turned down by the owner (ClaimRequestHelper.Apply), so it can't be taken over.
+        private bool IsClaimable(GameObject creature)
+        {
+            if (creature == null || creature.GetComponent<TwitchCreatureClaim>() != null)
+                return false;
+
+            ZNetView netView = creature.GetComponent<ZNetView>();
+
+            if (netView == null || !netView.IsValid())
+                return false;
+
+            ZDO zdo = netView.GetZDO();
+
+            return !ClaimData.Read(zdo).IsClaimed && !ClaimHelper.IsRedeemCreature(zdo);
+        }
+
+        public void ScanAndAssignUsers(bool bypassGate = false)
         {
             if (!bypassGate && (!m_auth.m_loggedIn || !m_enabled))
                 return;
@@ -256,27 +267,19 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
             foreach (Collider obj in objects)
             {
-                TwitchCreatureClaim creatureClaim = obj.GetComponent<TwitchCreatureClaim>();
                 Character character = obj.gameObject.GetComponent<Character>();
                 // BaseAI (not MonsterAI) so AnimalAI-driven creatures (e.g. Deer) are eligible too -
                 // claiming itself never touches MonsterAI-specific behavior (see TwitchCreatureClaim).
                 BaseAI baseAI = obj.gameObject.GetComponent<BaseAI>();
 
-                if (baseAI == null || creatureClaim != null)
+                if (baseAI == null || !IsClaimable(obj.gameObject))
                     continue;
 
                 // Tamed creatures are never eligible for the auto-scan offer, regardless of settings -
-                // viewers should never be able to accidentally claim someone's tame this way.
-                if (character != null && character.m_tamed)
+                // viewers should never be able to accidentally claim someone's tame this way. IsTamed, not m_tamed: on a
+                // game that doesn't own the creature, the game refreshes m_tamed from the ZDO only inside IsTamed.
+                if (character != null && character.IsTamed())
                     continue;
-
-                if (forceClaim)
-                {
-                    TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-                    TwitchCreatureClaim newCreatureClaimn = obj.gameObject.AddComponent<TwitchCreatureClaim>();
-                    newCreatureClaimn.Init(forceClaimUserName ?? (customRewards.m_alias ?? "DeathWizsh"));
-                    return;
-                }
 
                 // Free-for-all: no user is pre-selected - the creature just becomes claimable by
                 // whoever types "!claim" first (see AcceptClaim/TwitchChat's dispatch).
@@ -289,8 +292,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 }
 
                 List<string> users = m_chat.GetUsersInChatHistory();
-                List<string> assignedUsers = m_creatureAssignments.Select(item => item.userName).ToList();
-                users.RemoveAll(item => assignedUsers.Contains(item));
+                // Case-insensitive, like ContainsCreatureAssignment: chat names are lowercase, a "claim:" name keeps its case.
+                List<string> assignedUsers = m_creatureAssignments.Select(item => item.userName.ToLower()).ToList();
+                users.RemoveAll(item => assignedUsers.Contains(item.ToLower()));
 
                 if (users.Count == 0)
                 {
@@ -328,24 +332,35 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 return;
             }
 
-            // The offer was validated as unclaimed back at scan time, but time passes between the offer
-            // and this accept - re-check here so we can never end up adding a second TwitchCreatureClaim
-            // on top of one that already exists (which would silently steal/corrupt an existing claim).
-            if (m_chosenPrefab.GetComponent<TwitchCreatureClaim>() != null)
-            {
-                m_chosenUser = null;
-                m_chosenPrefab = null;
-                return;
-            }
-
-            Character character = m_chosenPrefab.GetComponent<Character>();
-            m_chat.Send($"Creature {CreatureHelper.StripColorTags(Localization.instance.Localize(character.m_name))} is now claimed by {userName}!");
-
-            TwitchCreatureClaim newCreatureClaimn = m_chosenPrefab.AddComponent<TwitchCreatureClaim>();
-            newCreatureClaimn.Init(userName);
-
+            GameObject creature = m_chosenPrefab;
             m_chosenUser = null;
             m_chosenPrefab = null;
+
+            // The offer was checked at scan time, but time passes between the offer and this accept: another game may
+            // have claimed it, or it finished taming, meanwhile. Checked here against this game's copy of the ZDO; the
+            // owner turns down what this copy doesn't show yet (ClaimRequestHelper.TurnsDownChatClaim).
+            if (!IsClaimable(creature))
+                return;
+
+            Character character = creature.GetComponent<Character>();
+
+            if (character != null && character.IsTamed())
+                return;
+
+            // The claim shows, and is announced in chat (AnnounceClaim), once the owner has written it.
+            ClaimHelper.RequestClaim(creature, userName, permanent: false);
+        }
+
+        /// <summary>
+        /// Posts "Creature X is now claimed by Y!" in this streamer's chat. Called by ClaimHelper.Apply when a claim from
+        /// "!claim" stamped with this game's channel first shows here.
+        /// </summary>
+        public void AnnounceClaim(string speciesName, string userName)
+        {
+            if (m_chat == null)
+                return;
+
+            m_chat.Send($"Creature {CreatureHelper.StripColorTags(Localization.instance.Localize(speciesName ?? ""))} is now claimed by {userName}!");
         }
 
         public string GetChosenUser()

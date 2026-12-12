@@ -15,6 +15,11 @@ namespace WizshBoneTwitchIntegration.Models
         private static readonly int s_colorHash         = "WBTI_Claim_Color".GetStableHashCode();
         private static readonly int s_emissionColorHash = "WBTI_Claim_EmissionColor".GetStableHashCode();
 
+        // The Tameable's saved name from before the creature was claimed, put back when the claim is released. Saved by
+        // the owner when an unclaimed creature gets claimed; a takeover keeps it. Missing (a claim from before this key,
+        // or a 1.0.2 claim) reads as empty.
+        private static readonly int s_previousTamedNameHash = "WBTI_Claim_PreviousTamedName".GetStableHashCode();
+
         // MIGRATION(1.0.3): 1.0.2 claims (also OldClaimParts below).
         // The old text, shared with creatures from a redeem saved before they carried their own settings.
         private static readonly int s_oldTextHash = "CreatureData_WBTI".GetStableHashCode();
@@ -91,22 +96,47 @@ namespace WizshBoneTwitchIntegration.Models
                 zdo.Set(s_oldTextHash, "");
         }
 
-        /// <summary>Only as the owner of the ZDO.</summary>
+        /// <summary>Only as the owner of the ZDO. Also clears the saved previous name.</summary>
         public static void Clear(ZDO zdo)
         {
             new ClaimData { permanent = false, colors = new ViewerColors() }.Write(zdo);
+            zdo.Set(s_previousTamedNameHash, "");
+        }
+
+        /// <summary>The Tameable's saved name from before the claim. Empty when none was saved.</summary>
+        public static string ReadPreviousTamedName(ZDO zdo)
+        {
+            return zdo.GetString(s_previousTamedNameHash, "");
+        }
+
+        /// <summary>Only as the owner of the ZDO.</summary>
+        public static void WritePreviousTamedName(ZDO zdo, string tamedName)
+        {
+            zdo.Set(s_previousTamedNameHash, tamedName ?? "");
         }
 
         // MIGRATION(1.0.3): 1.0.2 claims.
-        // Null when the old text isn't a 1.0.2 claim. The name can hold a '|', so it is everything before the fixed parts
-        // at the end. 1.0.2 only saved permanent claims, without a shown name or streamer; a streamer's game adopts the
-        // claim again (see TwitchCreatureClaim.SetDisplayIndex). A creature with the redeem marker is never a claim:
-        // 1.0.2 didn't save claims on those, and this keeps a redeem title ending in '|' from looking like one.
+        // Null when the old text isn't a 1.0.2 claim. A creature with the redeem marker is never a claim: 1.0.2 didn't
+        // save claims on those, and this keeps a redeem title ending in '|' from looking like one.
         private static ClaimData ReadOld(ZDO zdo)
         {
-            string text = zdo.GetString(s_oldTextHash, "");
+            string userName = ParseOldClaimText(zdo.GetString(s_oldTextHash, ""));
 
-            if (text == "")
+            if (userName == null || TwitchBasePersistentData.HasRedeemSpawnMark(zdo))
+                return null;
+
+            return new ClaimData { userName = userName };
+        }
+
+        // MIGRATION(1.0.3): 1.0.2 claims.
+        /// <summary>
+        /// The claimant in a 1.0.2 claim's text, null when the text isn't one. The name can hold a '|', so it is everything
+        /// before the fixed parts at the end. 1.0.2 only saved permanent claims, without a shown name or streamer; a
+        /// streamer's game adopts the claim again (see TwitchCreatureClaim.SetDisplayIndex). Pure, for TestClaimsCommand.
+        /// </summary>
+        public static string ParseOldClaimText(string text)
+        {
+            if (string.IsNullOrEmpty(text))
                 return null;
 
             string[] parts = text.Split('|');
@@ -118,11 +148,15 @@ namespace WizshBoneTwitchIntegration.Models
                 return null;
 
             string userName = string.Join("|", parts, 0, nameParts);
+            return userName == "" ? null : userName;
+        }
 
-            if (userName == "" || TwitchBasePersistentData.HasRedeemSpawnMark(zdo))
-                return null;
-
-            return new ClaimData { userName = userName };
+        // MIGRATION(1.0.3): 1.0.2 claims and creatures.
+        /// <summary>Whether the old text (shared by 1.0.2 claims and creatures) holds a 1.0.2 creature from a redeem.</summary>
+        public static bool HasOldCreatureText(ZDO zdo)
+        {
+            string text = zdo.GetString(s_oldTextHash, "");
+            return text != "" && ReadOld(zdo) == null && TwitchCreaturePersistentData.TryParseOldData(text, out _, out _, out _, out _, out _);
         }
     }
 }

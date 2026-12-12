@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Linq;
 using UnityEngine;
@@ -10,7 +10,8 @@ namespace WizshBoneTwitchIntegration.Components
     /// <summary>
     /// A creature from a redeem carries its own settings in its ZDO (the CreatureData it spawned with, as YAML), so it
     /// is the same for everyone with the mod, also without the redeem. What changes after spawning has its own key.
-    /// A manual claim (no redeem behind it) also lives here, in its own keys (see ClaimData).
+    /// A creature claimed by hand (no redeem behind it) has this component too, for the follow emote, its colors and its
+    /// death effects, but keeps no copy of the claim: the claim is only in its ZDO (ClaimData), set up by ClaimHelper.
     /// </summary>
     internal class TwitchCreaturePersistentData : MonoBehaviour
     {
@@ -51,26 +52,53 @@ namespace WizshBoneTwitchIntegration.Components
         // A live claim set up before Start: Start plays the claim effect with the colors (see ApplyColors).
         private bool m_claimEffectPending;
 
+        // A creature from a redeem only. A manual claim's viewer is read from the ZDO (see RedeemerName).
         private string m_redeemerName;
 
-        // The viewer colors saved on the creature: in its spawner settings, or in its claim. Null for a creature saved
-        // without them (see RedeemerColors).
+        // The viewer colors saved in the spawner settings of a creature from a redeem. Null for a creature saved without
+        // them (see RedeemerColors), and for a manual claim.
         private ViewerColors m_viewerColors;
 
-        // The colors it is recolored with: the saved ones, or for a creature saved without them this game's own.
-        public ViewerColors RedeemerColors => m_viewerColors ?? ViewerColors.Lookup(m_redeemerName);
+        // The viewer it belongs to: the redeemer, or for a manual claim the claimant in the ZDO (null once released).
+        public string RedeemerName
+        {
+            get
+            {
+                ClaimData claim = ReadManualClaim();
 
-        // Manual claims only. The shown name (with the "[n]" suffix) is computed and written solely by the managing
-        // streamer's client (see TwitchCreatureClaim.SetDisplayIndex): the suffix depends on which of the viewer's
-        // claims are loaded, so other clients read it. The channel is the Twitch ID of that streamer, the only one
-        // whose client runs the expiry and numbers it; empty for a "claim:" rename until a streamer's client adopts it.
-        private ClaimData m_claim = new ClaimData();
+                if (claim != null)
+                    return claim.IsClaimed ? claim.userName : null;
 
-        // MIGRATION(1.0.3): 1.0.2 claims.
-        // Still in the old text, to be moved to the claim's own keys by the owner (see ConvertOldClaim).
-        private bool m_isOldClaim;
+                return m_redeemerName;
+            }
+        }
 
-        public string ClaimChannel => m_claim.channelId;
+        // The colors it is recolored with: the saved ones, or for a creature saved without them this game's own. A manual
+        // claim's come from the ZDO.
+        public ViewerColors RedeemerColors
+        {
+            get
+            {
+                ClaimData claim = ReadManualClaim();
+
+                if (claim != null)
+                    return claim.colors ?? ViewerColors.Lookup(claim.userName);
+
+                return m_viewerColors ?? ViewerColors.Lookup(m_redeemerName);
+            }
+        }
+
+        // The claim in the ZDO when this is a creature claimed by hand, null for a creature from a redeem (the same check
+        // ClaimHelper uses, so an unmigrated 1.0.2 creature stays its redeemer's).
+        private ClaimData ReadManualClaim()
+        {
+            if (m_netView == null || !m_netView.IsValid())
+                return null;
+
+            ZDO zdo = m_netView.GetZDO();
+
+            return ClaimHelper.IsRedeemCreature(zdo) ? null : ClaimData.Read(zdo);
+        }
 
         // Empty for a manual claim, and for a component that was just added and has no data yet.
         private string m_redeemTitle = "";
@@ -86,7 +114,7 @@ namespace WizshBoneTwitchIntegration.Components
         private string m_followPlayerName;
 
         // The general settings this creature spawned with. One that has none saved uses this client's own.
-        public SpawnerSettings Spawner => SpawnerSettings.Read(m_netView != null ? m_netView.GetZDO() : null) ?? SpawnerSettings.Local(m_redeemerName);
+        public SpawnerSettings Spawner => SpawnerSettings.Read(m_netView != null ? m_netView.GetZDO() : null) ?? SpawnerSettings.Local(RedeemerName);
 
         // Fixed at spawn, like the max health. Only calculated here for a creature that has none saved.
         public float DamageMultiplier
@@ -130,8 +158,13 @@ namespace WizshBoneTwitchIntegration.Components
 
         // Read only: shared by everything that uses this creature's settings. Clone it before changing anything.
         public CreatureData Settings => m_creatureData;
-        public string RedeemerName => m_redeemerName;
         public string RedeemTitle => m_redeemTitle;
+
+        /// <summary>Whether the ZDO holds the settings of a creature from a redeem.</summary>
+        public static bool HasCreatureData(ZDO zdo)
+        {
+            return zdo.GetString(s_dataHash, "") != "";
+        }
 
         // The id of the redeem that spawned this creature, kept on the base data (shared with the other persistent components).
         public string RedeemId => gameObject.GetComponent<TwitchBasePersistentData>()?.RedeemId;
@@ -168,20 +201,16 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
                 }
 
-                ClaimData claim = ClaimData.Read(zdo);
-
-                if (claim.IsClaimed)
-                {
-                    LoadClaim(claim);
-                    m_isOldClaim = ClaimData.IsInOldText(zdo); // MIGRATION(1.0.3): 1.0.2 claims.
+                // A manual claim keeps nothing here: ClaimHelper sets it up from the ZDO. This also keeps a 1.0.2
+                // claim's text from being read as a 1.0.2 creature below.
+                if (ClaimData.Read(zdo).IsClaimed)
                     return;
-                }
 
                 // MIGRATION(1.0.3): 1.0.2 creatures, from here to the end of the try block. Once removed, Awake ends
-                // here: the component was just added, and SetData, SetInherited or SetClaim follows.
+                // here: the component was just added, and SetData or SetInherited follows (or ClaimHelper, for a claim).
                 string oldData = zdo.GetString(s_creatureDataHash, "");
 
-                // Just added to a creature that is being spawned or claimed; SetData, SetInherited or SetClaim follows.
+                // Just added to a creature that is being spawned or claimed; SetData, SetInherited or ClaimHelper follows.
                 if (oldData == "")
                     return;
 
@@ -204,7 +233,7 @@ namespace WizshBoneTwitchIntegration.Components
                 CreatureHelper.ApplyOldCommandable(m_creatureData, Utils.GetPrefabName(gameObject), CreatureHelper.IsCommandablePrefab);
                 m_sameFaction = ProfileSettingsHelper.Current.creaturesSameFaction;
 
-                creatureClaim.ReInit(m_redeemerName, isSpawn: true, m_creatureData, colors: RedeemerColors);
+                creatureClaim.ReInit(m_redeemerName, m_creatureData);
                 ApplyCreatureData();
             }
             catch (System.Exception e)
@@ -228,7 +257,7 @@ namespace WizshBoneTwitchIntegration.Components
 
             // ReInit before applying: it captures the species name, which ApplyHumanoid can replace.
             TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
-            creatureClaim.ReInit(m_redeemerName, isSpawn: true, m_creatureData, colors: RedeemerColors);
+            creatureClaim.ReInit(m_redeemerName, m_creatureData);
 
             if (m_creatureData != null)
                 ApplyCreatureData();
@@ -250,41 +279,45 @@ namespace WizshBoneTwitchIntegration.Components
             zdo.Set(s_dataHash, DataYamlHelper.ToYaml(m_creatureData));
         }
 
-        // Sets this client's copy of a manual claim up. ReInit applies the shown name itself (numbered on the managing
-        // streamer's client, read from the claim everywhere else); don't set Character.m_name here, it would undo a
-        // just-applied "[n]" suffix. Can be on an AnimalAI creature (e.g. Deer) with no Humanoid component.
-        private void LoadClaim(ClaimData claim)
-        {
-            m_claim = claim;
-            m_redeemerName = claim.userName;
-            m_viewerColors = claim.colors;
-
-            TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
-            creatureClaim.ReInit(claim.userName, isSpawn: false, displayName: claim.displayName, permanent: claim.permanent, colors: RedeemerColors);
-        }
-
         // MIGRATION(1.0.3): 1.0.2 creatures.
-        // The text of a creature saved by the released 1.0.0 to 1.0.2: "viewer|title|prefab|ignoreWard|following|summonedPrefab".
-        // A title with a '|' in it was cut into several parts, so the title is everything between the viewer and the last
-        // four parts. Claims in this text are read by ClaimData. False for a text in any other format.
+        // Reads the old text into this creature's fields. False for a text in any other format.
         private bool TryReadOldData(string text, out string savedPrefabName, out string actualPrefabName)
         {
-            string[] data = text.Split('|');
-            int last = data.Length - 1;
-
-            savedPrefabName = "";
-            actualPrefabName = "";
-
-            if (data.Length < OldDataParts || !bool.TryParse(data[last - 2], out bool ignoreWard))
+            if (!TryParseOldData(text, out string redeemerName, out string redeemTitle, out savedPrefabName, out bool ignoreWard, out actualPrefabName))
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Could not read the old data of creature '{gameObject.name}', skipping its settings.");
                 return false;
             }
 
-            m_redeemerName   = data[0];
-            m_redeemTitle    = string.Join("|", data, 1, data.Length - OldDataParts + 1);
+            m_redeemerName = redeemerName;
+            m_redeemTitle  = redeemTitle;
+            m_ignoreWard   = ignoreWard;
+            return true;
+        }
+
+        // MIGRATION(1.0.3): 1.0.2 creatures.
+        /// <summary>
+        /// The text of a creature saved by the released 1.0.0 to 1.0.2: "viewer|title|prefab|ignoreWard|following|summonedPrefab".
+        /// A title with a '|' in it was cut into several parts, so the title is everything between the viewer and the last
+        /// four parts. Claims in this text are read by ClaimData, which is asked first. False for a text in any other format.
+        /// </summary>
+        public static bool TryParseOldData(string text, out string redeemerName, out string redeemTitle, out string savedPrefabName, out bool ignoreWard, out string actualPrefabName)
+        {
+            string[] data = text.Split('|');
+            int last = data.Length - 1;
+
+            redeemerName = "";
+            redeemTitle = "";
+            savedPrefabName = "";
+            ignoreWard = false;
+            actualPrefabName = "";
+
+            if (data.Length < OldDataParts || !bool.TryParse(data[last - 2], out ignoreWard))
+                return false;
+
+            redeemerName     = data[0];
+            redeemTitle      = string.Join("|", data, 1, data.Length - OldDataParts + 1);
             savedPrefabName  = data[last - 3];
-            m_ignoreWard     = ignoreWard;
             // data[last - 1] said whether it was following, which the game's own "follow" field does now.
             actualPrefabName = data[last];
             return true;
@@ -350,10 +383,7 @@ namespace WizshBoneTwitchIntegration.Components
                         m_viewerColors = SpawnerSettings.Read(zdo)?.viewerColors;
 
                         if (!RedeemerColors.SameAs(previousColors))
-                        {
-                            gameObject.GetComponent<TwitchCreatureClaim>()?.SetColors(RedeemerColors);
                             ApplyColors(removeOld: true);
-                        }
                     }
 
                     return;
@@ -376,38 +406,6 @@ namespace WizshBoneTwitchIntegration.Components
             catch (Exception e)
             {
                 Jotunn.Logger.LogError("TwitchCreaturePersistentData.MigrateOldCreature failed: " + e);
-            }
-        }
-
-        // MIGRATION(1.0.3): 1.0.2 claims.
-        // Repeats until the claim is in its own keys: moved here once this client owns the creature, or by another owner
-        // (or a release) meanwhile. Reading gives the same claim before and after, except for the colors: the mover's are
-        // saved, and a game that showed other colors recolors (OnZdoChanged, without the claim effect).
-        private void ConvertOldClaim()
-        {
-            try
-            {
-                if (m_netView == null || !m_netView.IsValid())
-                    return;
-
-                ZDO zdo = m_netView.GetZDO();
-
-                if (ClaimData.IsInOldText(zdo))
-                {
-                    if (!m_netView.IsOwner())
-                        return;
-
-                    // An old claim has no colors saved, so it gets those of whoever moves it.
-                    ClaimData claim = ClaimData.Read(zdo);
-                    claim.colors ??= ViewerColors.Lookup(claim.userName);
-                    claim.Write(zdo);
-                }
-
-                CancelInvoke(nameof(ConvertOldClaim));
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("TwitchCreaturePersistentData.ConvertOldClaim failed: " + e);
             }
         }
 
@@ -444,7 +442,7 @@ namespace WizshBoneTwitchIntegration.Components
             baseData?.SetRedeemId(redeemId);
 
             TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
-            creatureClaim.ReInit(m_redeemerName, isSpawn: true, m_creatureData, colors: RedeemerColors);
+            creatureClaim.ReInit(m_redeemerName, m_creatureData);
 
             ApplyCreatureData();
             ApplySpawnStats();
@@ -460,12 +458,9 @@ namespace WizshBoneTwitchIntegration.Components
                 m_claimEffectPending = false;
                 RestoreMaxHealth();
 
-                // MIGRATION(1.0.3): 1.0.2 creatures and claims.
+                // MIGRATION(1.0.3): 1.0.2 creatures. 1.0.2 claims are moved by ClaimHelper.
                 if (m_isOldCreature)
                     InvokeRepeating(nameof(MigrateOldCreature), 0f, MigrationRetryInterval);
-
-                if (m_isOldClaim)
-                    InvokeRepeating(nameof(ConvertOldClaim), 0f, MigrationRetryInterval);
             }
             catch (Exception e)
             {
@@ -487,9 +482,9 @@ namespace WizshBoneTwitchIntegration.Components
         }
 
         // Applies this creature's colors from its current state. Start applies them first; before that nothing happens,
-        // so a change made before Start (a first claim, TwitchCreatureClaim.Init) is applied once, by Start. removeOld:
-        // take off colors applied earlier when there are none now (a claim that changed hands). playEffect: a live claim,
-        // so the claim effect plays when the colors are applied (by Start, when called before it).
+        // so a change made before Start (a claim set up by ClaimHelper) is applied once, by Start. removeOld: take off
+        // colors applied earlier when there are none now (a claim that changed hands). playEffect: a live claim, so the
+        // claim effect plays when the colors are applied (by Start, when called before it).
         public void ApplyColors(bool removeOld, bool playEffect = false)
         {
             if (!m_started)
@@ -498,7 +493,7 @@ namespace WizshBoneTwitchIntegration.Components
                 return;
             }
 
-            if (m_redeemerName == null)
+            if (RedeemerName == null)
                 return;
 
             if (RecolorHelper.ApplyColors(RedeemerColors, gameObject, ColorOverride, ForceColorOverride, EmissionColorOverride, removeOld) && playEffect)
@@ -590,127 +585,6 @@ namespace WizshBoneTwitchIntegration.Components
 
             // A commandable creature starts out following.
             FollowOnSpawn();
-        }
-
-        // A manual claim, made by TwitchCreatureClaim.Init(string). channelId is the managing streamer's Twitch ID, empty
-        // for a "claim:" rename. This game's copy is set up at once; the ZDO is written by the creature's owner
-        // (ClaimRequestHelper), and the Creature flag with it. tamedName: the Tameable name to save with it, null to leave it.
-        public void SetClaim(string userName, string channelId, bool permanent, string tamedName)
-        {
-            // Looked up once, here; the claim carries them to every game.
-            ViewerColors colors = ViewerColors.Lookup(userName);
-
-            m_creatureData = null;
-            m_redeemerName = userName;
-            m_redeemTitle  = "";
-            m_viewerColors = colors;
-            m_claim = new ClaimData { userName = userName, channelId = channelId, permanent = permanent, colors = colors };
-
-            if (m_netView == null || !m_netView.IsValid())
-                return;
-
-            ClaimRequestHelper.RequestClaim(m_netView.GetZDO(), userName, channelId, permanent, tamedName, colors);
-        }
-
-        // Called by TwitchCreatureClaim.OnDestroy() when a manual claim is released - without this, the
-        // claim keys (and the Creature flag that makes TwitchBasePersistentData re-add this component at all)
-        // would still be set, so the next reload would bring the claim right back. The owner clears it, and puts
-        // tamedName back as the saved name (null leaves it), only while the creature is still userName's.
-        public void ClearClaimData(string userName, string tamedName)
-        {
-            m_claim = new ClaimData();
-
-            if (m_netView == null || !m_netView.IsValid())
-                return;
-
-            ClaimRequestHelper.RequestRelease(m_netView.GetZDO(), userName, tamedName);
-        }
-
-        // Whether the creature is this viewer's as far as this game knows: its own claim (set at once, also while the
-        // request is on its way) or another game's, read from the ZDO (OnZdoChanged, up to a second late). Only
-        // decides what this game shows and asks for: the owner checks every request against its own ZDO, and the
-        // server hands requests to it in order, so a request based on an outdated view is turned down.
-        public bool HoldsClaim(string userName)
-        {
-            return m_claim.userName == userName;
-        }
-
-        // The numbered shown name of a manual claim, so other clients can show it (see m_claim), and the streamer who
-        // numbers it: stamping an unstamped claim (a "claim:" rename) is the adoption. The owner only writes it while the
-        // ZDO holds this viewer's claim, unstamped or with this channel, so it never writes back an older claimant,
-        // channel or permanence. If two streamers adopt at the same moment the first to reach the server wins; the other
-        // client sees the winner's channel through OnZdoChanged and from then on only mirrors the claim. Always sent:
-        // this game's claim may still be on its way, so the ZDO can't tell whether it is needed; an unchanged name
-        // changes nothing in the ZDO.
-        public void SetClaimDisplay(string userName, string channelId, string displayName)
-        {
-            if (m_netView == null || !m_netView.IsValid())
-                return;
-
-            if (m_claim.userName == userName)
-            {
-                m_claim.channelId = channelId;
-                m_claim.displayName = displayName;
-            }
-
-            // Written to the Tameable too: Tameable.GetHoverName() prefers its saved name over Character.m_name.
-            Tameable tameable = gameObject.GetComponent<Tameable>();
-            string tamedName = tameable != null ? displayName : null;
-
-            ClaimRequestHelper.RequestDisplay(m_netView.GetZDO(), userName, channelId, displayName, tamedName);
-        }
-
-        // Called by TwitchBasePersistentData's claim watcher when the claim changed while this
-        // component was already running - i.e. a manual claim was made, renamed or released by another
-        // client after this one loaded the creature. Only manual claims are live-updated; a redeem spawn's
-        // data doesn't change after it spawned. The watcher can't tell who wrote the change, so this
-        // client's own writes land here too and are no-ops because the state already matches.
-        public void OnZdoChanged()
-        {
-            if (m_netView == null || !m_netView.IsValid() || !IsManualClaim)
-                return;
-
-            ClaimData claimData = ClaimData.Read(m_netView.GetZDO());
-            TwitchCreatureClaim claim = gameObject.GetComponent<TwitchCreatureClaim>();
-
-            if (!claimData.IsClaimed)
-            {
-                claim?.ApplyRemoteRelease();
-                Destroy(this);
-                return;
-            }
-
-            ViewerColors previousColors = RedeemerColors;
-
-            m_claim = claimData;
-            m_redeemerName = claimData.userName;
-            m_viewerColors = claimData.colors;
-
-            // Same claimant: the display name, the managing channel (e.g. another streamer won an adoption race, which
-            // makes this client a read-only mirror), the permanence (a "claim:" rename to the same name) or the colors (a
-            // claim again from a game with other colors for this viewer, or an old claim that got its colors saved)
-            // changed. No claim effect: the claimant didn't change.
-            if (claim != null && claim.ClaimedUserName == claimData.userName)
-            {
-                claim.ApplyStoredDisplayName(claimData.displayName);
-                claim.ApplyPermanent(claimData.permanent);
-
-                if (!RedeemerColors.SameAs(previousColors))
-                {
-                    claim.SetColors(RedeemerColors);
-                    ApplyColors(removeOld: true);
-                }
-
-                return;
-            }
-
-            // A new claimant, or a claim that isn't set up here yet. ReInit replaces any previous assignment.
-            if (claim == null)
-                claim = gameObject.AddComponent<TwitchCreatureClaim>();
-
-            claim.ReInit(claimData.userName, isSpawn: false, displayName: claimData.displayName, permanent: claimData.permanent, colors: RedeemerColors);
-            // Another game made this claim. Every game plays the claim effect itself, with the colors.
-            ApplyColors(removeOld: true, playEffect: true);
         }
 
         /// <summary>Asks the owner of this creature to let it follow the local player, or to let it stay. Friendly creatures only, and following only when commandable.</summary>

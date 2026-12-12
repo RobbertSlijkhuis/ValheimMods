@@ -9,7 +9,9 @@ namespace WizshBoneTwitchIntegration.Helpers
 {
     /// <summary>
     /// Every change to a manual claim (ClaimData's keys, and the Tameable name that goes with it) is written by the
-    /// creature's owner only, never after taking ownership (see "Never take ownership to write" in CLAUDE.md).
+    /// creature's owner only, never after taking ownership (see "Never take ownership to write" in CLAUDE.md). No game
+    /// shows a claim before the ZDO has it (ClaimHelper), but a request can't be retried by a person: expiry and numbering
+    /// are sent by the game itself, and a claim accepted from chat is announced once it shows. So none may be lost.
     ///
     /// The game that makes a change sends it once to the server, also when it owns the creature itself. The server
     /// keeps one queue per creature and hands only the first request to the owner. The owner writes it (or turns it
@@ -18,8 +20,16 @@ namespace WizshBoneTwitchIntegration.Helpers
     /// request go out. Nothing is ever resent by the game that made the change, so an older request can't land after
     /// a newer one, and nothing is lost on a handover or a disconnect.
     ///
+    /// Rules the server keeps to, so a request can neither get stuck nor be applied out of order:
+    /// - At most one hand-out of a request is on its way at a time. A new hand-out only goes out after the reply to the
+    ///   last one, or after its target has left (a routed RPC to a game that left is dropped, so no reply will come).
+    /// - A request is only handed to an owner that knows it owns the creature: the server has sent it, or received from
+    ///   it, the creature's current owner revision (ZDOMan.ZDOPeer.m_zdos). The ZDO data and the routed RPC go over the
+    ///   same connection, so the request arrives after the ownership. A "not owner" reply puts the request back to wait.
+    /// - The owner always replies, also when applying throws (then "turned down", never "not owner").
+    ///
     /// Global RPCs with the creature's ZDOID, not ones on the creature's ZNetView: the owner's copy of an unclaimed
-    /// creature has no TwitchCreaturePersistentData to register a per-object RPC on.
+    /// creature has no claim components to register a per-object RPC on.
     /// </summary>
     internal static class ClaimRequestHelper
     {
@@ -34,9 +44,13 @@ namespace WizshBoneTwitchIntegration.Helpers
         // itself sends its ZDO in batches (every 0.05 s, later while its send queue is full), an RPC at once.
         private const float UnknownZdoTimeout = 10f;
 
+        // A request still in the queue after this long is logged once: something keeps it from going out.
+        private const float StuckWarningTime = 30f;
+
         private enum Kind
         {
-            // Gives the creature to a viewer (a takeover too). Always accepted.
+            // Gives the creature to a viewer. Turned down on an object from a redeem. A "claim:" rename (permanent) can
+            // take a claimed creature over; a "!claim" (timed) can't, and isn't applied to a tame (see TurnsDownChatClaim).
             Claim = 0,
 
             // The numbered name and the managing streamer of a claim. Only for the same viewer, and only when the
@@ -63,11 +77,10 @@ namespace WizshBoneTwitchIntegration.Helpers
             public string ChannelId = "";
             public bool Permanent;
 
-            // Null: leave the shown name as it is.
+            // Display only: the numbered name.
             public string DisplayName;
 
-            // Null: leave the Tameable's saved name as it is.
-            public string TamedName;
+            // Who asked, saved with the Tameable name the owner writes (as vanilla Tameable.SetText).
             public string Author = "";
 
             // A claim's viewer colors, looked up by the game that made it. Null for the other kinds.
@@ -99,16 +112,16 @@ namespace WizshBoneTwitchIntegration.Helpers
             // later holds the write, also when a later write (a vanilla rename) changed the values again.
             public uint AppliedRevision;
 
-            // The owner turned it down (the Display/Release checks in Apply).
+            // The owner turned it down (the checks in Apply).
             public bool TurnedDown;
-
-            // The owner that replied "not owner", and the owner revision the server saw then: the request goes out
-            // again only once the server's view of the owner has changed.
-            public long RefusedBy;
-            public ushort RefusedRevision;
 
             public bool SeenZdo;
             public float UnknownSince = -1f;
+
+            // Since when it is the first of its queue, the one being handled (WarnIfStuck): time spent behind earlier
+            // requests for the same creature doesn't count.
+            public float FirstSince;
+            public bool WarnedStuck;
         }
 
         // Server only.
@@ -135,35 +148,32 @@ namespace WizshBoneTwitchIntegration.Helpers
             s_queues.Clear();
         }
 
-        /// <summary>
-        /// Gives the creature to <paramref name="userName"/>, with the colors the claiming game has for that viewer.
-        /// <paramref name="tamedName"/> null leaves the saved name.
-        /// </summary>
-        public static void RequestClaim(ZDO zdo, string userName, string channelId, bool permanent, string tamedName, ViewerColors colors)
+        /// <summary>Gives the creature to <paramref name="userName"/>, with the colors the claiming game has for that viewer.</summary>
+        public static void RequestClaim(ZDO zdo, string userName, string channelId, bool permanent, ViewerColors colors)
         {
             Send(new Request
             {
                 Id = zdo.m_uid, Kind = Kind.Claim, UserName = userName, ChannelId = channelId, Permanent = permanent,
-                TamedName = tamedName, Author = LocalAuthor(), Colors = colors,
+                Author = LocalAuthor(), Colors = colors,
             });
         }
 
         /// <summary>The numbered name of a claim, and the streamer who numbers it (an adoption when it was unstamped).</summary>
-        public static void RequestDisplay(ZDO zdo, string userName, string channelId, string displayName, string tamedName)
+        public static void RequestDisplay(ZDO zdo, string userName, string channelId, string displayName)
         {
             Send(new Request
             {
                 Id = zdo.m_uid, Kind = Kind.Display, UserName = userName, ChannelId = channelId, DisplayName = displayName,
-                TamedName = tamedName, Author = LocalAuthor(),
+                Author = LocalAuthor(),
             });
         }
 
-        /// <summary>Releases the viewer's claim and puts <paramref name="tamedName"/> back (null leaves the saved name).</summary>
-        public static void RequestRelease(ZDO zdo, string userName, string tamedName)
+        /// <summary>Releases the viewer's claim; the owner puts the creature's earlier name back.</summary>
+        public static void RequestRelease(ZDO zdo, string userName)
         {
             Send(new Request
             {
-                Id = zdo.m_uid, Kind = Kind.Release, UserName = userName, TamedName = tamedName, Author = LocalAuthor(),
+                Id = zdo.m_uid, Kind = Kind.Release, UserName = userName, Author = LocalAuthor(),
             });
         }
 
@@ -187,7 +197,10 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return;
 
             foreach (ZDOID id in s_queues.Keys.ToList())
+            {
                 Advance(id);
+                WarnIfStuck(id);
+            }
         }
 
         // ---- Server ----
@@ -208,14 +221,14 @@ namespace WizshBoneTwitchIntegration.Helpers
                     s_queues[id] = queue;
                 }
 
-                queue.Add(new Entry { Request = request });
+                queue.Add(new Entry { Request = request, FirstSince = Time.time });
 
                 if (queue.Count == 1)
                     Advance(id);
             }
             catch (System.Exception e)
             {
-                Jotunn.Logger.LogError("ClaimRequestHelper.RPC_Request failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] ClaimRequestHelper.RPC_Request failed: " + e);
             }
         }
 
@@ -247,11 +260,11 @@ namespace WizshBoneTwitchIntegration.Helpers
                         break;
 
                     case Outcome.NotOwner:
-                        ZDO zdo = ZDOMan.instance.GetZDO(id);
+                        // That game doesn't own the creature by now, or no longer has it, and wrote nothing. Back to waiting:
+                        // Tick hands it out again, at most every half second, to whoever owns it in the server's copy
+                        // (KnowsItOwns). Still the same request, first in its queue, so nothing newer can be overtaken.
                         entry.State = State.Waiting;
-                        entry.RefusedBy = entry.Target;
-                        entry.RefusedRevision = zdo != null ? zdo.OwnerRevision : (ushort)0;
-                        break;
+                        return;
 
                     default:
                         entry.TurnedDown = true;
@@ -262,7 +275,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
             catch (System.Exception e)
             {
-                Jotunn.Logger.LogError("ClaimRequestHelper.RPC_Result failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] ClaimRequestHelper.RPC_Result failed: " + e);
             }
         }
 
@@ -278,6 +291,8 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 if (queue.Count == 0)
                     s_queues.Remove(id);
+                else
+                    queue[0].FirstSince = Time.time;
             }
         }
 
@@ -333,14 +348,13 @@ namespace WizshBoneTwitchIntegration.Helpers
                     break;
             }
 
-            // Nobody to give it to yet. The server gives the creature an owner (ZDOMan.ReleaseNearbyZDOS), and an
-            // owner that said "not owner" is only asked again once the server's view of the owner has changed.
-            if (owner == 0L || (owner == entry.RefusedBy && zdo.OwnerRevision == entry.RefusedRevision))
+            // Nobody to give it to yet: the server gives the creature an owner (ZDOMan.ReleaseNearbyZDOS).
+            if (owner == 0L)
                 return false;
 
             if (owner == ZDOMan.GetSessionID())
             {
-                if (!Apply(entry.Request, zdo))
+                if (!ApplySafely(entry.Request, zdo))
                     return true;
 
                 entry.Target = owner;
@@ -349,7 +363,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return IsDone(entry.Request, zdo);
             }
 
-            if (!IsReachable(owner))
+            if (!IsReachable(owner) || !KnowsItOwns(owner, zdo))
                 return false;
 
             entry.Target = owner;
@@ -363,6 +377,15 @@ namespace WizshBoneTwitchIntegration.Helpers
             return false;
         }
 
+        // Whether the owner has the creature's current owner revision: the server sent it the ZDO with it (ZDOMan.SendZDOs)
+        // or got it from that game (ZDOMan.RPC_ZDOData), the two places that update ZDOPeer.m_zdos. A request sent after
+        // that arrives after it, over the same connection. Equality, not "at least": OwnerRevision is a ushort and wraps.
+        private static bool KnowsItOwns(long owner, ZDO zdo)
+        {
+            ZDOMan.ZDOPeer peer = ZDOMan.instance.GetPeer(owner);
+            return peer != null && peer.m_zdos.TryGetValue(zdo.m_uid, out ZDOMan.ZDOPeer.PeerZDOInfo info) && info.m_ownerRevision == zdo.OwnerRevision;
+        }
+
         // This game, or a connected game that a routed RPC is delivered to (ZRoutedRpc.RouteRPC).
         private static bool IsReachable(long uid)
         {
@@ -373,24 +396,54 @@ namespace WizshBoneTwitchIntegration.Helpers
             return peer != null && peer.IsReady();
         }
 
+        private static void WarnIfStuck(ZDOID id)
+        {
+            if (!s_queues.TryGetValue(id, out List<Entry> queue) || queue.Count == 0)
+                return;
+
+            Entry entry = queue[0];
+
+            if (entry.WarnedStuck || Time.time - entry.FirstSince < StuckWarningTime)
+                return;
+
+            entry.WarnedStuck = true;
+
+            ZDO zdo = ZDOMan.instance.GetZDO(id);
+            string owner = zdo != null ? zdo.GetOwner().ToString() : "unknown ZDO";
+
+            Jotunn.Logger.LogWarning($"[WBTI] Claim request {entry.Request.Kind} for '{entry.Request.UserName}' on creature {id} has waited {Time.time - entry.FirstSince:0} s first in its queue (state {entry.State}, target {entry.Target}, owner {owner}, {queue.Count} in its queue).");
+        }
+
         // ---- Owner ----
 
         private static void RPC_Apply(long sender, ZDOID id, ZPackage pkg)
         {
+            long ticket;
+            Request request;
+
             try
             {
-                long ticket = pkg.ReadLong();
-                Request request = Read(pkg);
+                ticket = pkg.ReadLong();
+                request = Read(pkg);
                 request.Id = id;
+            }
+            catch (System.Exception e)
+            {
+                // Without the ticket no reply can be matched; the server logs the request as stuck (WarnIfStuck).
+                Jotunn.Logger.LogError("[WBTI] ClaimRequestHelper.RPC_Apply could not read the request: " + e);
+                return;
+            }
 
-                ZDO zdo = ZDOMan.instance?.GetZDO(id);
-                Outcome outcome;
+            ZDO zdo = ZDOMan.instance?.GetZDO(id);
+            Outcome outcome;
 
-                if (zdo == null || !zdo.IsOwner())
-                    outcome = Outcome.NotOwner;
-                else
-                    outcome = Apply(request, zdo) ? Outcome.Applied : Outcome.TurnedDown;
+            if (zdo == null || !zdo.IsOwner())
+                outcome = Outcome.NotOwner;
+            else
+                outcome = ApplySafely(request, zdo) ? Outcome.Applied : Outcome.TurnedDown;
 
+            try
+            {
                 ZPackage reply = new ZPackage();
                 reply.Write(ticket);
                 reply.Write((int)outcome);
@@ -399,10 +452,23 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
             catch (System.Exception e)
             {
-                Jotunn.Logger.LogError("ClaimRequestHelper.RPC_Apply failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] ClaimRequestHelper.RPC_Apply could not reply: " + e);
             }
         }
 
+        // An exception counts as turned down, so the queue moves on. Never as "not owner": that would hand it out again.
+        private static bool ApplySafely(Request request, ZDO zdo)
+        {
+            try
+            {
+                return Apply(request, zdo);
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError($"[WBTI] ClaimRequestHelper.Apply failed for {request.Kind} on {request.Id}, turned down: {e}");
+                return false;
+            }
+        }
 
         // ---- Shared ----
 
@@ -415,48 +481,57 @@ namespace WizshBoneTwitchIntegration.Helpers
             switch (request.Kind)
             {
                 case Kind.Claim:
-                    return claim.userName == request.UserName && claim.channelId == request.ChannelId && claim.permanent == request.Permanent
-                        && (request.DisplayName == null || claim.displayName == request.DisplayName)
-                        && (request.Colors == null || ViewerColors.Same(claim.colors, request.Colors)) && IsNameDone(request, zdo);
+                    if (ClaimHelper.IsRedeemCreature(zdo) || TurnsDownChatClaim(request, claim, ClaimHelper.CanSaveName(zdo, out _, out _)))
+                        return true;
+
+                    return SameViewer(claim.userName, request.UserName) && claim.channelId == request.ChannelId && claim.permanent == request.Permanent
+                        && (request.Colors == null || ViewerColors.Same(claim.colors, request.Colors))
+                        && IsNameDone(zdo, ClaimHelper.ClaimedTamedName(claim));
 
                 case Kind.Display:
                     if (claim.userName != request.UserName || (claim.channelId != "" && claim.channelId != request.ChannelId))
                         return true;
 
-                    return claim.channelId == request.ChannelId && claim.displayName == request.DisplayName && IsNameDone(request, zdo);
+                    return claim.channelId == request.ChannelId && claim.displayName == request.DisplayName
+                        && IsNameDone(zdo, ClaimHelper.ClaimedTamedName(claim));
 
                 default:
                     return claim.userName != request.UserName;
             }
         }
 
-        // The owner only writes the name of a tamed creature (Tameable.RPC_SetName), so that is not waited for otherwise.
-        private static bool IsNameDone(Request request, ZDO zdo)
+        // The owner only saves a name where the game would (ClaimHelper.CanSaveName), so that is not waited for otherwise.
+        private static bool IsNameDone(ZDO zdo, string expected)
         {
-            if (request.TamedName == null || zdo.GetString(ZDOVars.s_tamedName, "") == request.TamedName)
-                return true;
-
-            Tameable tameable = FindTameable(request.Id);
-            return tameable == null || !tameable.IsTamed();
+            return !ClaimHelper.CanSaveName(zdo, out _, out _) || zdo.GetString(ZDOVars.s_tamedName, "") == expected;
         }
 
-        // Owner only. False when the request is turned down.
+        // Owner only. False when the request is turned down. The saved name is worked out here, from the claim, in the
+        // same step, so it never ends up with an older claim's.
         private static bool Apply(Request request, ZDO zdo)
         {
             ClaimData claim = ClaimData.Read(zdo);
+            bool canSaveName = ClaimHelper.CanSaveName(zdo, out bool isCreature, out string pieceName);
 
             switch (request.Kind)
             {
                 case Kind.Claim:
-                    // A new claimant starts without a shown name; the same claimant keeps its name unless one is given.
-                    if (claim.userName != request.UserName)
+                    // A creature from a redeem stays its redeemer's.
+                    if (ClaimHelper.IsRedeemCreature(zdo) || TurnsDownChatClaim(request, claim, canSaveName))
+                        return false;
+
+                    // The name it had before it was claimed, put back on release. A takeover keeps the first one.
+                    if (!claim.IsClaimed)
+                        ClaimData.WritePreviousTamedName(zdo, zdo.GetString(ZDOVars.s_tamedName, ""));
+
+                    // A new claimant starts without a shown name; the same claimant keeps its name. Case-insensitive, like
+                    // every viewer name: chat names are lowercase, a "claim:" name keeps its case. The same viewer keeps the
+                    // name as the claim has it.
+                    if (!SameViewer(claim.userName, request.UserName))
                         claim = new ClaimData { userName = request.UserName, colors = new ViewerColors() };
 
                     claim.channelId = request.ChannelId;
                     claim.permanent = request.Permanent;
-
-                    if (request.DisplayName != null)
-                        claim.displayName = request.DisplayName;
 
                     // Every claim takes the claiming game's colors, also from the same viewer again.
                     if (request.Colors != null)
@@ -464,6 +539,10 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                     claim.Write(zdo);
                     TwitchBasePersistentData.SetFlag(zdo, PersistentComponentFlags.Creature, true);
+
+                    if (canSaveName)
+                        SaveName(zdo, ClaimHelper.ClaimedTamedName(claim), request.Author);
+
                     break;
 
                 case Kind.Display:
@@ -473,31 +552,47 @@ namespace WizshBoneTwitchIntegration.Helpers
                     claim.channelId = request.ChannelId;
                     claim.displayName = request.DisplayName ?? claim.displayName;
                     claim.Write(zdo);
+
+                    if (canSaveName)
+                        SaveName(zdo, ClaimHelper.ClaimedTamedName(claim), request.Author);
+
                     break;
 
                 default:
                     if (claim.userName != request.UserName)
                         return false;
 
+                    string previousTamedName = ClaimData.ReadPreviousTamedName(zdo);
+
                     ClaimData.Clear(zdo);
                     TwitchBasePersistentData.SetFlag(zdo, PersistentComponentFlags.Creature, false);
+
+                    if (canSaveName)
+                        SaveName(zdo, ClaimHelper.ReleasedTamedName(previousTamedName, isCreature, pieceName), request.Author);
+
                     break;
             }
 
-            // In the same step as the claim, so the name never ends up with an older claim's.
-            if (request.TamedName != null)
-            {
-                // The same as Tameable.RPC_SetName, which only names a tamed creature.
-                Tameable tameable = FindTameable(request.Id);
-
-                if (tameable != null && tameable.IsTamed())
-                {
-                    zdo.Set(ZDOVars.s_tamedName, request.TamedName);
-                    zdo.Set(ZDOVars.s_tamedNameAuthor, request.Author);
-                }
-            }
-
             return true;
+        }
+
+        // Two Twitch names are the same viewer regardless of case.
+        private static bool SameViewer(string a, string b)
+        {
+            return string.Equals(a, b, System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        // See ClaimHelper.TurnsDownChatClaim. tamed is the ZDO's (ClaimHelper.CanSaveName), so also one tamed a moment ago counts.
+        private static bool TurnsDownChatClaim(Request request, ClaimData claim, bool tamed)
+        {
+            return ClaimHelper.TurnsDownChatClaim(request.Permanent, request.UserName, claim, tamed);
+        }
+
+        // The same as Tameable.RPC_SetName.
+        private static void SaveName(ZDO zdo, string tamedName, string author)
+        {
+            zdo.Set(ZDOVars.s_tamedName, tamedName);
+            zdo.Set(ZDOVars.s_tamedNameAuthor, author);
         }
 
         private static void Write(ZPackage pkg, Request request)
@@ -508,8 +603,6 @@ namespace WizshBoneTwitchIntegration.Helpers
             pkg.Write(request.Permanent);
             pkg.Write(request.DisplayName != null);
             pkg.Write(request.DisplayName ?? "");
-            pkg.Write(request.TamedName != null);
-            pkg.Write(request.TamedName ?? "");
             pkg.Write(request.Author ?? "");
             pkg.Write(request.Colors != null);
             pkg.Write(request.Colors?.color ?? "");
@@ -528,11 +621,8 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             bool hasDisplayName = pkg.ReadBool();
             string displayName = pkg.ReadString();
-            bool hasTamedName = pkg.ReadBool();
-            string tamedName = pkg.ReadString();
 
             request.DisplayName = hasDisplayName ? displayName : null;
-            request.TamedName = hasTamedName ? tamedName : null;
             request.Author = pkg.ReadString();
 
             bool hasColors = pkg.ReadBool();
@@ -541,12 +631,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             request.Colors = hasColors ? new ViewerColors { color = color, emissionColor = emissionColor } : null;
             return request;
-        }
-
-        private static Tameable FindTameable(ZDOID id)
-        {
-            GameObject instance = ZNetScene.instance != null ? ZNetScene.instance.FindInstance(id) : null;
-            return instance != null ? instance.GetComponent<Tameable>() : null;
         }
 
         // As vanilla Tameable.SetText: who typed the name.

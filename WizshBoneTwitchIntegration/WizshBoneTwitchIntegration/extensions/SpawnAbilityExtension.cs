@@ -96,7 +96,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                     // ReInit before SetData: it stores the species name, which SetData replaces with the redeemer's
                     // (see CreatureHelper.SpawnCreature).
                     TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
-                    creatureClaim.ReInit(customRewardEvent.RedeemerName, isSpawn: true, creatureData);
+                    creatureClaim.ReInit(customRewardEvent.RedeemerName, creatureData);
 
                     TwitchCreaturePersistentData creaturePersistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
                     creaturePersistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, false, redeemId: customRewardEvent.RedeemId);

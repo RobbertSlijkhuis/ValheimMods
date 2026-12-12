@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Components
@@ -102,6 +103,12 @@ namespace WizshBoneTwitchIntegration.Components
         private string m_redeemId;
 
         public string RedeemId => m_redeemId;
+
+        /// <summary>Whether the ZDO holds the id of the redeem that spawned the object, for code that runs before or without this component.</summary>
+        public static bool HasRedeemId(ZDO zdo)
+        {
+            return zdo.GetString(s_redeemIdHash, "") != "";
+        }
 
         private const float RedeemIdRetryInterval = 2f; // MIGRATION(1.0.3): 1.0.2 objects without a redeem id.
 
@@ -224,14 +231,12 @@ namespace WizshBoneTwitchIntegration.Components
                 gameObject.AddComponent<T>();
         }
 
-        // A manual creature claim is made (or renamed/released) by whichever client owns the chat, long
-        // after other clients loaded the creature - and a ZDO has no change event, while Awake-time
-        // rehydration only covers creatures that load afterwards. So every claimable instance (anything
-        // with a BaseAI, or a Tameable for non-creature claims like a Rocky) polls its claim field and
-        // hands any change to TwitchCreaturePersistentData. The first read here is the baseline, so a
-        // creature that rehydrates normally in Awake isn't applied twice. An old claim moved to its own
-        // keys gets the mover's colors saved, so that move can be a change: OnZdoChanged then recolors,
-        // without the claim effect.
+        // A manual claim lives only in the ZDO, and every game shows it only from there, the game that made it too
+        // (see ClaimHelper). A ZDO has no change event, so every claimable instance (anything with a BaseAI, or a
+        // Tameable for non-creature claims like a Rocky) polls its claim and hands each change to ClaimHelper.Apply.
+        // The first read, here in Awake, sets up a claim the creature loads with (no claim effect); later changes are
+        // live (with the effect). m_lastClaimData is the claim as last read from the ZDO, so a release knows which
+        // colors to take off; it is never changed any other way.
         private const float ClaimWatchInterval = 1f;
         private ClaimData m_lastClaimData;
 
@@ -241,6 +246,9 @@ namespace WizshBoneTwitchIntegration.Components
                 return;
 
             m_lastClaimData = ClaimData.Read(m_netView.GetZDO());
+
+            if (m_lastClaimData.IsClaimed)
+                ClaimHelper.Apply(gameObject, new ClaimData(), m_lastClaimData, live: false);
 
             // Randomized start so every creature loaded in the same frame doesn't poll in the same frame.
             InvokeRepeating(nameof(WatchClaim), ClaimWatchInterval + UnityEngine.Random.value, ClaimWatchInterval);
@@ -258,21 +266,14 @@ namespace WizshBoneTwitchIntegration.Components
                 if (current.SameAs(m_lastClaimData))
                     return;
 
+                ClaimData previous = m_lastClaimData;
                 m_lastClaimData = current;
 
-                TwitchCreaturePersistentData creatureData = gameObject.GetComponent<TwitchCreaturePersistentData>();
-
-                if (creatureData != null)
-                    creatureData.OnZdoChanged();
-                else if (current.IsClaimed)
-                {
-                    // Its Awake rehydrates from the ZDO. A live claim, so its Start plays the claim effect with the colors.
-                    gameObject.AddComponent<TwitchCreaturePersistentData>().ApplyColors(removeOld: false, playEffect: true);
-                }
+                ClaimHelper.Apply(gameObject, previous, current, live: true);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchBasePersistentData.WatchClaim failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchBasePersistentData.WatchClaim failed: " + e);
             }
         }
 

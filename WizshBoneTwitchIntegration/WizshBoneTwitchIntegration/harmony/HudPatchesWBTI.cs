@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Helpers;
+using WizshBoneTwitchIntegration.Models;
 using static EnemyHud;
 
 namespace WizshBoneTwitchIntegration.Harmony
@@ -78,41 +79,65 @@ namespace WizshBoneTwitchIntegration.Harmony
                 // come first or it'd be misread as a claim for a garbled "un<name>" username.
                 if (text.Contains("unclaim:"))
                 {
-                    // Does nothing on a creature from a redeem.
-                    __instance.gameObject.GetComponent<TwitchCreatureClaim>()?.Release();
+                    // Releases whoever holds the claim in this game's copy of the ZDO; the owner turns it down if the
+                    // creature changed hands meanwhile. Does nothing on an object from a redeem (ClaimHelper.RequestRelease).
+                    ZNetView netView = __instance.gameObject.GetComponent<ZNetView>();
+                    ClaimData claim = netView != null && netView.IsValid() ? ClaimData.Read(netView.GetZDO()) : new ClaimData();
 
-                    // Skip the vanilla rename entirely - Release()'s own teardown already restores
-                    // the true original name/tamed-name, so there's nothing left to rename to.
+                    if (claim.IsClaimed)
+                        ClaimHelper.RequestRelease(__instance.gameObject, claim.userName);
+
+                    // Skip the vanilla rename entirely: the owner puts the earlier name back with the release.
                     return false;
                 }
 
+                // A plain rename goes to vanilla; on a creature claimed by hand the owner refuses it (RPC_SetName_Prefix).
                 if (!text.Contains("claim:"))
                     return true;
 
+                bool isRedeemObject = ClaimHelper.IsRedeemCreature(__instance.gameObject);
+
                 // A creature from a redeem stays its redeemer's: no claim, and no rename either.
-                if (TwitchCreatureClaim.IsRedeemCreature(__instance.gameObject))
+                if (isRedeemObject && __instance.gameObject.GetComponent<Character>() != null)
                     return false;
 
-                text = text.Replace("claim:", "");
+                // "claim: Alice" is typed with spaces around the name; the rename box passes the text as typed
+                // (TextInput.OnEnter), and a claim for " Alice" or "Alice " would never match her chat name.
+                text = text.Replace("claim:", "").Trim();
 
-                // No name: just the rename, without an empty claim component that other code would take for a claim.
-                if (text == "")
+                // No name: just the rename, without a claim. An object from a redeem that isn't a creature (no creature
+                // settings to keep) can't be claimed either: it only gets the rename, as before.
+                if (text == "" || isRedeemObject)
                     return true;
 
-                TwitchCreatureClaim creatureClaim = __instance.gameObject.GetComponent<TwitchCreatureClaim>();
-
-                if (creatureClaim == null)
-                    creatureClaim = __instance.gameObject.AddComponent<TwitchCreatureClaim>();
-
-                // A rename can be typed by any player, with or without chat - it never expires. Init writes the saved
-                // name itself (the plain one, or the numbered one on a streamer's game), so vanilla's rename is
+                // A rename can be typed by any player, with or without chat - it never expires. The owner writes the saved
+                // name with the claim (the plain one, later the numbered one on a streamer's game), so vanilla's rename is
                 // skipped: a second write could arrive after the numbered name and replace it.
-                creatureClaim.Init(text, permanent: true);
+                ClaimHelper.RequestClaim(__instance.gameObject, text, permanent: true);
                 return false;
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in SetText_Prefix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in SetText_Prefix: " + e);
+                return true;
+            }
+        }
+
+        // Vanilla's rename, on the creature's owner (the only game that writes it). Skipped while the creature is claimed by
+        // hand (ClaimHelper.RefusesRename). Checked here, on the owner's copy, which always has the claim, so a rename sent
+        // by a game that didn't see the claim yet can't overwrite the claim's name. Our own name writes don't come here
+        // (ClaimRequestHelper.SaveName writes the ZDO directly).
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Tameable), "RPC_SetName")]
+        public static bool RPC_SetName_Prefix(Tameable __instance)
+        {
+            try
+            {
+                return !ClaimHelper.RefusesRename(__instance.gameObject);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in RPC_SetName_Prefix: " + e);
                 return true;
             }
         }

@@ -47,6 +47,15 @@
 - A claim now remembers the streamer by Twitch ID instead of name, so it keeps expiring and getting its number (`[2]`) after the streamer changes their Twitch name.
 - Fixed `claim:` on a tame that was already claimed keeping the old claim: the old viewer could still `!unclaim` it and its chat was handled twice. Fixed `claim:` without a name leaving a broken claim behind. Fixed a claimed tame keeping the viewer's name when released after a relog, and a Rocky losing its name when released.
 - Releasing a claim of a viewer with their own colour now plays the same effect as claiming. A Rocky now gets a small effect on claim and release too. Every player sees the effect once, at the moment the colour changes.
+- Claims now work the same for every player: a claim, a release and the `[2]` numbers show up for everyone at the same moment, also for the player who made them, about a second after `!claim`, `claim:`, `!unclaim` or `unclaim:`. "Creature X is now claimed by Y!" is sent once the claim is saved, and not when someone else claimed the creature first.
+- A tame claimed with `claim:` gets its own name back when the claim is released (e.g. "Bob"), whoever releases it. Before, it only came back when released by the player who claimed it, in the same session.
+- `!claim` no longer claims a creature that finished taming after it was offered.
+- A claimed tame can no longer be renamed without `claim:`; release it with `unclaim:` first. Before, the new name showed while the creature stayed claimed, and was lost on release.
+- With two streamers in one world, a `!claim` can no longer take a creature from another viewer: the first `!claim` wins. `claim:` can still take a claimed creature over.
+- Only creatures spawned by a redeem count toward the max creature limit and the "spawned creatures" Detonate. Claimed wild creatures and tames no longer do.
+- `claim:` on an object from a redeem that isn't a creature is now only a rename, for everyone.
+- Removed the `WBTIClaim` command.
+- Talking creatures no longer get the game's NPC talk component. Talk lines, the talk interval and talk on interact work as before, and the speech bubble is now at 2 m for every creature. A creature from a redeem or a claim no longer turns to face the player while standing still, and a creature from a redeem no longer says a line when it gets angry.
 - A viewer's colours are now saved on the creature, its claim and its ragdoll, so every player sees the same colours, also players who don't have that viewer in their viewers list. They come from the viewers list of the player who spawned or claimed the creature. Existing creatures and claims get the colours of the player whose game converts them.
 - A viewer without a colour is no longer recoloured white. The viewer editor has a "No color" button to remove a viewer's colour. A viewer whose name has capitals in `viewers.yaml` now gets their colour too.
 - Fixed released creatures with more than one material (like Bonemass or a Lox) losing part of their look, and starred creatures losing their star tint.

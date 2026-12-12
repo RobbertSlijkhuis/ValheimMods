@@ -431,12 +431,12 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new TestWeatherCommand());
             CommandManager.Instance.AddConsoleCommand(new UseRedeemCommand());
             CommandManager.Instance.AddConsoleCommand(new ScanCommand());
-            CommandManager.Instance.AddConsoleCommand(new ClaimCommand());
             CommandManager.Instance.AddConsoleCommand(new UnclaimCommand());
             CommandManager.Instance.AddConsoleCommand(new TestProfilesCommand());
             CommandManager.Instance.AddConsoleCommand(new TestRedeemsCommand());
             CommandManager.Instance.AddConsoleCommand(new TestSettingsCommand());
             CommandManager.Instance.AddConsoleCommand(new TestHistoryCommand());
+            CommandManager.Instance.AddConsoleCommand(new TestClaimsCommand());
         }
 
         // A prefab missing from the bundle (e.g. the bundle wasn't rebuilt alongside the plugin) would

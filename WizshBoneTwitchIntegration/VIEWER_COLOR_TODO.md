@@ -30,7 +30,7 @@ color in their file saw that color. A player who didn't have the viewer saw no r
    redeemer key.
 5. **`RecolorHelper`:** takes `ViewerColors` instead of a name. The zebra materials were removed (code only, the Unity
    assets are untouched).
-6. **Old saves:** `MigrateOldCreature` and `ConvertOldClaim` give creatures and claims from 1.0.2 the colors of the
+6. **Old saves:** `MigrateOldCreature` and `ClaimHelper.MoveOldClaim` (was `ConvertOldClaim`, moved 2026-12-12) give creatures and claims from 1.0.2 the colors of the
    game that migrates them. A save without the new keys falls back to the local file
    (`TwitchCreaturePersistentData.RedeemerColors`). Games that had the creature loaded before it was migrated switch to
    the saved colors (`MigrateOldCreature`), fixed after the code review of 2026-12-09.
