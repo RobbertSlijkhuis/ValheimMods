@@ -138,7 +138,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => layout.IntRow("Level", "Star level of the creature (1 = none, up to 10 = max).",
                     creature.level, v => creature.level = v, defaultValue: 1, min: 1, max: 10),
                 () => layout.FloatRow("Max health", "Replaces the creature's maximum health. 0 = the creature's own. Health scaling from the profile settings is applied on top.",
-                    creature.maxHealth, v => creature.maxHealth = v, defaultValue: 0f, min: 0f));
+                    creature.maxHealth, v => creature.maxHealth = v, defaultValue: 0f, min: 0f, max: 1000000f));
 
             layout.PairRow(
                 () => layout.FloatRow("Health scale", "Overrides how strongly this creature's health scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
