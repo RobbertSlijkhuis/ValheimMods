@@ -612,6 +612,12 @@ namespace WizshBoneTwitchIntegration.Gui
         public static GameObject CreateToggle(Transform parent, float width, float height)
         {
             GameObject toggleObj = GUIManager.Instance.CreateToggle(parent, width, height);
+
+            // Jötunn's CreateToggle parents with SetParent(parent) (worldPositionStays true, unlike its
+            // other Create* methods), so Unity sets localScale to 1 / the canvas scale and the toggle
+            // never scales with the UI (GuiScaleHelper). Proper fix would be in Jötunn itself.
+            toggleObj.transform.localScale = Vector3.one;
+
             AddToggleClickSound(toggleObj);
 
             // Jötunn only fades the toggle's box when disabled; this fades the checkmark too.

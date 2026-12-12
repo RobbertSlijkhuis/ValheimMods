@@ -111,8 +111,8 @@ namespace WizshBoneTwitchIntegration.Gui
 
             hudPanel.SetActive(ShouldBeVisible());
 
-            // Re-evaluated every tick so window resizes / UI scale changes are followed (position
-            // and scale come from the live canvases and minimap).
+            // Re-evaluated every tick so window resizes / UI scale changes are followed (the minimap
+            // placement comes from the live minimap).
             RepositionHUD();
 
             m_loginStatusCircle.color = auth.m_loggedIn ? ColorLoggedIn : ColorLoggedOut;
@@ -149,8 +149,9 @@ namespace WizshBoneTwitchIntegration.Gui
             foreach (Text text in texts)
             {
                 text.horizontalOverflow = HorizontalWrapMode.Overflow;
-                // Whole-unit widths keep every item edge on a whole unit (see the rounding of
-                // "left" below), so nothing renders blurry from sitting between pixels.
+                // Whole-unit widths keep every item edge on a whole canvas unit (see the rounding of
+                // "left" below). That is a whole pixel only at canvas scale 1 (1920x1080, 100% UI
+                // scale); at other scales (GuiScaleHelper) edges can fall between pixels.
                 text.rectTransform.sizeDelta = new Vector2(Mathf.Ceil(text.preferredWidth), TextLineHeight);
             }
 
@@ -186,37 +187,66 @@ namespace WizshBoneTwitchIntegration.Gui
             Vector2 anchor;
             Vector2 position;
 
-            // Our canvas doesn't scale the same as vanilla's, so the panel is scaled to match
-            // vanilla UI at the current resolution/UI scale. The fixed offsets below are margins
-            // from a screen edge, so they scale with it; Custom's X/Y stay the raw values entered.
-            float scale = GetScaleRelativeToVanilla();
-
+            // CustomGUIFront scales like vanilla UI (GuiScaleHelper), so the corner offsets (canvas
+            // units) grow with the resolution and UI scale like vanilla's own corner UI. Custom is
+            // the exception, see GetCustomPosition.
             switch (ProfileSettingsHelper.Current.hudPosition)
             {
                 case HudPosition.BottomLeft:
                     anchor = new Vector2(0f, 0f);
-                    position = new Vector2(PanelEdgeCenterOffset, 30f) * scale;
+                    position = new Vector2(PanelEdgeCenterOffset, 30f);
                     break;
                 case HudPosition.AboveMinimap:
-                    PlaceRelativeToMinimap(HudPosition.AboveMinimap, above: true, scale, new Vector2(-140f, -20f), out anchor, out position);
+                    PlaceRelativeToMinimap(HudPosition.AboveMinimap, above: true, new Vector2(-140f, -20f), out anchor, out position);
                     break;
                 case HudPosition.UnderMinimap:
-                    PlaceRelativeToMinimap(HudPosition.UnderMinimap, above: false, scale, new Vector2(-140f, -260f), out anchor, out position);
+                    PlaceRelativeToMinimap(HudPosition.UnderMinimap, above: false, new Vector2(-140f, -260f), out anchor, out position);
                     break;
                 case HudPosition.Custom:
                     anchor = new Vector2(0.5f, 0.5f);
-                    position = new Vector2(ProfileSettingsHelper.Current.hudOffsetX, ProfileSettingsHelper.Current.hudOffsetY);
+                    position = GetCustomPosition();
                     break;
                 default: // BottomRight
                     anchor = new Vector2(1f, 0f);
-                    position = new Vector2(-PanelEdgeCenterOffset, 30f) * scale;
+                    position = new Vector2(-PanelEdgeCenterOffset, 30f);
                     break;
             }
 
             hudPanelRect.anchorMin = anchor;
             hudPanelRect.anchorMax = anchor;
             hudPanelRect.anchoredPosition = position;
-            hudPanelRect.localScale = new Vector3(scale, scale, 1f);
+        }
+
+        // Screen size the custom offsets are measured against (the same reference GuiScaler uses).
+        private const float CustomOffsetReferenceWidth = 1920f;
+        private const float CustomOffsetReferenceHeight = 1080f;
+
+        /// <summary>
+        /// The custom offset from the screen center, as pixels at 1920x1080, turned into the same
+        /// fraction of the current screen. The panel's center then stays at the same spot on screen
+        /// at any resolution, aspect ratio or UI scale; plain canvas units would move outward as the
+        /// UI scale goes up. Clamped so the whole panel stays on screen, whatever offset is entered.
+        /// </summary>
+        private Vector2 GetCustomPosition()
+        {
+            Vector2 offset = new Vector2(ProfileSettingsHelper.Current.hudOffsetX, ProfileSettingsHelper.Current.hudOffsetY);
+
+            RectTransform parentRect = hudPanelRect.parent as RectTransform;
+            if (parentRect == null)
+                return offset;
+
+            Rect bounds = parentRect.rect;
+            Vector2 position = new Vector2(
+                offset.x / CustomOffsetReferenceWidth * bounds.width,
+                offset.y / CustomOffsetReferenceHeight * bounds.height);
+
+            // The position is the panel's pivot, measured from the screen center (the anchor).
+            Vector2 half = bounds.size / 2f;
+            Vector2 size = hudPanelRect.rect.size;
+            Vector2 pivot = hudPanelRect.pivot;
+            position.x = Mathf.Clamp(position.x, -half.x + pivot.x * size.x, half.x - (1f - pivot.x) * size.x);
+            position.y = Mathf.Clamp(position.y, -half.y + pivot.y * size.y, half.y - (1f - pivot.y) * size.y);
+            return position;
         }
 
         // Last placement computed from a live, on-screen minimap, and the mode it was for.
@@ -230,9 +260,9 @@ namespace WizshBoneTwitchIntegration.Gui
         /// the last good placement for the same mode is kept so the panel doesn't jump, and only if
         /// there has never been one does it use the hardcoded <paramref name="fallbackPosition"/>.
         /// </summary>
-        private void PlaceRelativeToMinimap(HudPosition mode, bool above, float scale, Vector2 fallbackPosition, out Vector2 anchor, out Vector2 position)
+        private void PlaceRelativeToMinimap(HudPosition mode, bool above, Vector2 fallbackPosition, out Vector2 anchor, out Vector2 position)
         {
-            if (TryGetMinimapPlacement(above, scale, out anchor, out position))
+            if (TryGetMinimapPlacement(above, out anchor, out position))
             {
                 m_lastMinimapMode = mode;
                 m_lastMinimapAnchor = anchor;
@@ -248,19 +278,17 @@ namespace WizshBoneTwitchIntegration.Gui
             else
             {
                 anchor = new Vector2(1f, 1f);
-                position = fallbackPosition * scale;
+                position = fallbackPosition;
             }
         }
 
         /// <summary>
         /// Places the panel directly above/below vanilla's corner minimap by reading the minimap
         /// image's real on-screen rect, so it lands in the same spot at any resolution, aspect ratio
-        /// or UI scale (our canvas may scale differently from vanilla's, so fixed offsets only fit
-        /// one screen). Returns false when the minimap isn't available yet - callers fall back to
-        /// hardcoded offsets. <paramref name="scale"/> is the panel's scale (see
-        /// <see cref="GetScaleRelativeToVanilla"/>), which the gap and clamping account for.
+        /// or UI scale. Returns false when the minimap isn't available yet - callers fall back to
+        /// hardcoded offsets.
         /// </summary>
-        private bool TryGetMinimapPlacement(bool above, float scale, out Vector2 anchor, out Vector2 position)
+        private bool TryGetMinimapPlacement(bool above, out Vector2 anchor, out Vector2 position)
         {
             anchor = Vector2.zero;
             position = Vector2.zero;
@@ -293,15 +321,15 @@ namespace WizshBoneTwitchIntegration.Gui
             if (!bounds.Contains(local))
                 return false;
 
-            // Scaled size, in the parent's units - the gap and clamping below work with this.
-            Vector2 size = hudPanelRect.rect.size * scale;
+            // Size in the parent's units - the gap and clamping below work with this.
+            Vector2 size = hudPanelRect.rect.size;
             Vector2 pivot = hudPanelRect.pivot;
 
             // Desired panel center, kept fully on screen.
             float centerX = Mathf.Clamp(local.x, bounds.xMin + size.x / 2f, bounds.xMax - size.x / 2f);
             float centerY = above
-                ? local.y + MinimapGap * scale + size.y / 2f
-                : local.y - MinimapGap * scale - size.y / 2f;
+                ? local.y + MinimapGap + size.y / 2f
+                : local.y - MinimapGap - size.y / 2f;
             centerY = Mathf.Clamp(centerY, bounds.yMin + size.y / 2f, bounds.yMax - size.y / 2f);
 
             // ScreenPointToLocalPoint is relative to the parent's pivot, so anchoring there keeps
@@ -311,23 +339,6 @@ namespace WizshBoneTwitchIntegration.Gui
                 centerX + (pivot.x - 0.5f) * size.x,
                 centerY + (pivot.y - 0.5f) * size.y);
             return true;
-        }
-
-        /// <summary>
-        /// Vanilla's HUD canvas scale (resolution + the UI scale option) divided by our canvas's
-        /// scale - the factor that makes our panel the same size as vanilla UI elements. 1 if
-        /// either canvas isn't available yet.
-        /// </summary>
-        private float GetScaleRelativeToVanilla()
-        {
-            Canvas vanillaCanvas = Hud.instance != null ? Hud.instance.GetComponentInParent<Canvas>() : null;
-            Canvas ownCanvas = hudPanelRect.GetComponentInParent<Canvas>();
-            if (vanillaCanvas == null || ownCanvas == null)
-                return 1f;
-
-            float vanillaScale = vanillaCanvas.rootCanvas.scaleFactor;
-            float ownScale = ownCanvas.rootCanvas.scaleFactor;
-            return vanillaScale > 0f && ownScale > 0f ? vanillaScale / ownScale : 1f;
         }
 
         private static Camera GetCanvasCamera(Canvas canvas)

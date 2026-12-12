@@ -59,6 +59,7 @@ namespace WizshBoneTwitchIntegration
             InitAssetBundle();
             PluginConfig.Init();
             ProfileSyncHelper.Init();
+            GuiScaleHelper.Init();
             InitStatusEffects();
             InitInputs();
             InitCommands();
