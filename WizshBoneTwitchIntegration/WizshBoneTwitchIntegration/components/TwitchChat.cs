@@ -281,6 +281,17 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 return;
             }
 
+            if (ViewerColorChatHelper.IsCommand(chatMessage))
+            {
+                // Null: the viewer is on cooldown, no reply.
+                string reply = ViewerColorChatHelper.Apply(userName, chatMessage, Time.realtimeSinceStartup);
+
+                if (reply != null)
+                    Send(reply);
+
+                return;
+            }
+
             m_chatHistory.Add(new TwitchChatMessage(userName, chatMessage));
 
             if (m_chatHistory.Count > m_historyLength)

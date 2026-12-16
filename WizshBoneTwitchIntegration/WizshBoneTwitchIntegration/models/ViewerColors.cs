@@ -19,7 +19,7 @@ namespace WizshBoneTwitchIntegration.Models
         /// <summary>The viewer's colors in this game's viewers file. Never null; without colors when the viewer isn't in it.</summary>
         public static ViewerColors Lookup(string name)
         {
-            ViewerEntry viewer = string.IsNullOrEmpty(name) ? null : RecolorHelper.GetViewer(name);
+            ViewerEntry viewer = string.IsNullOrEmpty(name) ? null : ViewerStore.Find(name);
 
             if (viewer == null)
                 return new ViewerColors();

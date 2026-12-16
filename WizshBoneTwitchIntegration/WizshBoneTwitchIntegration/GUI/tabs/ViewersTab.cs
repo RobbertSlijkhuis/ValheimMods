@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
@@ -115,6 +114,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 offsetMax: new Vector2(-ContentMargin, -ListTopInset),
                 autoHideScrollbar: true);
 
+            // Unsubscribe first so a re-run of Create can't stack a second handler.
+            ViewerStore.Changed -= OnViewersChanged;
+            ViewerStore.Changed += OnViewersChanged;
+
             RefreshList();
 
             return m_root;
@@ -127,6 +130,23 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         public void Refresh()
         {
             RefreshList();
+        }
+
+        /// <summary>
+        /// Unsubscribes from the static <see cref="ViewerStore.Changed"/>, which outlives this tab. Called by
+        /// <see cref="WizshBoneShellGUI.Dispose"/> at the end of the session.
+        /// </summary>
+        public void Dispose()
+        {
+            ViewerStore.Changed -= OnViewersChanged;
+        }
+
+        // The viewers were saved or reloaded (this tab, a "!color" chat command, WBTIReloadViewers): shows it live while
+        // the tab is showing. A hidden tab re-reads them when it's shown again (Refresh).
+        private void OnViewersChanged()
+        {
+            if (m_root != null && m_root.activeInHierarchy)
+                RefreshList();
         }
 
         // ── toolbar / column headers ────────────────────────────────────────
@@ -212,7 +232,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         // ── row list ─────────────────────────────────────────────────────────
 
-        private static List<ViewerEntry> LoadViewers() => ExtraConfigHelper.ReadViewersConfig() ?? new List<ViewerEntry>();
+        private static List<ViewerEntry> LoadViewers() => ViewerStore.GetCopies();
 
         private void SortViewers(List<ViewerEntry> viewers)
         {
@@ -531,48 +551,20 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         }
 
         /// <summary>
-        /// Writes <paramref name="viewers"/> to disk via <see cref="ExtraConfigHelper.WriteViewersConfig"/>,
-        /// backing up the previous file first and restoring it if the write throws; the actual
-        /// serialize step is delegated to the shared helper.
+        /// Saves <paramref name="viewers"/> through <see cref="ViewerStore.Save"/> (a failed save leaves the file as it
+        /// was), then shows the result. The list refreshes through <see cref="OnViewersChanged"/> after a save; a failed save
+        /// changed nothing, so the list is still right.
         /// </summary>
         private void Save(List<ViewerEntry> viewers, string successMessage)
         {
-            string path = WizshBoneTwitchIntegration.viewersPath;
-            string backupPath = path + ".bak";
-            bool saved = false;
+            bool saved = ViewerStore.Save(viewers);
 
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-
-                if (File.Exists(path))
-                    File.Copy(path, backupPath, overwrite: true);
-
-                ExtraConfigHelper.WriteViewersConfig(viewers);
-
-                RecolorHelper.ReloadViewersConfig();
-                saved = true;
-            }
-            catch (Exception ex)
-            {
-                Jotunn.Logger.LogWarning($"[WBTI] Failed to save viewers, restoring backup: {ex}");
-
-                if (File.Exists(backupPath))
-                {
-                    File.Copy(backupPath, path, overwrite: true);
-                    RecolorHelper.ReloadViewersConfig();
-                }
-
-            }
-
-            // Outside the try: a toast problem must never be mistaken for a failed save (which
+            // After the save: a toast problem must never be mistaken for a failed save (which
             // would roll back a file that was written fine).
             if (saved)
                 ToastNotifications.Show(successMessage, ToastType.Success);
             else
-                ToastNotifications.Show("Save failed! Restored previous viewers file.", ToastType.Error);
-
-            RefreshList();
+                ToastNotifications.Show("Save failed! The viewers file was not changed.", ToastType.Error);
         }
     }
 }

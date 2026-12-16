@@ -16,7 +16,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 return;
             }
 
-            RecolorHelper.ReloadViewersConfig();
+            ViewerStore.Reload();
         }
     }
 }

@@ -241,7 +241,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// whole entry was deleted (hand-edited yaml, older save) or it merely predates a newer
         /// ViewerEntry field. Case-insensitive on name. Never overwrites a field the user has
         /// already set to something other than that field's default - only blank/default fields
-        /// are backfilled. Shared by ReadViewersConfig (every read) and ViewersTab.Save (every
+        /// are backfilled. Shared by ReadViewersConfig (every read) and WriteViewersConfig (every
         /// write) so there is one source of truth for this guarantee.
         /// </summary>
         public static void EnsureRequiredViewers(List<ViewerEntry> viewers)
@@ -269,12 +269,10 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Serializes viewers straight to WizshBoneTwitchIntegration.viewersPath, same shape as
-        /// ViewersTab.Save()'s write. Used by RecolorHelper.ReloadViewersConfig() to restore the
-        /// file from the currently loaded viewers if it went missing after already being loaded
-        /// once, instead of silently resetting to the embedded stock template.
+        /// Serializes viewers to <paramref name="path"/>. Only ViewerStore calls this, through
+        /// FileReplaceHelper.WriteThenSwap: its Save, and writing the file back from the loaded viewers when it went missing.
         /// </summary>
-        public static void WriteViewersConfig(List<ViewerEntry> viewers)
+        public static void WriteViewersConfig(List<ViewerEntry> viewers, string path)
         {
             viewers = viewers ?? new List<ViewerEntry>();
             EnsureRequiredViewers(viewers);
@@ -286,8 +284,8 @@ namespace WizshBoneTwitchIntegration.Helpers
                 .WithNamingConvention(CamelCaseNamingConvention.Instance)
                 .Build();
 
-            Directory.CreateDirectory(Path.GetDirectoryName(WizshBoneTwitchIntegration.viewersPath));
-            File.WriteAllText(WizshBoneTwitchIntegration.viewersPath, serializer.Serialize(output));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, serializer.Serialize(output));
         }
 
         public static List<string> ReadBannedUsersFromFile()

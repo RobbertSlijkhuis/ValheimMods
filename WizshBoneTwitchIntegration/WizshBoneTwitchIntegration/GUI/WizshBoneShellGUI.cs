@@ -133,6 +133,9 @@ namespace WizshBoneTwitchIntegration.Gui
 
             if (m_tabViews[ShellTab.Redeems] is RedeemsTab redeemsTab)
                 redeemsTab.Dispose();
+
+            if (m_tabViews[ShellTab.Viewers] is ViewersTab viewersTab)
+                viewersTab.Dispose();
         }
 
         /// <summary>

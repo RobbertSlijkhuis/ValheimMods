@@ -13,21 +13,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 {
     internal class RecolorHelper
     {
-        public static List<ViewerEntry> m_viewers = LoadInitialViewers();
-
-        // Set once the very first load (successful or self-healed) completes, so
-        // ReloadViewersConfig can tell "m_viewers already holds a real load" apart from
-        // "nothing has been loaded yet" - see ReloadViewersConfig for why that distinction
-        // matters.
-        private static bool m_hasLoadedOnce;
-
-        private static List<ViewerEntry> LoadInitialViewers()
-        {
-            List<ViewerEntry> viewers = ExtraConfigHelper.ReadViewersConfig();
-            m_hasLoadedOnce = true;
-            return viewers;
-        }
-
         // Every skeleton variant recolors the same way, so they all share this one list (it is only
         // ever read). Declared above creatureList: static fields initialize in file order.
         private static readonly List<RecolorCreatureData> SkeletonRecolor = new List<RecolorCreatureData>()
@@ -1065,24 +1050,6 @@ namespace WizshBoneTwitchIntegration.Helpers
             return path;
         }
 
-        public static void ReloadViewersConfig()
-        {
-            // The viewers file went missing after we already had it loaded once - the in-memory
-            // list is more trustworthy than the embedded stock template, so re-save what's
-            // actually loaded instead of silently reverting to defaults. ReadViewersConfig()'s
-            // own self-heal (falling back to the stock template) only kicks in below for the
-            // very first load, when there's nothing in memory yet to fall back to.
-            if (m_hasLoadedOnce && !File.Exists(WizshBoneTwitchIntegration.viewersPath))
-            {
-                Jotunn.Logger.LogWarning($"[WBTI] Viewers file at '{WizshBoneTwitchIntegration.viewersPath}' is missing - restoring it from the currently loaded viewers instead of resetting to defaults.");
-                ExtraConfigHelper.WriteViewersConfig(m_viewers);
-                return;
-            }
-
-            m_viewers = ExtraConfigHelper.ReadViewersConfig();
-            m_hasLoadedOnce = true;
-        }
-
         // Applies the colors a creature or Rocky gets from its viewer colors (and the redeem's overrides); true when it
         // did. removeOld: take off colors applied earlier when there are none now (a claim that changed hands); not on
         // a first recolor, when nothing was applied yet.
@@ -1125,12 +1092,6 @@ namespace WizshBoneTwitchIntegration.Helpers
         public static List<RecolorCreatureData> GetRecolorCreatureDataByKey(string key)
         {
             return creatureList.GetValueSafe(key.Replace("(Clone)", ""));
-        }
-
-        public static ViewerEntry GetViewer(string name)
-        {
-            // Either side can have capitals: the editor saves lowercase names, a hand-edited file may not.
-            return m_viewers.Find(item => string.Equals(item.name, name, System.StringComparison.OrdinalIgnoreCase));
         }
     }
 }
