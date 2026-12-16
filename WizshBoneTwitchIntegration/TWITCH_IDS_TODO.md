@@ -15,7 +15,7 @@ creatures and viewers file entry. The name is only kept for showing.
 - **Viewer changes name:** `TwitchCreatureClaim.CheckChatForMessage` and `TwitchChatting.UnclaimForUser` compare names. The creature no longer shows the viewer's chat or listens to `!unclaim` and `!heal`.
 - **Streamer changes name:** fixed (2026-12-04). A claim is stamped with the streamer's channel ID (`TwitchChatting.ClaimChannel`, `WBTI_Claim_ChannelId`), so it keeps expiring and getting its number after a name change.
 - **Redeem creatures:** they match chat with `CustomRewardEvent.RedeemerName` (Twitch's `user_name`), while chat gives the login name. Not verified: that `user_name` is the display name. If it is, and the two differ by more than capitals (for example a Japanese display name), the creature never shows the viewer's chat, and user input finds no message (`CreatureHelper.HandleSpawnCreatureRedeem`, `TwitchChat.GetLastMessageOfUser`).
-- **Viewers file:** entries are found by name (`RecolorHelper.GetViewer`). A viewer who changes their name loses their
+- **Viewers file:** entries are found by name (`ViewerStore.Find`). A viewer who changes their name loses their
   entry: new creatures and claims get no colors. Colors already on a creature stay, they are saved on it since
   2026-12-09 (`VIEWER_COLOR_TODO.md`).
 

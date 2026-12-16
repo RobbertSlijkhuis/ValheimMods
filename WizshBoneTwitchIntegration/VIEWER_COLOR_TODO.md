@@ -6,7 +6,7 @@ old saves (item 6 below): no 1.0.2 save was at hand. That test is in `CHANGE_REV
 ## Problem (fixed)
 
 Every game looked up a viewer's color by name in its own viewers file (`ExtraConfigHelper.ReadViewersConfig`,
-`RecolorHelper.GetViewer`). Nothing on the creature stored the color. A player who had the viewer with a different
+`RecolorHelper.GetViewer`, now `ViewerStore.Find`). Nothing on the creature stored the color. A player who had the viewer with a different
 color in their file saw that color. A player who didn't have the viewer saw no recolor.
 
 ## Decided (2026-12-06)
@@ -36,7 +36,7 @@ color in their file saw that color. A player who didn't have the viewer saw no r
    the saved colors (`MigrateOldCreature`), fixed after the code review of 2026-12-09.
 7. **No color, no recolor:** a viewer without a `color` isn't recolored (`ViewerEntry.color` defaults to `""`,
    `ViewerColors.HasColors`); before, the default was white. The viewer editor has a "No color" button, and an emission
-   color is only saved with a main color. `RecolorHelper.GetViewer` matches names ignoring capitals. Tested 2026-12-09.
+   color is only saved with a main color. `ViewerStore.Find` matches names ignoring capitals. Tested 2026-12-09.
 
 ## Claim effect and color at the same time (done)
 
