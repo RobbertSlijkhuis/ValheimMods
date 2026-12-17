@@ -1,15 +1,19 @@
 using System;
 using System.Linq;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.TwitchApi
 {
-    /// <summary>Who the logged-in player is, from Helix's "Get Users" (no user id given = the token's own user).</summary>
+    /// <summary>Twitch users, from Helix's "Get Users" (no user id given = the token's own user).</summary>
     internal static class TwitchUserClient
     {
+        // What a Twitch login can be: letters, digits and '_'. Anything else can't be one, so isn't asked for.
+        private static readonly Regex s_loginPattern = new Regex("^[A-Za-z0-9_]{1,25}$");
+
         /// <summary>The logged-in user, or null when Twitch could not be asked or its answer could not be read.</summary>
         public static async Task<TwitchUserInfo> GetMyUserAsync()
         {
@@ -21,29 +25,76 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 return null;
             }
 
+            if (!TryReadFirstUser(response.Body, "your Twitch account", out TwitchUserInfo user))
+                return null;
+
+            if (user == null)
+                Jotunn.Logger.LogWarning("[WBTI] Twitch returned no account for this login.");
+
+            return user;
+        }
+
+        /// <summary>The answer to a lookup by login.</summary>
+        public sealed class UserLookup
+        {
+            /// <summary>False when Twitch could not be asked or its answer could not be read: whether the user exists is not known.</summary>
+            public bool Answered;
+
+            /// <summary>The user, or null when there is none (or the lookup wasn't answered).</summary>
+            public TwitchUserInfo User;
+        }
+
+        /// <summary>
+        /// The Twitch user with this login (any capitals, spaces around it ignored). Answered without a user when there is
+        /// none or the name can't be a login; not answered when Twitch could not be asked. Needs a login, no scope.
+        /// </summary>
+        public static async Task<UserLookup> GetUserByLoginAsync(string login)
+        {
+            login = (login ?? "").Trim().ToLowerInvariant();
+
+            if (!s_loginPattern.IsMatch(login))
+                return new UserLookup { Answered = true };
+
+            TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Get, "users", "login=" + Uri.EscapeDataString(login));
+
+            if (!response.IsSuccess)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not look up Twitch user '{login}': {response}");
+                return new UserLookup { Answered = false };
+            }
+
+            bool read = TryReadFirstUser(response.Body, $"Twitch user '{login}'", out TwitchUserInfo user);
+            return new UserLookup { Answered = read, User = user };
+        }
+
+        // The first user in a Get Users answer. False (logged) when the answer can't be read; true with a null user for
+        // an empty list (no such user).
+        private static bool TryReadFirstUser(string body, string what, out TwitchUserInfo user)
+        {
+            user = null;
+
             try
             {
-                // An empty list (no account) must reach the check below instead of throwing.
-                JToken user = (JObject.Parse(response.Body)["data"] as JArray)?.FirstOrDefault();
+                // An empty list (no such user) must give null instead of throwing.
+                JToken data = (JObject.Parse(body)["data"] as JArray)?.FirstOrDefault();
 
-                if (user == null || string.IsNullOrEmpty((string)user["id"]))
-                {
-                    Jotunn.Logger.LogWarning("[WBTI] Twitch returned no account for this login.");
-                    return null;
-                }
+                if (data == null || string.IsNullOrEmpty((string)data["id"]))
+                    return true;
 
-                return new TwitchUserInfo
+                user = new TwitchUserInfo
                 {
-                    channelId = (string)user["id"],
-                    loginName = (string)user["login"] ?? "",
-                    displayName = (string)user["display_name"] ?? (string)user["login"] ?? "",
-                    broadcasterType = (string)user["broadcaster_type"] ?? ""
+                    channelId = (string)data["id"],
+                    loginName = (string)data["login"] ?? "",
+                    displayName = (string)data["display_name"] ?? (string)data["login"] ?? "",
+                    broadcasterType = (string)data["broadcaster_type"] ?? ""
                 };
+
+                return true;
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogWarning($"[WBTI] Could not read your Twitch account: {e.Message}");
-                return null;
+                Jotunn.Logger.LogWarning($"[WBTI] Could not read {what}: {e.Message}");
+                return false;
             }
         }
     }

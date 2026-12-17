@@ -1,7 +1,9 @@
 using System;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
+using WizshBoneTwitchIntegration.Gui;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.TwitchApi;
 using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Helpers
@@ -50,16 +52,18 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Asks the owner to give the creature to <paramref name="userName"/>. False when it isn't sent (an object from a
-        /// redeem). permanent: a "claim:" rename, which never expires and isn't stamped with a streamer; a claim accepted
-        /// from chat is timed and stamped with this streamer's channel, so only this streamer's game runs its expiry and
-        /// numbering. The colors are this game's for that viewer; the claim carries them to every game.
+        /// Asks the owner to give the creature to the viewer with Twitch ID <paramref name="userId"/>, shown as
+        /// <paramref name="userName"/> (their display name). False when it isn't sent (an object from a redeem).
+        /// colorsName: the viewer's login, what the viewers file knows them by. permanent: a "claim:" rename, which never
+        /// expires and isn't stamped with a streamer; a claim accepted from chat is timed and stamped with this streamer's
+        /// channel, so only this streamer's game runs its expiry and numbering. The colors are this game's for that viewer;
+        /// the claim carries them to every game.
         /// </summary>
-        public static bool RequestClaim(GameObject creature, string userName, bool permanent)
+        public static bool RequestClaim(GameObject creature, string userId, string userName, string colorsName, bool permanent)
         {
             ZNetView netView = creature != null ? creature.GetComponent<ZNetView>() : null;
 
-            if (string.IsNullOrEmpty(userName) || netView == null || !netView.IsValid())
+            if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(userName) || netView == null || !netView.IsValid())
                 return false;
 
             ZDO zdo = netView.GetZDO();
@@ -70,19 +74,67 @@ namespace WizshBoneTwitchIntegration.Helpers
             TwitchChatting chatting = Game.instance != null ? Game.instance.GetComponent<TwitchChatting>() : null;
             string channel = permanent || chatting == null ? "" : chatting.ClaimChannel;
 
-            ClaimRequestHelper.RequestClaim(zdo, userName, channel, permanent, ViewerColors.Lookup(userName));
+            ClaimRequestHelper.RequestClaim(zdo, userId, userName, channel, permanent, ViewerColors.Lookup(colorsName));
             return true;
         }
 
-        /// <summary>Asks the owner to release the creature from <paramref name="userName"/>; turned down when it isn't theirs by then.</summary>
-        public static void RequestRelease(GameObject creature, string userName)
+        /// <summary>Asks the owner to release the creature from the viewer; turned down when it isn't theirs by then.</summary>
+        public static void RequestRelease(GameObject creature, string userId, string userName)
         {
             ZNetView netView = creature != null ? creature.GetComponent<ZNetView>() : null;
 
             if (string.IsNullOrEmpty(userName) || netView == null || !netView.IsValid() || IsRedeemCreature(netView.GetZDO()))
                 return;
 
-            ClaimRequestHelper.RequestRelease(netView.GetZDO(), userName);
+            ClaimRequestHelper.RequestRelease(netView.GetZDO(), userId, userName);
+        }
+
+        /// <summary>
+        /// A "claim: name" rename, typed by a player on this game (decided 2026-12-09). A claim only when
+        /// <paramref name="typedName"/> is a Twitch login, looked up with this player's Twitch login: the claim gets that
+        /// user's ID and display name. When this player isn't logged in to Twitch, or no such user exists, it is a plain
+        /// rename to <paramref name="fullText"/>, exactly as typed ("claim:" included), as vanilla Tameable.SetText sends it.
+        /// When Twitch could not be asked, nothing changes and the player is told to try again: whether it is a Twitch user
+        /// is not known.
+        /// </summary>
+        public static async void RequestClaimByLogin(Tameable tameable, string typedName, string fullText)
+        {
+            try
+            {
+                TwitchUserInfo user = null;
+
+                if (TwitchAuth.GetLoggedInUser() != null)
+                {
+                    TwitchUserClient.UserLookup lookup = await TwitchUserClient.GetUserByLoginAsync(typedName);
+
+                    if (!lookup.Answered)
+                    {
+                        ToastNotifications.Show($"Could not ask Twitch whether '{typedName}' is a Twitch user. Try again.", ToastType.Warning);
+                        return;
+                    }
+
+                    user = lookup.User;
+                }
+
+                // Back on the main thread (Unity's synchronization context). The creature may be gone by now.
+                if (tameable == null)
+                    return;
+
+                ZNetView netView = tameable.GetComponent<ZNetView>();
+
+                if (netView == null || !netView.IsValid())
+                    return;
+
+                if (user != null && RequestClaim(tameable.gameObject, user.channelId, user.displayName, user.loginName, permanent: true))
+                    return;
+
+                // What vanilla Tameable.SetText sends; on a creature claimed by hand the owner refuses it (RefusesRename).
+                netView.InvokeRPC("SetName", fullText, ClaimRequestHelper.LocalAuthor());
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] ClaimHelper.RequestClaimByLogin failed: " + e);
+            }
         }
 
         /// <summary>
@@ -126,7 +178,8 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (persistentData == null)
                     persistentData = gameObject.AddComponent<TwitchCreaturePersistentData>();
 
-                // A viewer's claim this game didn't show yet: a new claim, or another viewer's taking it over.
+                // A viewer's claim this game didn't show yet: a new claim, or another viewer's taking it over. Another
+                // viewer by the same rule the owner uses (ViewerIdentity): a name or ID update of the same viewer isn't one.
                 bool newClaimant;
 
                 if (claim == null)
@@ -140,7 +193,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                     if (ClaimData.IsInOldText(zdo))
                         claim.StartOldClaimMove();
                 }
-                else if (claim.ClaimedUserName != current.userName)
+                else if (!ViewerIdentity.Same(claim.ClaimedUserId, claim.ClaimedUserName, current.userId, current.userName))
                 {
                     // Another viewer took it over. Every game plays the claim effect itself, with the colors.
                     newClaimant = true;
@@ -149,7 +202,8 @@ namespace WizshBoneTwitchIntegration.Helpers
                 }
                 else
                 {
-                    // The same viewer: the shown name, the streamer, the permanence or the colors changed. No claim effect.
+                    // The same viewer: their ID or name, the shown name, the streamer, the permanence or the colors changed.
+                    // No claim effect.
                     newClaimant = false;
                     claim.UpdateClaim(current);
 
@@ -270,14 +324,14 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// between the offer and the "!claim". With two streamers in one world, both games can accept a "!claim" on the same
         /// creature before either sees the other's claim; the server hands them to the owner one at a time, so the first one
         /// wins and the second is turned down. The same viewer's timed claim is applied again (an owner that took over after
-        /// a handover repeats it). Pure, for TestClaimsCommand.
+        /// a handover repeats it). The same viewer by ViewerIdentity. Pure, for TestClaimsCommand.
         /// </summary>
-        public static bool TurnsDownChatClaim(bool permanent, string userName, ClaimData claim, bool tamed)
+        public static bool TurnsDownChatClaim(bool permanent, string userId, string userName, ClaimData claim, bool tamed)
         {
             if (permanent)
                 return false;
 
-            return tamed || (claim.IsClaimed && (claim.userName != userName || claim.permanent));
+            return tamed || (claim.IsClaimed && (!ViewerIdentity.Same(claim.userId, claim.userName, userId, userName) || claim.permanent));
         }
 
         /// <summary>The name saved on a claimed creature: the numbered name, or the viewer's until one is written. Pure.</summary>

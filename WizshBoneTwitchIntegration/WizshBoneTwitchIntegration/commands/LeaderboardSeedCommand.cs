@@ -4,8 +4,8 @@ using WizshBoneTwitchIntegration.Helpers;
 namespace WizshBoneTwitchIntegration.Commands
 {
     /// <summary>
-    /// Debug aid for the Leaderboards window: real redeems only count with a real Twitch
-    /// RedeemerId (WBTIUseRedeem / Redeems-tab test events have none and are skipped on purpose),
+    /// Debug aid for the Leaderboards window: redeems only count with a Twitch RedeemerId
+    /// (WBTIUseRedeem / Redeems-tab test events only count as the logged-in streamer),
     /// so this fills the current world's stats with fake viewers instead.
     /// </summary>
     internal class LeaderboardSeedCommand : ConsoleCommand

@@ -32,7 +32,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             { RedeemType.Root,     SpawnAbilityNormalizer.Root },
         };
 
-        public static void SpawnAbility(string type, SpawnAbilityData spawnAbilityData, CustomRewardEvent customRewardEvent, TwitchChat m_chat)
+        /// <param name="coroutineHost">Runs the spawn coroutine: a component that lives as long as the game session.</param>
+        public static void SpawnAbility(string type, SpawnAbilityData spawnAbilityData, CustomRewardEvent customRewardEvent, MonoBehaviour coroutineHost)
         {
             if (Normalizers.TryGetValue(type, out Action<SpawnAbilityData> normalize))
                 normalize(spawnAbilityData);
@@ -154,7 +155,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 Player.m_localPlayer.Message(MessageHud.MessageType.Center, MessageHelper.ParseVariables("{{user}}", customRewardEvent.RedeemerName, spawnAbilityData.announceMessage), 3000);
 
             CreatureData creatureData = new CreatureData();
-            m_chat.StartCoroutine(spawnAbility.Spawn2(toSpawn, customRewardEvent, spawnAbilityData, creatureData));
+            coroutineHost.StartCoroutine(spawnAbility.Spawn2(toSpawn, customRewardEvent, spawnAbilityData, creatureData));
         }
     }
 }

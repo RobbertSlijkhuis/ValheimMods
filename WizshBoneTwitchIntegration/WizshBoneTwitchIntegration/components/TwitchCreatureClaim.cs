@@ -30,6 +30,11 @@ namespace WizshBoneTwitchIntegration.Components
         // Expiry sent its release request for this claim; it is never sent again (see CheckExpiry).
         private bool m_expiryRequested;
 
+        // The viewer ID and display name ("id|name") a Viewer request was last sent for (see RequestViewerUpdate): sent
+        // once per new name, the server's queue doesn't lose it.
+        private string m_viewerRequested;
+
+        public string ClaimedUserId => m_assignment?.userId;
         public string ClaimedUserName => m_assignment?.userName;
 
         // The name the creature had before it was linked to a viewer: Character.m_name, or the Piece name of a
@@ -67,7 +72,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
 
             m_isSpawn = true;
-            m_assignment = new TwitchCreatureAssignment(customRewardEvent.RedeemerName, gameObject, ProfileSettingsHelper.Current.chattingClaimDuration);
+            m_assignment = new TwitchCreatureAssignment(customRewardEvent.RedeemerId, customRewardEvent.RedeemerName, gameObject, ProfileSettingsHelper.Current.chattingClaimDuration);
             m_originalName = m_character?.m_name;
 
             m_chatting.AddCreatureAssignment(m_assignment);
@@ -77,7 +82,8 @@ namespace WizshBoneTwitchIntegration.Components
 
         // A creature from a redeem, set up again from what its ZDO holds (TwitchCreaturePersistentData), or a creature
         // summoned by one (SpawnAbilityExtension). A genuine spawn whose saved settings can't be read has no creatureData.
-        public void ReInit(string userName, CreatureData creatureData = null)
+        // userId: the redeemer's Twitch ID, "" for a redeem without one (a test redeem while logged out): matched by name.
+        public void ReInit(string userId, string userName, CreatureData creatureData = null)
         {
             if (userName == null)
             {
@@ -91,7 +97,7 @@ namespace WizshBoneTwitchIntegration.Components
                 m_chatting.onNewMessage.RemoveListener(CheckChatForMessage);
 
             m_isSpawn = true;
-            m_assignment = new TwitchCreatureAssignment(userName, gameObject, ProfileSettingsHelper.Current.chattingClaimDuration);
+            m_assignment = new TwitchCreatureAssignment(userId, userName, gameObject, ProfileSettingsHelper.Current.chattingClaimDuration);
 
             // Null-safe: some set-up paths (see TwitchCreaturePersistentData.Awake) have no Character component.
             if (m_originalName == null)
@@ -116,7 +122,7 @@ namespace WizshBoneTwitchIntegration.Components
             if (m_originalName == null)
                 m_originalName = GetOriginalName();
 
-            m_assignment = new TwitchCreatureAssignment(claim.userName, gameObject, DurationOf(claim));
+            m_assignment = new TwitchCreatureAssignment(claim.userId, claim.userName, gameObject, DurationOf(claim));
             m_expiryRequested = false;
             ApplyShownName(claim);
 
@@ -130,7 +136,7 @@ namespace WizshBoneTwitchIntegration.Components
         {
             TwitchCreatureAssignment previousAssignment = m_assignment;
 
-            m_assignment = new TwitchCreatureAssignment(claim.userName, gameObject, DurationOf(claim));
+            m_assignment = new TwitchCreatureAssignment(claim.userId, claim.userName, gameObject, DurationOf(claim));
             m_expiryRequested = false;
             ApplyShownName(claim);
 
@@ -143,12 +149,22 @@ namespace WizshBoneTwitchIntegration.Components
         }
 
         /// <summary>
-        /// The same viewer's claim changed: the shown name, the streamer, or the permanence (e.g. another player renamed it
-        /// with "claim:" to the same name). Keeps the assignment, so its place in the "[n]" numbering stays.
+        /// The same viewer's claim changed: their ID or name (a new display name, or a claim saved before claims had IDs
+        /// getting its ID), the shown name, the streamer, or the permanence (e.g. another player renamed it with "claim:"
+        /// to the same viewer). Keeps the assignment, so its place in the "[n]" numbering stays.
         /// </summary>
         public void UpdateClaim(ClaimData claim)
         {
             ApplyShownName(claim);
+
+            if (m_assignment != null && (m_assignment.userId != claim.userId || m_assignment.userName != claim.userName))
+            {
+                m_assignment.userId = claim.userId;
+                m_assignment.userName = claim.userName;
+
+                // The numbered names carry the viewer's name: the streamer that numbers them sends them again.
+                m_chatting.RefreshIndexDisplayForOwner(m_assignment);
+            }
 
             int duration = DurationOf(claim);
 
@@ -305,7 +321,14 @@ namespace WizshBoneTwitchIntegration.Components
 
             ClaimData claim = ReadClaim();
 
-            return claim.userName == m_assignment.userName && (claim.channelId == "" || claim.channelId == channel);
+            return IsAssignedViewer(claim) && (claim.channelId == "" || claim.channelId == channel);
+        }
+
+        // Whether the claim in the ZDO is this assignment's viewer (ViewerIdentity).
+        private bool IsAssignedViewer(ClaimData claim)
+        {
+            return claim.IsClaimed && m_assignment != null
+                && ViewerIdentity.Same(claim.userId, claim.userName, m_assignment.userId, m_assignment.userName);
         }
 
         // Character.m_name for creatures; the Piece name for a non-creature claim (e.g. a Rocky) so
@@ -429,15 +452,17 @@ namespace WizshBoneTwitchIntegration.Components
             if (message == null || m_assignment == null)
                 return;
 
-            if (m_assignment.userName.ToLower() != message.userName)
+            if (!m_assignment.Matches(message))
                 return;
 
             // Chatting again keeps a timed claim alive - CheckExpiry is what actually decides
             // whether too much time has passed since this was last refreshed.
             m_lastMessageTime = DateTime.Now;
 
-            // "!unclaim" itself is intercepted centrally in TwitchChat.cs (calls
-            // TwitchChatting.UnclaimForUser directly) before ever reaching this per-creature
+            RequestViewerUpdate(message);
+
+            // "!unclaim" itself is intercepted centrally in ChatCommandHelper (calls
+            // TwitchChatting.UnclaimForChatter directly) before ever reaching this per-creature
             // broadcast - resolving it here independently per claim caused a releasing claim to
             // shift another still-pending claim's live index into matching within the same broadcast.
 
@@ -482,6 +507,37 @@ namespace WizshBoneTwitchIntegration.Components
                 ShowBubbleText(message.message);
         }
 
+        // A manual claim this streamer numbers, whose viewer chats under another display name than the claim has, or that
+        // has no ID yet (MIGRATION(1.0.3): a claim saved before claims had IDs, matched by name until now): asks the owner
+        // to save the viewer's ID and current display name, with the numbered name for it. Only the streamer that numbers
+        // the claim sends it (the numbered name is theirs), once per new name.
+        private void RequestViewerUpdate(TwitchChatMessage message)
+        {
+            if (m_isSpawn || string.IsNullOrEmpty(message.userId) || m_netView == null || !m_netView.IsValid())
+                return;
+
+            string channel = m_chatting.ClaimChannel;
+
+            if (!IsNumberedBy(channel))
+                return;
+
+            string displayName = message.displayName != "" ? message.displayName : message.userName;
+            ClaimData claim = ReadClaim();
+
+            if (claim.userId == message.userId && claim.userName == displayName)
+                return;
+
+            string requested = message.userId + "|" + displayName;
+
+            if (m_viewerRequested == requested)
+                return;
+
+            m_viewerRequested = requested;
+
+            ClaimRequestHelper.RequestViewer(m_netView.GetZDO(), claim.userId, claim.userName, message.userId, displayName, channel,
+                m_chatting.NumberedNameFor(m_assignment, displayName));
+        }
+
         // Chat-driven bubbles only exist on the client that receives viewer chat - tell the others so
         // they show it too (see ChatBubbleSyncHelper). Scripted talk is not broadcast, every client
         // runs that itself.
@@ -501,20 +557,20 @@ namespace WizshBoneTwitchIntegration.Components
             ShowBubbleText(text);
         }
 
-        // Called by TwitchChatting.UnclaimForUser once it has already decided this claim should be
+        // Called by TwitchChatting.UnclaimFor once it has already decided this claim should be
         // released - no matching happens here, the decision was made centrally against a stable
-        // snapshot (see UnclaimForUser for why that matters). Only asks: the claim goes once the ZDO shows the release.
+        // snapshot (see UnclaimFor for why that matters). Only asks: the claim goes once the ZDO shows the release.
         public void RequestRelease()
         {
             // A creature from a redeem stays its redeemer's claim until it dies or is removed.
             if (m_isSpawn || m_assignment == null)
                 return;
 
-            ClaimHelper.RequestRelease(gameObject, m_assignment.userName);
+            ClaimHelper.RequestRelease(gameObject, m_assignment.userId, m_assignment.userName);
         }
 
         // Name-matching half of "!unclaim <name>" targeting - the index half lives entirely in
-        // TwitchChatting.UnclaimForUser now (it needs every sibling's position at once, not just
+        // TwitchChatting.UnclaimFor now (it needs every sibling's position at once, not just
         // this one claim's own state). Matches the localized species name rather than the raw
         // prefab id (avoids "FallenValkyrie"-style confusion); spawned creatures also accept their
         // current display name, since a redeem can rename them to something like "Fluffy" that
@@ -555,7 +611,7 @@ namespace WizshBoneTwitchIntegration.Components
                 return;
 
             m_expiryRequested = true;
-            ClaimHelper.RequestRelease(gameObject, m_assignment.userName);
+            ClaimHelper.RequestRelease(gameObject, m_assignment.userId, m_assignment.userName);
         }
 
         // Asks for this claim's owner+index disambiguation suffix, e.g. "Alice [2]" - called by
@@ -576,7 +632,7 @@ namespace WizshBoneTwitchIntegration.Components
             ClaimData claim = ReadClaim();
 
             // Not this viewer's any more in the ZDO (Apply follows within a second): nothing to number.
-            if (claim.userName != m_assignment.userName)
+            if (!IsAssignedViewer(claim))
                 return;
 
             // Claimed by another streamer: that client numbers it. An unstamped claim ("claim:" rename) is adopted
@@ -584,11 +640,11 @@ namespace WizshBoneTwitchIntegration.Components
             if (claim.channelId != "" && claim.channelId != channel)
                 return;
 
-            string displayName = index.HasValue ? $"{m_assignment.userName} [{index}]" : m_assignment.userName;
+            string displayName = TwitchChatting.NumberedName(m_assignment.userName, index);
 
             // Always sent, also when the ZDO shows this name already: a request for another number can still be on its
             // way, and would otherwise win. An unchanged name changes nothing in the ZDO (decided 2026-12-12).
-            ClaimRequestHelper.RequestDisplay(m_netView.GetZDO(), m_assignment.userName, channel, displayName);
+            ClaimRequestHelper.RequestDisplay(m_netView.GetZDO(), m_assignment.userId, m_assignment.userName, channel, displayName);
         }
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.TwitchApi.Models;
+using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Helpers
 {
@@ -17,23 +18,27 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         /// <summary>
         /// The event carries the redeem's id, which HandleRedeem finds the redeem by, and its Twitch-facing (prefixed)
-        /// title, which what the redeem spawns looks the redeem up by again later.
+        /// title, which what the redeem spawns looks the redeem up by again later. It comes from the streamer logged in to
+        /// Twitch (their ID and display name), so it counts and credits like their own redeems, at 0 points: nothing was
+        /// paid. Logged out it comes from "WizshBone", without an ID (not counted, no credit).
         /// </summary>
-        public static CustomRewardEvent Create(RedeemData redeem, long cost)
+        public static CustomRewardEvent Create(RedeemData redeem)
         {
+            TwitchUserInfo streamer = TwitchAuth.GetLoggedInUser();
+
             return new CustomRewardEvent
             {
                 RedemptionId      = Guid.Empty.ToString(),
                 BroadcasterId     = "",
-                RedeemerId        = "",
+                RedeemerId        = streamer?.channelId ?? "",
                 BroadcasterName   = "",
-                RedeemerName      = "WizshBone",
+                RedeemerName      = streamer?.displayName ?? "WizshBone",
                 UserInput         = "",
                 Status            = CustomRewardRedemptionState.Unfulfilled,
                 CustomRewardId    = "",
                 CustomRewardTitle = RedeemManager.GetFullTitle(redeem),
                 RedeemId          = redeem.id,
-                CustomRewardCost  = cost,
+                CustomRewardCost  = 0,
                 CustomRewardPrompt = "",
                 RedeemedAt        = DateTime.Now.ToShortDateString()
             };

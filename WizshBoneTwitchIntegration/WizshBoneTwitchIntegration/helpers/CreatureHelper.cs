@@ -259,7 +259,8 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (redeem.userInput)
                 {
                     toSpawn = creature.DeepClone<CreatureData>();
-                    toSpawn.talkMessage = chat.GetLastMessageOfUser(customRewardEvent.RedeemerName)?.message;
+                    // By the viewer's ID: RedeemerName is the display name, which can differ from the login name in chat.
+                    toSpawn.talkMessage = chat.GetLastMessageOfUser(customRewardEvent.RedeemerId, customRewardEvent.RedeemerName)?.message;
                 }
 
                 if (toSpawn.amount > 0)

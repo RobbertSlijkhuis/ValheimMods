@@ -96,7 +96,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                     // ReInit before SetData: it stores the species name, which SetData replaces with the redeemer's
                     // (see CreatureHelper.SpawnCreature).
                     TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
-                    creatureClaim.ReInit(customRewardEvent.RedeemerName, creatureData);
+                    creatureClaim.ReInit(customRewardEvent.RedeemerId, customRewardEvent.RedeemerName, creatureData);
 
                     TwitchCreaturePersistentData creaturePersistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
                     creaturePersistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, false, redeemId: customRewardEvent.RedeemId);
@@ -205,8 +205,10 @@ namespace WizshBoneTwitchIntegration.Extensions
                 if (!hasParentData)
                     return;
 
+                // The child credits its summoner's redeemer. Copied first: ApplyInheritedScaling sets up the chat
+                // matching (TwitchCreatureClaim.ReInit), which reads the redeemer's ID from the ZDO.
+                RedeemerTagHelper.Copy(owner.gameObject, gameObject);
                 CreatureHelper.ApplyInheritedScaling(gameObject, prefab, parentCreatureData, redeemerName, redeemTitle, redeemId, ignoreWard, spawner);
-                RedeemerTagHelper.Copy(owner.gameObject, gameObject); // the child credits its summoner's redeemer
             };
 
             return SpawnLoop(spawnAbility, toSpawn, selectPrefab, null, onInstantiated, randomRotation: true, createSpawnEffect: true, batchSize: 1, checkSafeZone: false);

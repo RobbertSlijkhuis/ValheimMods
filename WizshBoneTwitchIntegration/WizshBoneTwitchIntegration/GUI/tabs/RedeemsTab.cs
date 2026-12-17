@@ -790,11 +790,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
 
-            CustomRewardEvent rewardEvent = TestRedeemEventHelper.Create(redeem, redeem.points);
+            CustomRewardEvent rewardEvent = TestRedeemEventHelper.Create(redeem);
 
             FakeRedeemerCommand.Apply(rewardEvent); // debug: only does anything after WBTIFakeRedeemer
 
-            WizshBoneTwitchIntegration.useRedeemCommand = true;
             customRewards.HandleRedeem(rewardEvent);
         }
 

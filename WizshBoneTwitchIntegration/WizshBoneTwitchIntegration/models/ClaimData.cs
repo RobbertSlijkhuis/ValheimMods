@@ -8,6 +8,7 @@ namespace WizshBoneTwitchIntegration.Models
     /// </summary>
     internal class ClaimData
     {
+        private static readonly int s_userIdHash      = "WBTI_Claim_UserId".GetStableHashCode();
         private static readonly int s_userNameHash    = "WBTI_Claim_UserName".GetStableHashCode();
         private static readonly int s_displayNameHash = "WBTI_Claim_DisplayName".GetStableHashCode();
         private static readonly int s_channelIdHash   = "WBTI_Claim_ChannelId".GetStableHashCode();
@@ -28,7 +29,17 @@ namespace WizshBoneTwitchIntegration.Models
         // ward off, and no summoned prefab. These are the parts after the name.
         private const int OldClaimParts = 5;
 
-        /// <summary>The viewer the creature belongs to. Empty means not claimed.</summary>
+        /// <summary>
+        /// The Twitch ID of the viewer the creature belongs to, what a claim is matched by (ViewerIdentity). Empty for a
+        /// claim saved before claims had IDs: it is matched by name until the viewer chats and the managing streamer's game
+        /// has the ID stamped on it (MIGRATION(1.0.3), TwitchCreatureClaim.CheckChatForMessage).
+        /// </summary>
+        public string userId = "";
+
+        /// <summary>
+        /// The viewer's name: their display name, kept up to date when they chat under a new one (the login for a claim
+        /// saved before claims had IDs, until stamped). Empty means not claimed.
+        /// </summary>
         public string userName = "";
 
         /// <summary>The name shown, with the "[n]" suffix. Written by the managing streamer's game only.</summary>
@@ -50,7 +61,7 @@ namespace WizshBoneTwitchIntegration.Models
 
         public bool SameAs(ClaimData other)
         {
-            return other != null && userName == other.userName && displayName == other.displayName
+            return other != null && userId == other.userId && userName == other.userName && displayName == other.displayName
                 && channelId == other.channelId && permanent == other.permanent && ViewerColors.Same(colors, other.colors);
         }
 
@@ -63,6 +74,7 @@ namespace WizshBoneTwitchIntegration.Models
             {
                 return new ClaimData
                 {
+                    userId = zdo.GetString(s_userIdHash, ""),
                     userName = userName,
                     displayName = zdo.GetString(s_displayNameHash, ""),
                     channelId = zdo.GetString(s_channelIdHash, ""),
@@ -86,6 +98,7 @@ namespace WizshBoneTwitchIntegration.Models
         {
             bool emptyOldText = ReadOld(zdo) != null; // MIGRATION(1.0.3): 1.0.2 claims (also the emptyOldText lines below).
 
+            zdo.Set(s_userIdHash, userId);
             zdo.Set(s_userNameHash, userName);
             zdo.Set(s_displayNameHash, displayName);
             zdo.Set(s_channelIdHash, channelId);

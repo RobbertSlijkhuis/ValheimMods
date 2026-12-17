@@ -4,7 +4,7 @@ BepInEx plugin for Valheim that integrates Twitch channel point redemptions and 
 
 ## How redemptions work
 
-1. `components/TwitchCustomRewards.cs` receives a channel point redemption event from Twitch's EventSub (`TwitchApi/TwitchEventSubClient.cs`).
+1. `components/TwitchCustomRewards.cs` receives a channel point redemption event from Twitch's EventSub (`TwitchApi/TwitchEventSubClient.cs`). The EventSub client belongs to `TwitchAuth` (started and stopped with the login) and also carries chat, which `components/TwitchChat.cs` reads; chat is sent through Helix. There is no IRC.
 2. It looks up the redeem type and delegates to a helper in `helpers/`.
 3. Helpers apply the in-game effect (spawn creature, modify terrain, deal damage, etc.).
 4. Adding a new redeem type touches several files, and some types need more than others. Trace an existing type of the same kind (search for `RedeemType.<Name>`) to find them all. Example: `Weather` (a type with its own data) needs a constant in `types/RedeemType.cs`, a data field and its entries in `models/data/RedeemData.cs`, a branch in `TwitchCustomRewards.HandleRedeem`, `helpers/WeatherHelper.cs`, a form registered in `RedeemWizard` and an entry in `RedeemEffectCatalog`. A SpawnAbility sub-type like `Smite` reuses `spawnAbilityData` and needs no new `HandleRedeem` branch.

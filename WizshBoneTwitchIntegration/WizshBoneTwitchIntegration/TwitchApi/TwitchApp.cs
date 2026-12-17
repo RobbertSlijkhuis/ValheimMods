@@ -9,9 +9,9 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         public const string ClientId = "8i260qk16tmvumfssr2h4klu99frjb";
 
         /// <summary>
-        /// Rewards and their redemptions, plus reading and writing chat (IRC). Nothing else is asked for: no bits, no
-        /// subscriptions.
+        /// Rewards and their redemptions, plus reading chat (EventSub channel.chat.message) and sending it (Helix Send
+        /// Chat Message). Nothing else is asked for: no bits, no subscriptions.
         /// </summary>
-        public const string LoginScopes = "channel:manage:redemptions chat:read chat:edit channel:bot";
+        public const string LoginScopes = "channel:manage:redemptions user:read:chat user:write:chat channel:bot";
     }
 }

@@ -68,9 +68,8 @@ namespace WizshBoneTwitchIntegration.Commands
                     return;
                 }
 
-                CustomRewardEvent currentRewardEvent = TestRedeemEventHelper.Create(redeem, 100);
+                CustomRewardEvent currentRewardEvent = TestRedeemEventHelper.Create(redeem);
                 FakeRedeemerCommand.Apply(currentRewardEvent); // debug: only does anything after WBTIFakeRedeemer
-                WizshBoneTwitchIntegration.useRedeemCommand = true;
 
                 customRewards.HandleRedeem(currentRewardEvent);
             }

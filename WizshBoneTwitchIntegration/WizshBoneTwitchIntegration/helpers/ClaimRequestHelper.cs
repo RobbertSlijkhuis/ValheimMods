@@ -59,6 +59,12 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             // Releases the viewer's claim. Only while the creature is still that viewer's.
             Release = 2,
+
+            // The same viewer's new Twitch ID and display name, with the numbered name that goes with it: a viewer who
+            // chats under a new display name, or a claim saved before claims had IDs getting its ID (MIGRATION(1.0.3)).
+            // Only while the claim is still the viewer the sender saw (MatchUserId, MatchUserName), and with the same
+            // streamer rule as Display.
+            Viewer = 3,
         }
 
         // The owner's reply.
@@ -73,12 +79,20 @@ namespace WizshBoneTwitchIntegration.Helpers
         {
             public ZDOID Id;
             public Kind Kind;
+
+            // The viewer: who to claim for, whose claim to number or release, or (Viewer) the new ID and display name.
+            public string UserId = "";
             public string UserName = "";
+
             public string ChannelId = "";
             public bool Permanent;
 
-            // Display only: the numbered name.
+            // Display and Viewer: the numbered name.
             public string DisplayName;
+
+            // Viewer only: the claim's viewer as the sender saw it.
+            public string MatchUserId = "";
+            public string MatchUserName = "";
 
             // Who asked, saved with the Tameable name the owner writes (as vanilla Tameable.SetText).
             public string Author = "";
@@ -148,32 +162,45 @@ namespace WizshBoneTwitchIntegration.Helpers
             s_queues.Clear();
         }
 
-        /// <summary>Gives the creature to <paramref name="userName"/>, with the colors the claiming game has for that viewer.</summary>
-        public static void RequestClaim(ZDO zdo, string userName, string channelId, bool permanent, ViewerColors colors)
+        /// <summary>Gives the creature to the viewer, with the colors the claiming game has for that viewer.</summary>
+        public static void RequestClaim(ZDO zdo, string userId, string userName, string channelId, bool permanent, ViewerColors colors)
         {
             Send(new Request
             {
-                Id = zdo.m_uid, Kind = Kind.Claim, UserName = userName, ChannelId = channelId, Permanent = permanent,
-                Author = LocalAuthor(), Colors = colors,
+                Id = zdo.m_uid, Kind = Kind.Claim, UserId = userId ?? "", UserName = userName, ChannelId = channelId,
+                Permanent = permanent, Author = LocalAuthor(), Colors = colors,
             });
         }
 
         /// <summary>The numbered name of a claim, and the streamer who numbers it (an adoption when it was unstamped).</summary>
-        public static void RequestDisplay(ZDO zdo, string userName, string channelId, string displayName)
+        public static void RequestDisplay(ZDO zdo, string userId, string userName, string channelId, string displayName)
         {
             Send(new Request
             {
-                Id = zdo.m_uid, Kind = Kind.Display, UserName = userName, ChannelId = channelId, DisplayName = displayName,
-                Author = LocalAuthor(),
+                Id = zdo.m_uid, Kind = Kind.Display, UserId = userId ?? "", UserName = userName, ChannelId = channelId,
+                DisplayName = displayName, Author = LocalAuthor(),
             });
         }
 
         /// <summary>Releases the viewer's claim; the owner puts the creature's earlier name back.</summary>
-        public static void RequestRelease(ZDO zdo, string userName)
+        public static void RequestRelease(ZDO zdo, string userId, string userName)
         {
             Send(new Request
             {
-                Id = zdo.m_uid, Kind = Kind.Release, UserName = userName, Author = LocalAuthor(),
+                Id = zdo.m_uid, Kind = Kind.Release, UserId = userId ?? "", UserName = userName, Author = LocalAuthor(),
+            });
+        }
+
+        /// <summary>
+        /// The claim's viewer (as this game sees it: <paramref name="matchUserId"/>, <paramref name="matchUserName"/>) gets
+        /// their Twitch ID and current display name, with the numbered name for it, from the streamer who numbers it.
+        /// </summary>
+        public static void RequestViewer(ZDO zdo, string matchUserId, string matchUserName, string userId, string userName, string channelId, string displayName)
+        {
+            Send(new Request
+            {
+                Id = zdo.m_uid, Kind = Kind.Viewer, MatchUserId = matchUserId ?? "", MatchUserName = matchUserName ?? "",
+                UserId = userId ?? "", UserName = userName, ChannelId = channelId, DisplayName = displayName, Author = LocalAuthor(),
             });
         }
 
@@ -411,7 +438,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             ZDO zdo = ZDOMan.instance.GetZDO(id);
             string owner = zdo != null ? zdo.GetOwner().ToString() : "unknown ZDO";
 
-            Jotunn.Logger.LogWarning($"[WBTI] Claim request {entry.Request.Kind} for '{entry.Request.UserName}' on creature {id} has waited {Time.time - entry.FirstSince:0} s first in its queue (state {entry.State}, target {entry.Target}, owner {owner}, {queue.Count} in its queue).");
+            Jotunn.Logger.LogWarning($"[WBTI] Claim request {entry.Request.Kind} for '{entry.Request.UserName}' ({entry.Request.UserId}) on creature {id} has waited {Time.time - entry.FirstSince:0} s first in its queue (state {entry.State}, target {entry.Target}, owner {owner}, {queue.Count} in its queue).");
         }
 
         // ---- Owner ----
@@ -484,19 +511,27 @@ namespace WizshBoneTwitchIntegration.Helpers
                     if (ClaimHelper.IsRedeemCreature(zdo) || TurnsDownChatClaim(request, claim, ClaimHelper.CanSaveName(zdo, out _, out _)))
                         return true;
 
-                    return SameViewer(claim.userName, request.UserName) && claim.channelId == request.ChannelId && claim.permanent == request.Permanent
+                    return claim.userId == request.UserId && claim.userName == request.UserName && claim.channelId == request.ChannelId
+                        && claim.permanent == request.Permanent
                         && (request.Colors == null || ViewerColors.Same(claim.colors, request.Colors))
                         && IsNameDone(zdo, ClaimHelper.ClaimedTamedName(claim));
 
                 case Kind.Display:
-                    if (claim.userName != request.UserName || (claim.channelId != "" && claim.channelId != request.ChannelId))
+                    if (!IsRequestViewer(claim, request) || !MayNumber(claim, request))
                         return true;
 
                     return claim.channelId == request.ChannelId && claim.displayName == request.DisplayName
                         && IsNameDone(zdo, ClaimHelper.ClaimedTamedName(claim));
 
+                case Kind.Viewer:
+                    if (claim.userId == request.UserId && claim.userName == request.UserName && claim.channelId == request.ChannelId
+                        && claim.displayName == request.DisplayName && IsNameDone(zdo, ClaimHelper.ClaimedTamedName(claim)))
+                        return true;
+
+                    return TurnsDownViewer(claim, request);
+
                 default:
-                    return claim.userName != request.UserName;
+                    return !IsRequestViewer(claim, request);
             }
         }
 
@@ -524,12 +559,14 @@ namespace WizshBoneTwitchIntegration.Helpers
                     if (!claim.IsClaimed)
                         ClaimData.WritePreviousTamedName(zdo, zdo.GetString(ZDOVars.s_tamedName, ""));
 
-                    // A new claimant starts without a shown name; the same claimant keeps its name. Case-insensitive, like
-                    // every viewer name: chat names are lowercase, a "claim:" name keeps its case. The same viewer keeps the
-                    // name as the claim has it.
-                    if (!SameViewer(claim.userName, request.UserName))
-                        claim = new ClaimData { userName = request.UserName, colors = new ViewerColors() };
+                    // A new claimant starts without a shown name; the same viewer keeps its numbered name (the streamer
+                    // that numbers it sends a new one for a changed name, TwitchCreatureClaim.UpdateClaim) and gets the
+                    // request's ID and display name: a claim saved before claims had IDs gets its ID this way too.
+                    if (!IsRequestViewer(claim, request))
+                        claim = new ClaimData { colors = new ViewerColors() };
 
+                    claim.userId = request.UserId;
+                    claim.userName = request.UserName;
                     claim.channelId = request.ChannelId;
                     claim.permanent = request.Permanent;
 
@@ -546,7 +583,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                     break;
 
                 case Kind.Display:
-                    if (claim.userName != request.UserName || (claim.channelId != "" && claim.channelId != request.ChannelId))
+                    if (!IsRequestViewer(claim, request) || !MayNumber(claim, request))
                         return false;
 
                     claim.channelId = request.ChannelId;
@@ -558,8 +595,23 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                     break;
 
+                case Kind.Viewer:
+                    if (TurnsDownViewer(claim, request))
+                        return false;
+
+                    claim.userId = request.UserId;
+                    claim.userName = request.UserName;
+                    claim.channelId = request.ChannelId;
+                    claim.displayName = request.DisplayName ?? claim.displayName;
+                    claim.Write(zdo);
+
+                    if (canSaveName)
+                        SaveName(zdo, ClaimHelper.ClaimedTamedName(claim), request.Author);
+
+                    break;
+
                 default:
-                    if (claim.userName != request.UserName)
+                    if (!IsRequestViewer(claim, request))
                         return false;
 
                     string previousTamedName = ClaimData.ReadPreviousTamedName(zdo);
@@ -576,16 +628,30 @@ namespace WizshBoneTwitchIntegration.Helpers
             return true;
         }
 
-        // Two Twitch names are the same viewer regardless of case.
-        private static bool SameViewer(string a, string b)
+        // Whether the claim is the request's viewer (ViewerIdentity: by ID, by name only where one has none).
+        private static bool IsRequestViewer(ClaimData claim, Request request)
         {
-            return string.Equals(a, b, System.StringComparison.OrdinalIgnoreCase);
+            return claim.IsClaimed && ViewerIdentity.Same(claim.userId, claim.userName, request.UserId, request.UserName);
+        }
+
+        // Display and Viewer: only for a claim nobody numbers yet (an adoption) or already numbered by this streamer.
+        private static bool MayNumber(ClaimData claim, Request request)
+        {
+            return claim.channelId == "" || claim.channelId == request.ChannelId;
+        }
+
+        // Viewer: turned down when the claim isn't the viewer the sender saw any more, or when another streamer numbers it.
+        private static bool TurnsDownViewer(ClaimData claim, Request request)
+        {
+            return !claim.IsClaimed
+                || !ViewerIdentity.Same(claim.userId, claim.userName, request.MatchUserId, request.MatchUserName)
+                || !MayNumber(claim, request);
         }
 
         // See ClaimHelper.TurnsDownChatClaim. tamed is the ZDO's (ClaimHelper.CanSaveName), so also one tamed a moment ago counts.
         private static bool TurnsDownChatClaim(Request request, ClaimData claim, bool tamed)
         {
-            return ClaimHelper.TurnsDownChatClaim(request.Permanent, request.UserName, claim, tamed);
+            return ClaimHelper.TurnsDownChatClaim(request.Permanent, request.UserId, request.UserName, claim, tamed);
         }
 
         // The same as Tameable.RPC_SetName.
@@ -598,7 +664,10 @@ namespace WizshBoneTwitchIntegration.Helpers
         private static void Write(ZPackage pkg, Request request)
         {
             pkg.Write((int)request.Kind);
+            pkg.Write(request.UserId ?? "");
             pkg.Write(request.UserName ?? "");
+            pkg.Write(request.MatchUserId ?? "");
+            pkg.Write(request.MatchUserName ?? "");
             pkg.Write(request.ChannelId ?? "");
             pkg.Write(request.Permanent);
             pkg.Write(request.DisplayName != null);
@@ -614,7 +683,10 @@ namespace WizshBoneTwitchIntegration.Helpers
             Request request = new Request
             {
                 Kind = (Kind)pkg.ReadInt(),
+                UserId = pkg.ReadString(),
                 UserName = pkg.ReadString(),
+                MatchUserId = pkg.ReadString(),
+                MatchUserName = pkg.ReadString(),
                 ChannelId = pkg.ReadString(),
                 Permanent = pkg.ReadBool(),
             };
@@ -633,8 +705,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             return request;
         }
 
-        // As vanilla Tameable.SetText: who typed the name.
-        private static string LocalAuthor()
+        /// <summary>As vanilla Tameable.SetText: who typed the name.</summary>
+        public static string LocalAuthor()
         {
             return PlatformManager.DistributionPlatform.LocalUser.IsSignedIn
                 ? PlatformManager.DistributionPlatform.LocalUser.PlatformUserID.ToString()

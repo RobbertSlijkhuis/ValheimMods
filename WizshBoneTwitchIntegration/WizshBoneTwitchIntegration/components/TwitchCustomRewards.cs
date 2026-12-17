@@ -20,11 +20,11 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
     {
         private TwitchAuth m_auth;
         private TwitchChat m_chat;
-        private readonly TwitchEventSubClient m_eventSub = new TwitchEventSubClient();
+        // TwitchAuth's EventSub connection, set in Start (TwitchAuth is added after this component).
+        private TwitchEventSubClient m_eventSub;
         public List<string> m_bannedUsers = new List<string>();
         public bool m_playerIsInSafeZone = false;
         public bool m_enabled = false;
-        public string m_alias;
 
         // Twitch's queue for our rewards, plus what was completed or refunded this login. Cleared when the login ends.
         public readonly RedeemHistory m_redeemHistory = new RedeemHistory();
@@ -101,8 +101,6 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 m_chat = gameObject.GetComponent<TwitchChat>();
                 m_bannedUsers = ExtraConfigHelper.ReadBannedUsersFromFile();
                 RedeemHelper.ReadRedeems();
-                m_eventSub.Resubscribed += OnEventSubResubscribed;
-                m_eventSub.Stopped += OnEventSubStopped;
             }
             catch (Exception e)
             {
@@ -110,47 +108,54 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
         }
 
-        // Game.FixedUpdate calls Game.Logout() directly on a lost connection, which skips the
-        // Menu.OnLogoutYes patch (and with it every logout path that stops the redemption connection), while the
-        // connection's socket would otherwise stay open.
+        // Start, not Awake: LoginPatchesWBTI adds TwitchAuth after this component.
+        public void Start()
+        {
+            try
+            {
+                m_auth = gameObject.GetComponent<TwitchAuth>();
+                m_eventSub = m_auth.EventSub;
+                m_eventSub.Resubscribed += OnEventSubResubscribed;
+                m_eventSub.Stopped += OnEventSubStopped;
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchCustomRewards.Start failed: " + e);
+            }
+        }
+
         public void OnDestroy()
         {
             // No more syncs for a component that is gone; a clear that was asked for still runs.
             m_syncRequested = false;
             m_passCancel?.Cancel();
 
-            m_eventSub.Resubscribed -= OnEventSubResubscribed;
-            m_eventSub.Stopped -= OnEventSubStopped;
-            UnSubscribeFromRedeemEvents();
-        }
-
-        public void SubscribeToRedeemEvents()
-        {
-            m_auth = gameObject.GetComponent<TwitchAuth>();
-
-            if (m_eventSub.IsRunning || !m_auth.m_loggedIn)
-                return;
-
-            string channelId = m_auth.m_userInfo?.channelId;
-
-            if (string.IsNullOrEmpty(channelId))
+            // TwitchAuth stops the connection itself when it is destroyed.
+            if (m_eventSub != null)
             {
-                Jotunn.Logger.LogWarning("[WBTI] Redemptions are not received: the Twitch channel id is not known yet.");
-                return;
+                m_eventSub.Resubscribed -= OnEventSubResubscribed;
+                m_eventSub.Stopped -= OnEventSubStopped;
             }
 
-            m_eventSub.Start(channelId);
+            OnLoginEnded();
+        }
+
+        /// <summary>Called by TwitchAuth when a login completes, after it started the EventSub connection.</summary>
+        public void OnLoginStarted()
+        {
+            m_auth = gameObject.GetComponent<TwitchAuth>();
 
             // Rewards that stayed on Twitch from before (the login was ended by Twitch, not by a logout, so they were not
             // removed) may have redemptions waiting. A first login has no rewards linked yet: the sync reads them.
             _ = ReadQueueAsync(new List<string>(m_rewardIds.Values));
         }
 
-        /// <summary>Stops receiving redemptions. The login is over, so the history it built is dropped too.</summary>
-        public void UnSubscribeFromRedeemEvents()
+        /// <summary>
+        /// Called by TwitchAuth when redemptions stop for the login (after it stopped the EventSub connection). The login
+        /// is over, so the history it built is dropped too.
+        /// </summary>
+        public void OnLoginEnded()
         {
-            m_eventSub.Stop();
-
             m_redeemHistory.Clear();
             m_queueReadRewardIds.Clear();
             m_ownRewardIds.Clear();
@@ -275,10 +280,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         {
             try
             {
-                if (!m_eventSub.IsRunning || !m_auth.m_loggedIn)
+                // TwitchAuth pumps the connection; this only reads what it received.
+                if (m_eventSub == null || !m_eventSub.RedemptionsActive || !m_auth.m_loggedIn)
                     return;
-
-                m_eventSub.Update();
 
                 // Status changes are only bookkeeping, so they are all taken at once.
                 while (m_eventSub.TryDequeueStatusChange(out CustomRewardEvent statusChange))
@@ -322,8 +326,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 int generation = m_redeemHistory.Generation;
                 bool? ours = await TwitchRewardSync.IsOwnRewardAsync(m_auth?.m_userInfo?.channelId, redemption.CustomRewardId);
 
-                // The login ended while Twitch was asked.
-                if (generation != m_redeemHistory.Generation || !m_eventSub.IsRunning)
+                // The login ended, or Twitch stopped the redemptions, while Twitch was asked.
+                if (generation != m_redeemHistory.Generation || !m_eventSub.RedemptionsActive)
                     return;
 
                 if (ours == false)
@@ -389,12 +393,6 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 if (customRewardEvent.Status == CustomRewardRedemptionState.Fulfilled || customRewardEvent.Status == CustomRewardRedemptionState.Canceled)
                     return;
 
-                if (m_alias != null && (customRewardEvent.RedeemerName == m_auth?.m_userInfo?.displayName || WizshBoneTwitchIntegration.useRedeemCommand))
-                {
-                    customRewardEvent.RedeemerName = m_alias;
-                }
-
-
                 // A test redeem already carries the id of its redeem; a redemption from Twitch is matched through its reward.
                 RedeemData redeem = RedeemHelper.GetRedeemById(customRewardEvent.RedeemId) ?? FindRedeemFor(customRewardEvent);
                 if (redeem == null)
@@ -404,10 +402,6 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     // to decide, and doesn't count as unresolved.
                     customRewardEvent.IsUnknown = true;
                     Jotunn.Logger.LogWarning($"[WBTI] Redeem '{customRewardEvent.CustomRewardTitle}' is not in the active profile, leaving it unresolved in the history.");
-
-                    if (WizshBoneTwitchIntegration.useRedeemCommand)
-                        WizshBoneTwitchIntegration.useRedeemCommand = false;
-
                     return;
                 }
 
@@ -475,7 +469,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     if (redeem.spawnAbilityData == null)
                         throw new RedeemException("Could not find data for SpawnAbility", ExceptionType.Error);
 
-                    SpawnAbilityHelper.SpawnAbility(redeem.type, redeem.spawnAbilityData, customRewardEvent, m_chat);
+                    SpawnAbilityHelper.SpawnAbility(redeem.type, redeem.spawnAbilityData, customRewardEvent, this);
                 }
 
                 if (redeem.type == RedeemType.Detonate)
@@ -568,9 +562,6 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 // before that cancel/refund could happen.
                 if (redeem.type != RedeemType.SurpriseChest)
                     FinishRedeem(customRewardEvent, redeem);
-
-                if (WizshBoneTwitchIntegration.useRedeemCommand)
-                    WizshBoneTwitchIntegration.useRedeemCommand = false;
             }
             catch (RedeemException e)
             {
@@ -617,9 +608,6 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 Jotunn.Logger.LogError("Something went wrong while handling the redeem: " + e);
             else
                 Jotunn.Logger.LogWarning("Could not complete redeem: " + e.Message);
-
-            if (WizshBoneTwitchIntegration.useRedeemCommand)
-                WizshBoneTwitchIntegration.useRedeemCommand = false;
 
             if (Player.m_localPlayer != null)
                 Player.m_localPlayer.Message(MessageHud.MessageType.TopLeft, $"{customRewardEvent.CustomRewardTitle} canceled");
@@ -871,8 +859,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 {
                     List<CustomRewardEvent> waiting = await TwitchRedemptionClient.ListUnfulfilledAsync(broadcasterId, rewardId);
 
-                    // Logged out (and maybe in again) while the lookups were out: this belongs to a login that is over.
-                    if (!m_eventSub.IsRunning || m_eventSub.Session != session || m_redeemHistory.Generation != generation)
+                    // Logged out (and maybe in again) while the lookups were out: this belongs to a login that is over. Or
+                    // Twitch stopped the redemptions meanwhile: they are not received any more this login.
+                    if (!m_eventSub.RedemptionsActive || m_eventSub.Session != session || m_redeemHistory.Generation != generation)
                         return;
 
                     if (waiting == null)

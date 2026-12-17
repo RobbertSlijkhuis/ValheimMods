@@ -17,7 +17,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi.Models
 
         public string RedeemerId;
 
-        /// <summary>The viewer's display name. Settable: a test redeem can run under the alias.</summary>
+        /// <summary>The viewer's display name. Settable: WBTIFakeRedeemer gives a test redeem another viewer.</summary>
         public string RedeemerName;
 
         public string UserInput;

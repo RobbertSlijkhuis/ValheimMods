@@ -36,7 +36,6 @@ namespace WizshBoneTwitchIntegration
         public CustomSprites sprites = new CustomSprites();
         public CustomEffectLists effectLists = new CustomEffectLists();
         private ButtonConfig wizshBoneWindowButton;
-        public static bool useRedeemCommand = false;
         public static readonly string HumanoidGroupNoDamageStructure = "WBTI_HumanoidGroupNoDamageStructure";
         public static readonly string HumanoidGroupSpawnEnemy = "WBTI_HumanoidGroupSpawnEnemy";
         public static readonly string HumanoidGroupSpawnFriendly = "WBTI_HumanoidGroupSpawnFriendly";
@@ -428,7 +427,6 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new OpenConfigFolderCommand());
             CommandManager.Instance.AddConsoleCommand(new ReloadRedeemsCommand());
             CommandManager.Instance.AddConsoleCommand(new ReloadViewersCommand());
-            CommandManager.Instance.AddConsoleCommand(new SetAliasCommand());
             CommandManager.Instance.AddConsoleCommand(new TestCommand());
             CommandManager.Instance.AddConsoleCommand(new TestWeatherCommand());
             CommandManager.Instance.AddConsoleCommand(new UseRedeemCommand());

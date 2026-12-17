@@ -14,8 +14,22 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
     {
         private TwitchChat m_chat;
         public TwitchCustomRewards m_customRewards;
+
+        /// <summary>
+        /// The EventSub connection of the login: redemptions (read by <see cref="TwitchCustomRewards"/>) and chat (read
+        /// by <see cref="TwitchChat"/>). Started when the login completes and stopped when it ends; pumped here.
+        /// </summary>
+        public readonly TwitchEventSubClient EventSub = new TwitchEventSubClient();
         public TwitchUserInfo m_userInfo;
         public bool m_loggedIn = false;
+
+        /// <summary>The streamer logged in to Twitch on this game, or null when nobody is (or there is no game).</summary>
+        public static TwitchUserInfo GetLoggedInUser()
+        {
+            TwitchAuth auth = Game.instance != null ? Game.instance.gameObject.GetComponent<TwitchAuth>() : null;
+
+            return auth != null && auth.m_loggedIn ? auth.m_userInfo : null;
+        }
         private Coroutine m_trackRoutine;
         // We log out this long before the real expiry, so the redeems can still be removed from Twitch with a valid token.
         private const int LogoutBeforeExpiryMinutes = 5;
@@ -84,6 +98,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             m_loginGeneration++;
             GUIManager.OnCustomGUIAvailable -= OnGUIAvailable;
 
+            // Game.FixedUpdate calls Game.Logout() directly on a lost connection, which skips every logout path that
+            // stops the connection, while its socket would otherwise stay open.
+            EventSub.Stop();
+
             if (!m_loggedIn)
                 return;
 
@@ -116,6 +134,18 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             catch (Exception e)
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Could not revoke the Twitch login: {e.Message}");
+            }
+        }
+
+        public void Update()
+        {
+            try
+            {
+                EventSub.Update();
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchAuth.Update failed: " + e);
             }
         }
 
@@ -330,8 +360,15 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
             try
             {
-                m_chat.LogIn();
-                m_customRewards.SubscribeToRedeemEvents();
+                string channelId = m_userInfo?.channelId;
+
+                if (string.IsNullOrEmpty(channelId))
+                    Jotunn.Logger.LogWarning("[WBTI] Redemptions and chat are not received: the Twitch channel id is not known yet.");
+                else
+                    EventSub.Start(channelId);
+
+                m_chat.OnLoginStarted();
+                m_customRewards.OnLoginStarted();
 
                 if (ProfileSettingsHelper.Current.enableRedeemsOnLogin)
                     m_customRewards.SetEnableRedeems(true);   // looks up the channel's other rewards as part of the push
@@ -484,8 +521,24 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             if (!removed)
                 ShowCenterMessage(RewardsNotRemovedMessage, 15);
 
-            m_customRewards.UnSubscribeFromRedeemEvents();
+            StopEvents();
             LogOutOfTwitch();
+        }
+
+        // Stops the EventSub connection (redemptions and chat) and tells both readers the login's events are over, which
+        // drops what they built for it. Safe to call more than once.
+        private void StopEvents()
+        {
+            EventSub.Stop();
+
+            if (m_customRewards)
+                m_customRewards.OnLoginEnded();
+
+            if (m_chat)
+                m_chat.OnLoginEnded();
+
+            // Looked up here: TwitchChatting is added after this component (LoginPatchesWBTI).
+            gameObject.GetComponent<TwitchChatting>()?.OnLoginEnded();
         }
 
         // Waits for ClearRewards to finish and tells onDone whether every reward is confirmed gone. It always
@@ -565,10 +618,11 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             m_userInfo = null;
             TwitchSession.Clear();
 
+            StopEvents();
+
             if (m_customRewards)
             {
                 m_customRewards.ClearChannelRewardCounts();
-                m_customRewards.UnSubscribeFromRedeemEvents();
 
                 // Every deliberate logout removes the rewards from Twitch first, so the UI mustn't
                 // keep showing redeems as enabled (a re-login without enable-on-login would never
@@ -580,11 +634,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
             if (!m_logoutRequested)
             {
-                // The login was ended by Twitch: stop the per-minute poll and close the chat connection
-                // that was using the same token.
+                // The login was ended by Twitch: stop the per-minute poll (the EventSub connection that was using the
+                // same token is stopped above).
                 StopTracking();
-                if (m_chat)
-                    m_chat.Disconnect();
                 Jotunn.Logger.LogWarning("[WBTI] Twitch session ended unexpectedly (access token expired or revoked).");
                 ShowCenterMessage("You have been logged out from Twitch (login expired). Redeems and chat are inactive until you log in again.", 15);
             }
@@ -616,7 +668,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             if (!removed)
                 ShowCenterMessage(RewardsNotRemovedMessage, 15);
 
-            m_customRewards.UnSubscribeFromRedeemEvents();
+            StopEvents();
             LogOutOfTwitch();
         }
 
@@ -627,9 +679,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             if (!m_loggedIn)
                 return;
 
-            if (m_chat)
-                m_chat.Disconnect();
-
+            StopEvents();
             StopTracking();
             DropSession(deliberate: true);
         }

@@ -233,7 +233,7 @@ namespace WizshBoneTwitchIntegration.Components
                 CreatureHelper.ApplyOldCommandable(m_creatureData, Utils.GetPrefabName(gameObject), CreatureHelper.IsCommandablePrefab);
                 m_sameFaction = ProfileSettingsHelper.Current.creaturesSameFaction;
 
-                creatureClaim.ReInit(m_redeemerName, m_creatureData);
+                creatureClaim.ReInit(TwitchBasePersistentData.ReadRedeemerId(m_netView.GetZDO()), m_redeemerName, m_creatureData);
                 ApplyCreatureData();
             }
             catch (System.Exception e)
@@ -257,7 +257,7 @@ namespace WizshBoneTwitchIntegration.Components
 
             // ReInit before applying: it captures the species name, which ApplyHumanoid can replace.
             TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
-            creatureClaim.ReInit(m_redeemerName, m_creatureData);
+            creatureClaim.ReInit(TwitchBasePersistentData.ReadRedeemerId(zdo), m_redeemerName, m_creatureData);
 
             if (m_creatureData != null)
                 ApplyCreatureData();
@@ -442,7 +442,7 @@ namespace WizshBoneTwitchIntegration.Components
             baseData?.SetRedeemId(redeemId);
 
             TwitchCreatureClaim creatureClaim = gameObject.GetComponent<TwitchCreatureClaim>() ?? gameObject.AddComponent<TwitchCreatureClaim>();
-            creatureClaim.ReInit(m_redeemerName, m_creatureData);
+            creatureClaim.ReInit(TwitchBasePersistentData.ReadRedeemerId(m_netView != null ? m_netView.GetZDO() : null), m_redeemerName, m_creatureData);
 
             ApplyCreatureData();
             ApplySpawnStats();

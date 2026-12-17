@@ -85,7 +85,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                     ClaimData claim = netView != null && netView.IsValid() ? ClaimData.Read(netView.GetZDO()) : new ClaimData();
 
                     if (claim.IsClaimed)
-                        ClaimHelper.RequestRelease(__instance.gameObject, claim.userName);
+                        ClaimHelper.RequestRelease(__instance.gameObject, claim.userId, claim.userName);
 
                     // Skip the vanilla rename entirely: the owner puts the earlier name back with the release.
                     return false;
@@ -102,7 +102,8 @@ namespace WizshBoneTwitchIntegration.Harmony
                     return false;
 
                 // "claim: Alice" is typed with spaces around the name; the rename box passes the text as typed
-                // (TextInput.OnEnter), and a claim for " Alice" or "Alice " would never match her chat name.
+                // (TextInput.OnEnter).
+                string fullText = text;
                 text = text.Replace("claim:", "").Trim();
 
                 // No name: just the rename, without a claim. An object from a redeem that isn't a creature (no creature
@@ -110,10 +111,10 @@ namespace WizshBoneTwitchIntegration.Harmony
                 if (text == "" || isRedeemObject)
                     return true;
 
-                // A rename can be typed by any player, with or without chat - it never expires. The owner writes the saved
-                // name with the claim (the plain one, later the numbered one on a streamer's game), so vanilla's rename is
-                // skipped: a second write could arrive after the numbered name and replace it.
-                ClaimHelper.RequestClaim(__instance.gameObject, text, permanent: true);
+                // A claim when the name is a Twitch user, otherwise a plain rename to the text as typed: ClaimHelper does
+                // either once Twitch answered. Vanilla's rename is skipped: for a claim the owner writes the saved name
+                // with it (a second write could arrive after the numbered name and replace it).
+                ClaimHelper.RequestClaimByLogin(__instance, text, fullText);
                 return false;
             }
             catch (Exception e)

@@ -58,7 +58,9 @@ namespace WizshBoneTwitchIntegration.Components
         // title), stored once as "id|rawTitle". Same replicate-through-the-ZDO pattern as the other
         // persistent data: the spawning client writes it once (see RedeemerTagHelper), every
         // client's Awake reads it back - no RPC. Used to credit the streamer's death to a redeem
-        // (see DeathCreditHelper); absent for the streamer's own and test redeems, so they never credit.
+        // (see DeathCreditHelper), and by a redeem creature to know whose chat it shows (TwitchCreatureClaim).
+        // Written for every redeem with a redeemer ID, the streamer's own included; absent for a test redeem
+        // while the streamer is logged out, which has no ID.
         private static readonly int s_redeemerHash = "WBTI_Redeemer".GetStableHashCode();
         private string m_redeemerId;
         private string m_redeemerRawTitle;
@@ -94,10 +96,22 @@ namespace WizshBoneTwitchIntegration.Components
             m_redeemerRawTitle = stored.Substring(separator + 1);
         }
 
+        /// <summary>
+        /// The redeemer's Twitch ID straight from the ZDO, "" when it has none. For code that may run before this
+        /// component's Awake (the order of components' Awake on one object isn't fixed).
+        /// </summary>
+        public static string ReadRedeemerId(ZDO zdo)
+        {
+            string stored = zdo != null ? zdo.GetString(s_redeemerHash, "") : "";
+            int separator = stored.IndexOf('|');
+
+            return separator > 0 ? stored.Substring(0, separator) : "";
+        }
+
         // The id of the redeem that spawned this object (RedeemData.id), which the persistent components resolve
         // their config by. Only those components store it (TwitchPersistentDamage, TwitchPiecePersistentData,
         // TwitchCreaturePersistentData, TwitchSurpriseChest); other redeem objects, e.g. the time stop zone, have none.
-        // Unlike the redeemer tag above it is also stored for test and streamer redeems.
+        // Unlike the redeemer tag above it is also stored for a test redeem while the streamer is logged out.
         // Absent on objects saved before ids were stored; those resolve by title and get the id written on load.
         private static readonly int s_redeemIdHash = "WBTI_RedeemId".GetStableHashCode();
         private string m_redeemId;

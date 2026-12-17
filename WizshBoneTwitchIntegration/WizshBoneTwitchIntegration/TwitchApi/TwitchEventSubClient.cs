@@ -10,16 +10,22 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.TwitchApi.Models;
 
 namespace WizshBoneTwitchIntegration.TwitchApi
 {
     /// <summary>
-    /// Receives the channel point redemptions of the logged-in channel through Twitch's EventSub WebSocket and hands
-    /// them out as <see cref="CustomRewardEvent"/>s. The socket work runs off the main thread (one
-    /// <see cref="EventSubConnection"/> per socket); everything else - reading the messages, subscribing, the
-    /// reconnect timer - happens on the main thread in <see cref="Update"/>, because the Helix client reads the token
-    /// and client id there. Same layout as TwitchChat's connection.
+    /// Receives the channel point redemptions and the chat of the logged-in channel through Twitch's EventSub WebSocket
+    /// and hands them out as <see cref="CustomRewardEvent"/>s and <see cref="TwitchChatMessage"/>s. The socket work runs
+    /// off the main thread (one <see cref="EventSubConnection"/> per socket); everything else - reading the messages,
+    /// subscribing, the reconnect timer - happens on the main thread in <see cref="Update"/>, because the Helix client
+    /// reads the token and client id there.
+    /// <para>
+    /// Redemptions and chat are two subscription groups that don't depend on each other: when Twitch refuses or ends
+    /// one, only that one stops (<see cref="Stopped"/>, <see cref="ChatStopped"/>), and the socket stays open while the
+    /// other is still wanted.
+    /// </para>
     /// </summary>
     internal class TwitchEventSubClient
     {
@@ -28,7 +34,9 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         // A redemption's status changed (completed or refunded), by us, on twitch.tv or anywhere else: keeps the redeem
         // history the same as Twitch's queue.
         private const string StatusChangeType = "channel.channel_points_custom_reward_redemption.update";
-        private static readonly string[] SubscriptionTypes = { RedemptionType, StatusChangeType };
+        private static readonly string[] RedemptionTypes = { RedemptionType, StatusChangeType };
+
+        private const string ChatType = "channel.chat.message";
 
         // Twitch sends a keepalive at least this often when nothing else happens; a little longer than that of
         // silence means the connection is dead. The same value is asked for in the URL, and a reconnect_url that
@@ -43,10 +51,17 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         private const int SeenMessagesMax = 100;
         private const int SeenRedemptionsMax = 1000;
 
+        // Chat has its own check by the chat message's id: with chat on this socket the EventSub message ids above go
+        // round in seconds in a busy chat.
+        private const int SeenChatMessagesMax = 1000;
+
         private readonly Queue<CustomRewardEvent> m_events = new Queue<CustomRewardEvent>();
         private readonly Queue<CustomRewardEvent> m_statusChanges = new Queue<CustomRewardEvent>();
+        private readonly Queue<TwitchChatMessage> m_chatMessages = new Queue<TwitchChatMessage>();
         private readonly HashSet<string> m_seenRedemptions = new HashSet<string>();
         private readonly Queue<string> m_seenRedemptionOrder = new Queue<string>();
+        private readonly HashSet<string> m_seenChatMessages = new HashSet<string>();
+        private readonly Queue<string> m_seenChatMessageOrder = new Queue<string>();
         private readonly Queue<string> m_seenMessages = new Queue<string>();
         private readonly HashSet<string> m_seenMessageSet = new HashSet<string>();
 
@@ -69,7 +84,31 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         private DateTime m_lastMessageUtc;
         private DateTime m_startedUtc;
 
+        // A group Twitch refused or ended for this login. Not asked for again until the next login (Start).
+        private bool m_redemptionsStopped;
+        private bool m_chatStopped;
+
+        // Chat is subscribed on the connection in use (moved along with it on a session_reconnect).
+        private bool m_chatSubscribed;
+
+        // The connection (its Origin) a chat subscription request is out for, or null when none is.
+        private EventSubConnection m_chatRequestFor;
+
+        // A chat subscription that failed without being refused is asked for again on the same connection: chat must
+        // not cost the redemptions their connection. 0 when no retry is planned.
+        private float m_chatRetryAt;
+        private float m_chatRetryDelay = ReconnectMinDelay;
+
+        // The first chat event of a login is logged as Twitch sent it, to check the fields ChatMessageEventParser reads.
+        private bool m_loggedChatEvent;
+
         public bool IsRunning => m_running;
+
+        /// <summary>
+        /// Whether redemptions are still received this login. The client can keep running for chat after Twitch refused
+        /// or ended the redemptions; redemption work checks this, not <see cref="IsRunning"/>.
+        /// </summary>
+        public bool RedemptionsActive => m_running && !m_redemptionsStopped;
 
         /// <summary>
         /// Counts the logins this client has been started for. Work that outlives a call (the catch-up) takes the
@@ -79,19 +118,23 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         public int Session { get; private set; }
 
         /// <summary>
-        /// Raised on the main thread when the subscription is back after the connection was lost, with the time of the
-        /// last message received before it was lost (or the start, when it was lost before the first subscription):
-        /// redemptions made since then were not delivered.
+        /// Raised on the main thread when the redemption subscription is back after the connection was lost, with the
+        /// time of the last message received before it was lost (or the start, when it was lost before the first
+        /// subscription): redemptions made since then were not delivered.
         /// </summary>
         public event Action<DateTime> Resubscribed;
 
         /// <summary>
-        /// Raised on the main thread when the client stopped by itself and will not try again - Twitch ended the
-        /// subscription, or refused it for the login - with a message for the streamer. A lost connection is not
-        /// this: that one is retried.
+        /// Raised on the main thread when redemptions stopped by themselves and will not be asked for again - Twitch
+        /// ended the subscription, or refused it for the login - with a message for the streamer. A lost connection is
+        /// not this: that one is retried.
         /// </summary>
         public event Action<string> Stopped;
 
+        /// <summary>The same as <see cref="Stopped"/>, for chat.</summary>
+        public event Action<string> ChatStopped;
+
+        /// <summary>Starts receiving the redemptions and the chat of the channel, for a new login.</summary>
         public void Start(string broadcasterId)
         {
             if (m_running)
@@ -106,11 +149,21 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             m_reconnectDelay = ReconnectMinDelay;
             m_events.Clear();
             m_statusChanges.Clear();
+            m_chatMessages.Clear();
             m_seenRedemptions.Clear();
             m_seenRedemptionOrder.Clear();
+            m_seenChatMessages.Clear();
+            m_seenChatMessageOrder.Clear();
             Session++;
             m_seenMessages.Clear();
             m_seenMessageSet.Clear();
+            m_redemptionsStopped = false;
+            m_chatStopped = false;
+            m_chatSubscribed = false;
+            m_chatRequestFor = null;
+            m_chatRetryAt = 0f;
+            m_chatRetryDelay = ReconnectMinDelay;
+            m_loggedChatEvent = false;
 
             Jotunn.Logger.LogWarning("[WBTI] Connecting to Twitch EventSub.");
             m_connection = Open();
@@ -127,8 +180,11 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             m_connection = null;
             m_pending = null;
             m_reconnectAt = 0f;
+            m_chatRetryAt = 0f;
+            m_chatSubscribed = false;
             m_events.Clear();
             m_statusChanges.Clear();
+            m_chatMessages.Clear();
         }
 
         /// <summary>The next redemption that arrived, if any.</summary>
@@ -161,11 +217,31 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         }
 
         /// <summary>
+        /// The next chat message that arrived, if any. Every message of the channel's chat, the channel's own included
+        /// (what the mod sent too, if Twitch sends that back); a message is only handed out once per login.
+        /// </summary>
+        public bool TryDequeueChat(out TwitchChatMessage message)
+        {
+            if (m_chatMessages.Count == 0)
+            {
+                message = null;
+                return false;
+            }
+
+            message = m_chatMessages.Dequeue();
+            return true;
+        }
+
+        /// <summary>
         /// Adds a redemption that did not come through the socket (the catch-up). Ignored when this redemption was
-        /// already handed out or is waiting; a redemption is only ever delivered once per login.
+        /// already handed out or is waiting (a redemption is only ever delivered once per login), and while redemptions
+        /// are not received (<see cref="RedemptionsActive"/>).
         /// </summary>
         public bool Enqueue(CustomRewardEvent redemption)
         {
+            if (!RedemptionsActive)
+                return false;
+
             if (!string.IsNullOrEmpty(redemption.RedemptionId))
             {
                 if (!m_seenRedemptions.Add(redemption.RedemptionId))
@@ -212,6 +288,8 @@ namespace WizshBoneTwitchIntegration.TwitchApi
 
             if (m_connection != null && now - m_connection.LastMessageAt > KeepaliveSeconds + KeepaliveGraceSeconds)
                 Lost(m_connection, $"no message for {KeepaliveSeconds + KeepaliveGraceSeconds:0} s");
+
+            RetryChatIfDue(now);
         }
 
         private EventSubConnection Open(string url = null)
@@ -273,22 +351,56 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 case "notification":
                     string subscriptionType = (string)json["payload"]?["subscription"]?["type"];
 
-                    if (json["payload"]?["event"] is JToken redemption)
+                    if (!(json["payload"]?["event"] is JToken notificationEvent))
+                        break;
+
+                    if (subscriptionType == RedemptionType)
                     {
-                        if (subscriptionType == RedemptionType)
-                            Enqueue(CustomRewardEventParser.FromJson(redemption));
-                        else if (subscriptionType == StatusChangeType)
-                            m_statusChanges.Enqueue(CustomRewardEventParser.FromJson(redemption));
+                        if (!m_redemptionsStopped)
+                            Enqueue(CustomRewardEventParser.FromJson(notificationEvent));
+                    }
+                    else if (subscriptionType == StatusChangeType)
+                    {
+                        if (!m_redemptionsStopped)
+                            m_statusChanges.Enqueue(CustomRewardEventParser.FromJson(notificationEvent));
+                    }
+                    else if (subscriptionType == ChatType)
+                    {
+                        if (!m_chatStopped)
+                            ReceiveChat(notificationEvent);
                     }
 
                     break;
 
                 case "revocation":
-                    StopWithReason($"Twitch ended the redemption subscription ({(string)json["payload"]?["subscription"]?["status"]}).");
+                    string revokedType = (string)json["payload"]?["subscription"]?["type"];
+                    string status = (string)json["payload"]?["subscription"]?["status"];
+
+                    if (revokedType == ChatType)
+                        StopChat($"Twitch ended the chat subscription ({status}).");
+                    else
+                        StopRedemptions($"Twitch ended the redemption subscription ({status}).");
+
                     break;
 
                 // session_keepalive only has to reset the silence timer, which every message does.
             }
+        }
+
+        private void ReceiveChat(JToken chatEvent)
+        {
+            if (!m_loggedChatEvent)
+            {
+                m_loggedChatEvent = true;
+                Jotunn.Logger.LogWarning($"[WBTI] First chat event of this login, as Twitch sent it: {chatEvent.ToString(Formatting.None)}");
+            }
+
+            TwitchChatMessage message = ChatMessageEventParser.FromJson(chatEvent);
+
+            if (!string.IsNullOrEmpty(message.messageId) && !RememberChatMessage(message.messageId))
+                return;
+
+            m_chatMessages.Enqueue(message);
         }
 
         private bool RememberMessage(string messageId)
@@ -304,12 +416,29 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             return true;
         }
 
+        private bool RememberChatMessage(string chatMessageId)
+        {
+            if (!m_seenChatMessages.Add(chatMessageId))
+                return false;
+
+            m_seenChatMessageOrder.Enqueue(chatMessageId);
+
+            if (m_seenChatMessageOrder.Count > SeenChatMessagesMax)
+                m_seenChatMessages.Remove(m_seenChatMessageOrder.Dequeue());
+
+            return true;
+        }
+
         private void OnWelcome(EventSubConnection connection, string sessionId)
         {
+            // Kept for a chat subscription that is asked for again later on this connection.
+            if (!string.IsNullOrEmpty(sessionId))
+                connection.SessionId = sessionId;
+
             if (connection == m_pending)
             {
-                // Twitch moved the subscription to this session along with the connection. What the old connection still
-                // has queued was sent before that, so it is read before the old one is closed.
+                // Twitch moved the subscriptions to this session along with the connection. What the old connection
+                // still has queued was sent before that, so it is read before the old one is closed.
                 EventSubConnection old = m_connection;
                 DrainBeforeClose(old);
 
@@ -365,65 +494,154 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             m_pending.Origin = connection.Origin;
         }
 
-        // Runs on the main thread: it is started from Update and resumes there after the await. Never throws.
+        // Asks for every group that isn't stopped on a new session: redemptions first, then chat. Runs on the main
+        // thread: it is started from Update and resumes there after the await. Never throws.
         private async Task SubscribeAsync(EventSubConnection connection, string sessionId)
         {
-            try
+            if (!m_redemptionsStopped)
             {
-                // Both are needed: without the status changes the redeem history would drift from Twitch's queue, so a
-                // connection that only got one of them is treated like one that got none.
-                foreach (string type in SubscriptionTypes)
+                try
                 {
-                    JObject body = new JObject
-                    {
-                        ["type"] = type,
-                        ["version"] = "1",
-                        ["condition"] = new JObject { ["broadcaster_user_id"] = m_broadcasterId },
-                        ["transport"] = new JObject { ["method"] = "websocket", ["session_id"] = sessionId }
-                    };
-
-                    TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Post, "eventsub/subscriptions", null, body.ToString(Formatting.None));
-
-                    // Stopped while the request was out.
-                    if (!m_running)
+                    // A redemption subscription that failed without being refused cost the connection (SubscribeFailed);
+                    // the new one asks for chat too.
+                    if (!await SubscribeRedemptionsAsync(connection, sessionId))
                         return;
-
-                    if (!response.IsSuccess)
-                    {
-                        // A login Twitch refuses stays refused: retrying every minute would only hide that nothing arrives.
-                        if (DependsOn(connection) && (response.Status == 401 || response.Status == 403))
-                            StopWithReason($"Twitch refused the redemption subscription for this login ({response.Status}).");
-                        else
-                            SubscribeFailed(connection, $"Twitch refused the subscription to {type}: {response}");
-
-                        return;
-                    }
                 }
-
-                // Handed over to a new connection while the request was out: Twitch moved the subscription along with
-                // it, so what matters is only that this one went through.
-                if (connection != m_connection)
+                catch (Exception e)
                 {
-                    m_wasSubscribed = true;
+                    Jotunn.Logger.LogWarning($"[WBTI] Could not subscribe to Twitch redemptions: {e.Message}");
+
+                    if (m_running)
+                        SubscribeFailed(connection, e.Message);
+
                     return;
                 }
+            }
 
+            if (m_running && !m_chatStopped && DependsOn(connection))
+                await SubscribeChatAsync(connection, sessionId);
+        }
+
+        // False when the connection was given up because of it (and chat should not be asked for on it); true when the
+        // redemptions are subscribed, or refused for this login.
+        private async Task<bool> SubscribeRedemptionsAsync(EventSubConnection connection, string sessionId)
+        {
+            // Both are needed: without the status changes the redeem history would drift from Twitch's queue, so a
+            // connection that only got one of them is treated like one that got none.
+            foreach (string type in RedemptionTypes)
+            {
+                TwitchHelixClient.Response response = await RequestSubscriptionAsync(type, sessionId);
+
+                // Stopped while the request was out.
+                if (!m_running)
+                    return false;
+
+                if (!response.IsSuccess)
+                {
+                    // A login Twitch refuses stays refused: retrying every minute would only hide that nothing arrives.
+                    if (DependsOn(connection) && (response.Status == 401 || response.Status == 403))
+                    {
+                        StopRedemptions($"Twitch refused the redemption subscription for this login ({response.Status}).");
+                        return m_running;
+                    }
+
+                    SubscribeFailed(connection, $"Twitch refused the subscription to {type}: {response}");
+                    return false;
+                }
+            }
+
+            // Handed over to a new connection while the request was out: Twitch moved the subscription along with
+            // it, so what matters is only that this one went through.
+            if (connection == m_connection)
+            {
                 m_reconnectDelay = ReconnectMinDelay;
                 Jotunn.Logger.LogWarning("[WBTI] Subscribed to Twitch redemptions.");
 
                 // Does nothing for a login that went straight through; after a loss (also one before the first
                 // subscription) it hands the owner the time to catch up from.
                 RaiseResubscribed();
+            }
 
-                m_wasSubscribed = true;
+            m_wasSubscribed = true;
+            return true;
+        }
+
+        // Never throws. A failure that isn't a refusal is asked for again on the same connection (RetryChatIfDue).
+        private async Task SubscribeChatAsync(EventSubConnection connection, string sessionId)
+        {
+            m_chatRequestFor = connection;
+            TwitchHelixClient.Response response;
+
+            try
+            {
+                response = await RequestSubscriptionAsync(ChatType, sessionId);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogWarning($"[WBTI] Could not subscribe to Twitch redemptions: {e.Message}");
-
-                if (m_running)
-                    SubscribeFailed(connection, e.Message);
+                response = new TwitchHelixClient.Response { Status = 0, Body = e.Message };
             }
+
+            if (m_chatRequestFor == connection)
+                m_chatRequestFor = null;
+
+            // Stopped, or lost and replaced by a connection that subscribes by itself.
+            if (!m_running || m_chatStopped || !DependsOn(connection))
+                return;
+
+            // 409: the subscription exists already - an earlier request went through without its answer arriving.
+            if (response.IsSuccess || response.Status == 409)
+            {
+                m_chatSubscribed = true;
+                m_chatRetryDelay = ReconnectMinDelay;
+                m_reconnectDelay = ReconnectMinDelay;
+                Jotunn.Logger.LogWarning("[WBTI] Subscribed to Twitch chat.");
+                return;
+            }
+
+            // Same as for redemptions: a refusal for this login stays.
+            if (response.Status == 401 || response.Status == 403)
+            {
+                StopChat($"Twitch refused the chat subscription for this login ({response.Status}).");
+                return;
+            }
+
+            Jotunn.Logger.LogWarning($"[WBTI] Twitch refused the subscription to {ChatType}: {response}. Trying again in {m_chatRetryDelay:0} s.");
+            m_chatRetryAt = Time.realtimeSinceStartup + m_chatRetryDelay;
+            m_chatRetryDelay = Mathf.Min(m_chatRetryDelay * 2f, ReconnectMaxDelay);
+        }
+
+        // Asks for chat again on the connection in use, unless it is subscribed, a request is out, or the connection is
+        // gone (its replacement asks by itself when its welcome arrives).
+        private void RetryChatIfDue(float now)
+        {
+            if (m_chatRetryAt <= 0f || now < m_chatRetryAt)
+                return;
+
+            m_chatRetryAt = 0f;
+
+            if (m_chatStopped || m_chatSubscribed || m_chatRequestFor != null || m_connection == null || string.IsNullOrEmpty(m_connection.SessionId))
+                return;
+
+            _ = SubscribeChatAsync(m_connection.Origin, m_connection.SessionId);
+        }
+
+        private Task<TwitchHelixClient.Response> RequestSubscriptionAsync(string type, string sessionId)
+        {
+            JObject condition = new JObject { ["broadcaster_user_id"] = m_broadcasterId };
+
+            // Chat is read as a user: the channel itself, whose token this is.
+            if (type == ChatType)
+                condition["user_id"] = m_broadcasterId;
+
+            JObject body = new JObject
+            {
+                ["type"] = type,
+                ["version"] = "1",
+                ["condition"] = condition,
+                ["transport"] = new JObject { ["method"] = "websocket", ["session_id"] = sessionId }
+            };
+
+            return TwitchHelixClient.SendAsync(HttpMethod.Post, "eventsub/subscriptions", null, body.ToString(Formatting.None));
         }
 
         // Whether the connection in use, or the one about to take over, relies on the subscription asked for on this one.
@@ -452,17 +670,45 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 ScheduleReconnect();
         }
 
-        private void StopWithReason(string reason)
+        private void StopRedemptions(string reason)
         {
+            if (m_redemptionsStopped)
+                return;
+
+            m_redemptionsStopped = true;
+            m_lostSinceUtc = null;
+            m_events.Clear();
+            m_statusChanges.Clear();
             Jotunn.Logger.LogWarning($"[WBTI] {reason} Redemptions are not received until you log in to Twitch again.");
-            Stop();
             Stopped?.Invoke(reason);
+            StopIfNothingLeft();
+        }
+
+        private void StopChat(string reason)
+        {
+            if (m_chatStopped)
+                return;
+
+            m_chatStopped = true;
+            m_chatSubscribed = false;
+            m_chatRetryAt = 0f;
+            m_chatMessages.Clear();
+            Jotunn.Logger.LogWarning($"[WBTI] {reason} Chat is not received until you log in to Twitch again.");
+            ChatStopped?.Invoke(reason);
+            StopIfNothingLeft();
+        }
+
+        // The socket stays open while one of the groups is still wanted.
+        private void StopIfNothingLeft()
+        {
+            if (m_redemptionsStopped && m_chatStopped)
+                Stop();
         }
 
         // Tells the owner that redemptions made since the connection was lost were not delivered, once.
         private void RaiseResubscribed()
         {
-            if (!m_lostSinceUtc.HasValue)
+            if (!m_lostSinceUtc.HasValue || m_redemptionsStopped)
                 return;
 
             DateTime since = m_lostSinceUtc.Value;
@@ -488,8 +734,12 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             if (connection != m_connection)
                 return;
 
-            if (!m_lostSinceUtc.HasValue)
+            if (!m_lostSinceUtc.HasValue && !m_redemptionsStopped)
                 m_lostSinceUtc = m_wasSubscribed ? m_lastMessageUtc : m_startedUtc;
+
+            // The chat subscription goes with the connection; the next connection asks for it again.
+            m_chatSubscribed = false;
+            m_chatRetryAt = 0f;
 
             m_connection.Close();
             m_connection = null;
@@ -523,6 +773,9 @@ namespace WizshBoneTwitchIntegration.TwitchApi
 
             // Main thread only.
             public float LastMessageAt;
+
+            /// <summary>The session id from this connection's welcome. Main thread only.</summary>
+            public string SessionId;
 
             /// <summary>The connection the subscription was asked for on: this one, or the one it was moved from.</summary>
             public EventSubConnection Origin;

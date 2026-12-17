@@ -14,9 +14,9 @@ namespace WizshBoneTwitchIntegration.Helpers
     internal static class RedeemerTagHelper
     {
         /// <summary>
-        /// Skipped for events without a RedeemerId (console/Redeems-tab test events) and for the
-        /// streamer's own redeems (RedeemerId == BroadcasterId) - the same exclusions as the
-        /// leaderboard's own recording, so those can never be credited with a death either.
+        /// Skipped for events without a RedeemerId (a test redeem while the streamer is logged out) - the
+        /// same exclusion as the leaderboard's own recording. The streamer's own redeems are tagged like a
+        /// viewer's. Also what a redeem creature knows its redeemer's Twitch ID by (TwitchCreatureClaim).
         /// </summary>
         public static void Apply(GameObject target, CustomRewardEvent customRewardEvent)
         {
@@ -28,17 +28,15 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         /// <summary>
         /// The creditable identity of a redeem event: its Twitch ID and the redeem's raw title.
-        /// False for events that must never be credited (no RedeemerId - test events; the
-        /// streamer's own redeems) or whose redeem can't be found any more.
+        /// False for events without a RedeemerId (a test redeem while the streamer is logged out)
+        /// or whose redeem can't be found any more. The streamer counts as a viewer.
         /// </summary>
         public static bool TryResolve(CustomRewardEvent customRewardEvent, out string redeemerId, out string rawTitle)
         {
             redeemerId = null;
             rawTitle = null;
 
-            if (customRewardEvent == null
-                || string.IsNullOrEmpty(customRewardEvent.RedeemerId)
-                || customRewardEvent.RedeemerId == customRewardEvent.BroadcasterId)
+            if (customRewardEvent == null || string.IsNullOrEmpty(customRewardEvent.RedeemerId))
                 return false;
 
             // The leaderboard keys on the raw RedeemData.title.

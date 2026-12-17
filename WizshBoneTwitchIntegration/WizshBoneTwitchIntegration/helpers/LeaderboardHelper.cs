@@ -172,9 +172,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Counts a redeem that was actually carried out. Skips events without a RedeemerId (test
-        /// events from the console command / Redeems tab) and the streamer's own redeems
-        /// (RedeemerId == BroadcasterId, which also covers the streamer using the alias).
+        /// Counts a redeem that was actually carried out. The streamer counts as a viewer, also for a
+        /// test redeem (console command / Redeems tab) while logged in, which costs 0 points
+        /// (TestRedeemEventHelper). Skips events without a RedeemerId: a test redeem while logged out.
         /// </summary>
         public static void RecordRedeem(CustomRewardEvent customRewardEvent, RedeemData redeem)
         {
@@ -184,9 +184,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                     return;
 
                 if (string.IsNullOrEmpty(customRewardEvent.RedeemerId))
-                    return;
-
-                if (customRewardEvent.RedeemerId == customRewardEvent.BroadcasterId)
                     return;
 
                 if (!EnsureLoaded())

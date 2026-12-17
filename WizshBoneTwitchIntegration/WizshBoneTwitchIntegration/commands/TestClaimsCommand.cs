@@ -12,7 +12,7 @@ namespace WizshBoneTwitchIntegration.Commands
     internal class TestClaimsCommand : ConsoleCommand
     {
         public override string Name => "WBTITestClaims";
-        public override string Help => "Runs an automated self-test of the claim logic that needs no creature: reading 1.0.2 claims, the saved name on a claim and a release, and which \"!claim\" the owner turns down. Touches nothing real.";
+        public override string Help => "Runs an automated self-test of the claim logic that needs no creature: reading 1.0.2 claims, which viewer a claim or chat message is, the saved name on a claim and a release, and which \"!claim\" the owner turns down. Touches nothing real.";
 
         private SelfTestReport m_report;
 
@@ -24,6 +24,7 @@ namespace WizshBoneTwitchIntegration.Commands
             try
             {
                 TestOldClaimText();
+                TestViewerIdentity();
                 TestClaimedTamedName();
                 TestReleasedTamedName();
                 TestTurnsDownChatClaim();
@@ -53,6 +54,25 @@ namespace WizshBoneTwitchIntegration.Commands
             m_report.Check(ClaimData.ParseOldClaimText("bob|My redeem|Boar|False|True|") == null, "Old claim: a 1.0.2 creature is not a claim");
         }
 
+        // Which viewer a claim, a redeem creature or a chat message is: by Twitch ID, by name only where an ID is missing.
+        private void TestViewerIdentity()
+        {
+            m_report.Check(ViewerIdentity.Same("1", "Alice", "1", "Alicia"), "Identity: same ID, other name = same viewer");
+            m_report.Check(!ViewerIdentity.Same("1", "Alice", "2", "Alice"), "Identity: other ID, same name = another viewer");
+            m_report.Check(ViewerIdentity.Same("", "alice", "1", "Alice"), "Identity: one without ID, name ignoring capitals");
+            m_report.Check(!ViewerIdentity.Same("", "alice", "1", "Bob"), "Identity: one without ID, other name");
+            m_report.Check(ViewerIdentity.Same("", "alice", "", "ALICE"), "Identity: both without ID, name ignoring capitals");
+            m_report.Check(!ViewerIdentity.Same("", "", "", ""), "Identity: no ID and no name is nobody");
+
+            TwitchChatMessage chat = new TwitchChatMessage("1", "alice", "Alicia", "m1", "", "hi");
+
+            m_report.Check(ViewerIdentity.Matches("1", "Bob", chat), "Chat: matched by ID, whatever the name");
+            m_report.Check(!ViewerIdentity.Matches("2", "Alicia", chat), "Chat: another ID, same name");
+            m_report.Check(ViewerIdentity.Matches("", "ALICE", chat), "Chat: without ID, by login");
+            m_report.Check(ViewerIdentity.Matches("", "alicia", chat), "Chat: without ID, by display name");
+            m_report.Check(!ViewerIdentity.Matches("", "bob", chat), "Chat: without ID, another name");
+        }
+
         private void TestClaimedTamedName()
         {
             m_report.Check(ClaimHelper.ClaimedTamedName(new ClaimData { userName = "alice" }) == "alice", "Claimed name: viewer's name without a shown name");
@@ -73,15 +93,21 @@ namespace WizshBoneTwitchIntegration.Commands
         private void TestTurnsDownChatClaim()
         {
             ClaimData unclaimed = new ClaimData();
-            ClaimData timedByAlice = new ClaimData { userName = "alice", channelId = "123", permanent = false };
-            ClaimData permanentByAlice = new ClaimData { userName = "alice", permanent = true };
+            ClaimData timedByAlice = new ClaimData { userId = "1", userName = "Alice", channelId = "123", permanent = false };
+            ClaimData permanentByAlice = new ClaimData { userId = "1", userName = "Alice", permanent = true };
 
-            m_report.Check(!ClaimHelper.TurnsDownChatClaim(permanent: true, "bob", timedByAlice, tamed: true), "Turn down: \"claim:\" is never turned down");
-            m_report.Check(!ClaimHelper.TurnsDownChatClaim(permanent: false, "bob", unclaimed, tamed: false), "Turn down: \"!claim\" on an unclaimed wild creature is applied");
-            m_report.Check(ClaimHelper.TurnsDownChatClaim(permanent: false, "bob", unclaimed, tamed: true), "Turn down: \"!claim\" on a tame");
-            m_report.Check(ClaimHelper.TurnsDownChatClaim(permanent: false, "bob", timedByAlice, tamed: false), "Turn down: \"!claim\" on another viewer's claim");
-            m_report.Check(ClaimHelper.TurnsDownChatClaim(permanent: false, "alice", permanentByAlice, tamed: false), "Turn down: \"!claim\" on a permanent claim");
-            m_report.Check(!ClaimHelper.TurnsDownChatClaim(permanent: false, "alice", timedByAlice, tamed: false), "Turn down: \"!claim\" by the same viewer on their timed claim is applied");
+            // MIGRATION(1.0.3): a claim saved before claims had IDs.
+            ClaimData oldTimedByAlice = new ClaimData { userName = "alice", channelId = "123", permanent = false };
+
+            m_report.Check(!ClaimHelper.TurnsDownChatClaim(permanent: true, "2", "Bob", timedByAlice, tamed: true), "Turn down: \"claim:\" is never turned down");
+            m_report.Check(!ClaimHelper.TurnsDownChatClaim(permanent: false, "2", "Bob", unclaimed, tamed: false), "Turn down: \"!claim\" on an unclaimed wild creature is applied");
+            m_report.Check(ClaimHelper.TurnsDownChatClaim(permanent: false, "2", "Bob", unclaimed, tamed: true), "Turn down: \"!claim\" on a tame");
+            m_report.Check(ClaimHelper.TurnsDownChatClaim(permanent: false, "2", "Bob", timedByAlice, tamed: false), "Turn down: \"!claim\" on another viewer's claim");
+            m_report.Check(ClaimHelper.TurnsDownChatClaim(permanent: false, "1", "Alice", permanentByAlice, tamed: false), "Turn down: \"!claim\" on a permanent claim");
+            m_report.Check(!ClaimHelper.TurnsDownChatClaim(permanent: false, "1", "Alice", timedByAlice, tamed: false), "Turn down: \"!claim\" by the same viewer on their timed claim is applied");
+            m_report.Check(!ClaimHelper.TurnsDownChatClaim(permanent: false, "1", "Alicia", timedByAlice, tamed: false), "Turn down: same ID under a new name is the same viewer");
+            m_report.Check(ClaimHelper.TurnsDownChatClaim(permanent: false, "2", "Alice", timedByAlice, tamed: false), "Turn down: another ID with the same name is another viewer");
+            m_report.Check(!ClaimHelper.TurnsDownChatClaim(permanent: false, "1", "Alice", oldTimedByAlice, tamed: false), "Turn down: a claim without ID matches the same viewer by name");
         }
     }
 }
