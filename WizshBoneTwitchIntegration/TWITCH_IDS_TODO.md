@@ -117,6 +117,21 @@ What was built:
   like the streamer's own redeems; logged out they come from "WizshBone" without an ID, as before.
 - **`WBTISetAlias` removed:** only used for testing, and it would have renamed the streamer on the leaderboard.
 
+## Chat blacklist (idea for later, noted 2026-12-17)
+
+Today: one comma-separated text field ("Chatting black list", `ProfileSettingsData.chattingBlackList`, default
+"Nightbot, StreamElements"), lowercased and compared with the chatter's login (`ChatCommandHelper.Handle`). A
+blacklisted viewer who renames is no longer blocked until the new name is typed; a display name in another script never
+matches (only the login is compared).
+
+- **Idea (user, 2026-12-17):** the list shows names but saves IDs. A typed name is looked up with Helix "Get Users" by
+  login and saved with its ID; chat is matched by ID. A name without a found ID (logged out, no such user, Twitch not
+  reachable) is blocked by name. Nightbot and StreamElements stay as they are: bots most likely never change their name.
+  Cost: `chattingBlackList` becomes a list of name + ID entries (existing profiles migrated), and the text field
+  becomes a small list editor.
+- **Alternative:** keep it by name. Cost: a blacklisted viewer who renames gets offers and commands again until the
+  new name is typed (visible, fixed by typing it). Kept for now: the list is mostly for bots, and there wasn't time.
+
 ## Keep in mind
 
 - The viewers file (`ViewerColors.Lookup`) and the chat blacklist are still by name: a claim looks up colors by the
