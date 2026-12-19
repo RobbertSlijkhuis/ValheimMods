@@ -72,6 +72,8 @@ namespace WizshBoneTwitchIntegration
             // populated yet at OnVanillaPrefabsAvailable - OnPrefabsRegistered is the hook
             // AddPersistentComponents above already relies on for the same reason.
             PrefabManager.OnPrefabsRegistered += RedeemPrefabCatalog.BuildPrefabCatalogs;
+            // Same reason: which creatures and items the progression conditions are checked against.
+            PrefabManager.OnPrefabsRegistered += ProgressionHelper.ResolveSources;
             ItemManager.OnItemsRegistered += LogStatusEffects;
         }
 
@@ -424,6 +426,7 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new UserUnbanCommand());
 
             CommandManager.Instance.AddConsoleCommand(new ClearBossKeysCommand());
+            CommandManager.Instance.AddConsoleCommand(new ClearPlayerProgressCommand());
             CommandManager.Instance.AddConsoleCommand(new OpenConfigFolderCommand());
             CommandManager.Instance.AddConsoleCommand(new ReloadRedeemsCommand());
             CommandManager.Instance.AddConsoleCommand(new ReloadViewersCommand());

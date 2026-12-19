@@ -110,6 +110,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 rejectWhenPaused      = false,
                 rejectWhenSleeping    = false,
                 rejectWhenTeleporting = false,
+                progressionPerPlayer  = false,
 
                 wardEnabled       = false,
                 wardRecipe        = "Wood:99, Stone: 1, Iron:5",
@@ -192,7 +193,8 @@ namespace WizshBoneTwitchIntegration.Commands
                 && incoming.redeemsDiscountPercent == own.redeemsDiscountPercent
                 && incoming.rejectWhenPaused == own.rejectWhenPaused
                 && incoming.rejectWhenSleeping == own.rejectWhenSleeping
-                && incoming.rejectWhenTeleporting == own.rejectWhenTeleporting,
+                && incoming.rejectWhenTeleporting == own.rejectWhenTeleporting
+                && incoming.progressionPerPlayer == own.progressionPerPlayer,
                 "Own settings: the whole Redeems section and the discount are kept");
             m_report.Check(
                 incoming.chattingEnabled == own.chattingEnabled
@@ -265,6 +267,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 && a.rejectWhenPaused == b.rejectWhenPaused
                 && a.rejectWhenSleeping == b.rejectWhenSleeping
                 && a.rejectWhenTeleporting == b.rejectWhenTeleporting
+                && a.progressionPerPlayer == b.progressionPerPlayer
                 && a.wardEnabled == b.wardEnabled
                 && a.wardRecipe == b.wardRecipe
                 && a.wardBurnCreatures == b.wardBurnCreatures

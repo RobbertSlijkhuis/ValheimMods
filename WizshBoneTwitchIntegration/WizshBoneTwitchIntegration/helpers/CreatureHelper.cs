@@ -244,7 +244,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             foreach (CreatureData creature in spawnList)
             {
-                if (!ProgressionHelper.IsAllowedByGlobalKeys(creature.globalKeyAdd, creature.globalKeyRemove))
+                if (!ProgressionHelper.IsAllowed(creature.unlockCondition, creature.lockCondition))
                     continue;
 
                 if (IsAtMaxSpawned(creature))

@@ -126,7 +126,8 @@ namespace WizshBoneTwitchIntegration.Components
                 if (zdo != null && zdo.GetFloat(s_damageMultiplierHash, out float saved))
                     return saved;
 
-                return CalculateMultiplier(Spawner.GetDamageScale(m_creatureData?.damageScale ?? 0f));
+                SpawnerSettings spawner = Spawner;
+                return CalculateMultiplier(spawner.GetDamageScale(m_creatureData?.damageScale ?? 0f), spawner);
             }
         }
 
@@ -275,7 +276,7 @@ namespace WizshBoneTwitchIntegration.Components
             zdo.Set(s_redeemTitleHash, m_redeemTitle ?? "");
             zdo.Set(s_ignoreWardHash, m_ignoreWard);
             spawner.Write(zdo);
-            zdo.Set(s_damageMultiplierHash, CalculateMultiplier(spawner.GetDamageScale(m_creatureData.damageScale)));
+            zdo.Set(s_damageMultiplierHash, CalculateMultiplier(spawner.GetDamageScale(m_creatureData.damageScale), spawner));
             zdo.Set(s_dataHash, DataYamlHelper.ToYaml(m_creatureData));
         }
 
@@ -431,8 +432,9 @@ namespace WizshBoneTwitchIntegration.Components
             m_ignoreWard   = ignoreWard;
             m_sameFaction  = spawner.sameFaction;
 
-            // A summoner saved without colors: this game's, looked up now and saved on the child.
+            // A summoner saved without colors: this game's, looked up now and saved on the child. Same for the tier.
             spawner.viewerColors ??= ViewerColors.Lookup(redeemerName);
+            spawner.tier ??= ProgressionHelper.GetPlayerTier();
             m_viewerColors = spawner.viewerColors;
 
             WriteCreatureData(spawner);
@@ -524,11 +526,13 @@ namespace WizshBoneTwitchIntegration.Components
         {
             float maxHealth = m_creatureData.maxHealth > 0 ? m_creatureData.maxHealth : character.GetMaxHealthBase() * character.GetLevel();
 
-            return maxHealth * CalculateMultiplier(Spawner.GetHealthScale(m_creatureData.healthScale));
+            SpawnerSettings spawner = Spawner;
+            return maxHealth * CalculateMultiplier(spawner.GetHealthScale(m_creatureData.healthScale), spawner);
         }
 
-        // The health or damage multiplier for the bosses defeated right now. A scale of 0 means not scaled.
-        private float CalculateMultiplier(float scale)
+        // The health or damage multiplier for the bosses the spawner had defeated when it spawned this (SpawnerSettings.tier;
+        // this game's own progression for a creature saved without it). A scale of 0 means not scaled.
+        private float CalculateMultiplier(float scale, SpawnerSettings spawner)
         {
             if (scale == 0)
                 return 1f;
@@ -541,7 +545,7 @@ namespace WizshBoneTwitchIntegration.Components
                 return 1f;
             }
 
-            return CreatureHelper.CalculateScale(ProgressionHelper.GetPlayerTier(), valheimCreature.tier, scale);
+            return CreatureHelper.CalculateScale(spawner.GetTier(), valheimCreature.tier, scale);
         }
 
         // Only as the owner. Our own key keeps the max health too, so a reset by Character.Awake can be recognised.
@@ -563,8 +567,9 @@ namespace WizshBoneTwitchIntegration.Components
         {
             spawner ??= SpawnerSettings.Local(name);
 
-            // A chest saved without colors: this game's, looked up now and saved on the creature.
+            // A chest saved without colors: this game's, looked up now and saved on the creature. Same for the tier.
             spawner.viewerColors ??= ViewerColors.Lookup(name);
+            spawner.tier ??= ProgressionHelper.GetPlayerTier();
 
             m_creatureData     = creatureData.DeepClone<CreatureData>();
             m_redeemerName     = name;

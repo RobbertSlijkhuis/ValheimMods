@@ -168,6 +168,13 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     () => ProfileSettingsHelper.Current.rejectWhenTeleporting,
                     v => ProfileSettingsHelper.Current.rejectWhenTeleporting = v,
                     Defaults.rejectWhenTeleporting));
+
+            // Persist runs ApplyToLiveComponents, which re-syncs the redeems on Twitch when this changes.
+            BoolFieldRow(
+                ("Per-player boss kills", "Boss and creature kill conditions count your own kills. Off: the world's kills, shared with every player in it",
+                    () => ProfileSettingsHelper.Current.progressionPerPlayer,
+                    v => ProfileSettingsHelper.Current.progressionPerPlayer = v,
+                    Defaults.progressionPerPlayer));
         }
 
         private void BuildHudSection()

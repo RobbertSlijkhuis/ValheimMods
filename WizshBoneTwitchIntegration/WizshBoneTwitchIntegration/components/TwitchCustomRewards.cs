@@ -101,6 +101,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 m_chat = gameObject.GetComponent<TwitchChat>();
                 m_bannedUsers = ExtraConfigHelper.ReadBannedUsersFromFile();
                 RedeemHelper.ReadRedeems();
+                ProgressionHelper.Changed += OnProgressionChanged;
             }
             catch (Exception e)
             {
@@ -126,6 +127,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
         public void OnDestroy()
         {
+            ProgressionHelper.Changed -= OnProgressionChanged;
+
             // No more syncs for a component that is gone; a clear that was asked for still runs.
             m_syncRequested = false;
             m_passCancel?.Cancel();
@@ -138,6 +141,13 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
 
             OnLoginEnded();
+        }
+
+        // A kill, a new material, a world key, the spawn or the setting may have changed which redeems are offered.
+        private void OnProgressionChanged()
+        {
+            if (IsLoggedIn && m_enabled)
+                SetRewards();
         }
 
         /// <summary>Called by TwitchAuth when a login completes, after it started the EventSub connection.</summary>
@@ -976,16 +986,16 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         }
 
         /// <summary>
-        /// Whether a redeem is sent to Twitch, enabled. Ones their global keys don't allow right now are left off
+        /// Whether a redeem is sent to Twitch, enabled. Ones their conditions don't allow right now are left off
         /// entirely (and removed if they were there), since even a hidden reward takes one of the channel's
         /// <see cref="TwitchRewardLimitHelper.MaxRewards"/> slots. So are disabled redeems, except that their reward can
         /// be kept on Twitch, disabled, while there is room (<see cref="CanKeepDisabled"/>).
         /// </summary>
-        private static bool IsPushedToTwitch(RedeemData redeem, string assumeKey = null)
+        private static bool IsPushedToTwitch(RedeemData redeem, string assumeCondition = null)
         {
             return redeem.type != RedeemType.Undefined
                 && redeem.enabled
-                && ProgressionHelper.IsAllowedByGlobalKeys(redeem.globalKeyAdd, redeem.globalKeyRemove, assumeKey);
+                && ProgressionHelper.IsAllowed(redeem.unlockCondition, redeem.lockCondition, assumeCondition);
         }
 
         // Whether this redeem's reward is kept on Twitch, disabled: recorded by KeepDisabled, still disabled in the
@@ -1017,25 +1027,26 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         }
 
         /// <summary>
-        /// How many Twitch slots the active profile would need if the world gained <paramref name="globalKey"/>
+        /// How many Twitch slots the active profile would need once this player reaches <paramref name="condition"/>
         /// (e.g. after the next boss). Rewards kept disabled are left out, as in <see cref="CountPushedRedeems"/>. Needs a
-        /// loaded world: global keys only exist there.
+        /// loaded world, like the conditions themselves.
         /// </summary>
-        public int CountPushedRedeemsAfter(string globalKey)
+        public int CountPushedRedeemsAfter(string condition)
         {
-            return GetRedeemList().Count(r => IsPushedToTwitch(r, globalKey));
+            return GetRedeemList().Count(r => IsPushedToTwitch(r, condition));
         }
 
         /// <summary>
         /// Whether disabling <paramref name="redeem"/> can keep its reward on Twitch, disabled, instead of deleting it:
         /// it has a reward there, and the enabled redeems, the rewards kept disabled, this one and the channel's other
-        /// rewards still fit under <see cref="TwitchRewardLimitHelper.MaxRewards"/> after the worst of the global keys
-        /// the world doesn't have yet. False when that can't be told (logged out, redeems off, the channel's other
-        /// rewards unknown, no world): the reward is then deleted as before, after the pending warning.
+        /// rewards still fit under <see cref="TwitchRewardLimitHelper.MaxRewards"/> after the worst of the conditions
+        /// this player hasn't reached yet. False when that can't be told (logged out, redeems off, the channel's other
+        /// rewards unknown, no world, the conditions can't be checked): the reward is then deleted as before, after the
+        /// pending warning.
         /// </summary>
         public bool CanKeepDisabled(RedeemData redeem)
         {
-            if (!IsLoggedIn || !m_enabled || !redeem.enabled || ZoneSystem.instance == null)
+            if (!IsLoggedIn || !m_enabled || !redeem.enabled || ZoneSystem.instance == null || !ProgressionHelper.IsReady)
                 return false;
 
             if (!m_rewardIds.ContainsKey(redeem.id ?? "") || !OtherChannelRewards.HasValue)
@@ -1044,12 +1055,12 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             // This redeem no longer counts as enabled once it is disabled; it takes a slot as a kept one instead (the +1).
             int worstEnabled = GetRedeemList().Count(r => r != redeem && IsPushedToTwitch(r));
 
-            foreach (KeyValuePair<string, string> key in GlobalKeyType.Labeled)
+            foreach (ProgressionCondition condition in ProgressionConditions.All)
             {
-                if (ZoneSystem.instance.GetGlobalKey(key.Key))
+                if (ProgressionHelper.IsMet(condition.Id))
                     continue;
 
-                worstEnabled = Math.Max(worstEnabled, GetRedeemList().Count(r => r != redeem && IsPushedToTwitch(r, key.Key)));
+                worstEnabled = Math.Max(worstEnabled, GetRedeemList().Count(r => r != redeem && IsPushedToTwitch(r, condition.Id)));
             }
 
             return worstEnabled + CountKeptDisabled() + 1 + OtherChannelRewards.Value <= TwitchRewardLimitHelper.MaxRewards;
@@ -1181,6 +1192,11 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
                     // Redeems may have been switched off, or the login lost, since the sync was asked for.
                     if (!m_enabled || !IsLoggedIn)
+                        continue;
+
+                    // Without a local player (dead, loading) the conditions can't be checked: a sync now would take off
+                    // every redeem a material allows. The spawn asks for the sync again (ProgressionHelper.Changed).
+                    if (!ProgressionHelper.IsReady)
                         continue;
 
                     await SyncPassAsync();

@@ -121,6 +121,13 @@
 - Creatures from a surprise chest now follow the "ignore safe zone" setting of the redeem.
 - A surprise chest that has nothing to spawn is now refunded before its announcement is shown, and one that is about to spawn while the streamer is respawning is refunded too.
 - Fixed the opening effect of a surprise chest never disappearing, with an extra copy for every player nearby. It also no longer plays again for a chest that was already open when it loaded.
+- **Boss and creature kills now count per player.** The conditions that add a redeem to Twitch or remove it, and that decide whether a creature in a redeem, chest or creature group spawns, now use your own character's kills: a kill counts for everyone who hit the creature. With several streamers in one world, one streamer's boss kill no longer unlocks redeems for the others. The boss scaling of creature health and damage follows the same kills. The new "Per-player boss kills" setting in the Redeems section of the Settings tab (on by default) switches back to the world's kills, shared by every player. It is your own setting: a profile sync keeps yours.
+- Added conditions for metals: Found Bronze, Found Iron, Found Silver, Found Black metal, Found Refined eitr, Found Flametal and Found Gold. They count once your character has picked one up, always per player.
+- Your redeems on Twitch now update as soon as you meet a condition (a kill or a picked-up metal), or the setting changes. Removing a world key now updates them too; before, only adding one did.
+- A boss spawned by a redeem never counts for a boss condition, just as it never counted for the world's kills. A wild creature claimed by a viewer, or a renamed creature from a redeem, now counts as the creature itself instead of under the viewer's name.
+- A surprise chest's loot creatures and a creature's boss scaling now use the progress of the player whose redeem spawned them, also when another player's game hands out the loot or controls the creature. A chest's loot conditions are checked against the progress at the moment the chest spawned.
+- In `profile.yaml`, `globalKeyAdd` and `globalKeyRemove` are now called `unlockCondition` and `lockCondition`. Profiles are converted automatically when they are read; a value that isn't a known condition is removed, with a warning in the log.
+- Added the `WBTIClearPlayerProgress` console command, for testing: it removes the kills and found metals the conditions use from your current character. It changes the character itself, so don't use it on a character you play with.
 
 ### 1.0.2
 ---

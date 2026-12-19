@@ -173,8 +173,36 @@ namespace WizshBoneTwitchIntegration.Commands
             // 6. Edits addressed to a non-active profile (home is active, target is not)
             TestNonActiveEdits();
 
+            // 6b. When a redeem or creature is offered by its conditions (ProgressionHelper.IsAllowed)
+            TestConditionRule();
+
             // 7. Delete - last on purpose: doubles as the run's actual teardown (unless --keep).
             TestDelete(originalActive, keepProfiles, new[] { redeemA.title, redeemB.title, copyTitle, redeemC.title });
+        }
+
+        /// <summary>
+        /// The rule of ProgressionHelper.IsAllowedBy, with made-up met conditions so it needs no world or player:
+        /// allowed once the unlock condition is met (always without one), never while the lock condition is met.
+        /// </summary>
+        private void TestConditionRule()
+        {
+            HashSet<string> met = new HashSet<string> { "a" };
+            Func<string, bool> isMet = met.Contains;
+
+            m_report.Check(ProgressionHelper.IsAllowedBy("", "", isMet), "Conditions: no conditions is allowed");
+            m_report.Check(ProgressionHelper.IsAllowedBy(null, null, isMet), "Conditions: null conditions is allowed");
+            m_report.Check(ProgressionHelper.IsAllowedBy("a", "", isMet), "Conditions: met unlock is allowed");
+            m_report.Check(!ProgressionHelper.IsAllowedBy("b", "", isMet), "Conditions: unmet unlock is not allowed");
+            m_report.Check(ProgressionHelper.IsAllowedBy("", "b", isMet), "Conditions: unmet lock is allowed");
+            m_report.Check(!ProgressionHelper.IsAllowedBy("", "a", isMet), "Conditions: met lock is not allowed");
+            m_report.Check(!ProgressionHelper.IsAllowedBy("a", "a", isMet), "Conditions: met unlock and met lock is not allowed");
+            m_report.Check(ProgressionHelper.IsAllowedBy("a", "b", isMet), "Conditions: met unlock and unmet lock is allowed");
+            m_report.Check(!ProgressionHelper.IsAllowedBy("b", "a", isMet), "Conditions: unmet unlock and met lock is not allowed");
+
+            // assumeId: what would be allowed once that condition is met (unknown ids are never met by themselves).
+            m_report.Check(ProgressionHelper.IsAllowed("__wbti_test_cond", "", "__wbti_test_cond"), "Conditions: an assumed unlock is allowed");
+            m_report.Check(!ProgressionHelper.IsAllowed("", "__wbti_test_cond", "__WBTI_TEST_COND"), "Conditions: an assumed lock (any case) is not allowed");
+            m_report.Check(!ProgressionHelper.IsAllowed("__wbti_test_cond", "", null), "Conditions: an unknown unlock is never met");
         }
 
         /// <summary>

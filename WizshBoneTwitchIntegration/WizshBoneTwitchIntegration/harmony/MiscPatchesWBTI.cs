@@ -76,32 +76,6 @@ namespace WizshBoneTwitchIntegration.Harmony
         }
 
         [HarmonyPostfix]
-        [HarmonyPatch(typeof(ZoneSystem), "GlobalKeyAdd")]
-        public static void GlobalKeyAdd_Postfix(ref ZoneSystem __instance, string keyStr, bool canSaveToServerOptionKeys = true)
-        {
-            try
-            {
-                TwitchAuth auth = Game.instance.gameObject.GetComponent<TwitchAuth>();
-                string loweredKey = keyStr.ToLower();
-
-                if (!auth || !auth.m_loggedIn || (!loweredKey.Contains("defeated_") && !loweredKey.Contains("killed")))
-                    return;
-
-                TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-
-                if (customRewards == null)
-                    return;
-
-                if (customRewards.m_enabled)
-                    customRewards.SetRewards();
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("Could not update rewards on GlobalKeyAdd_Postfix: " + e);
-            }
-        }
-
-        [HarmonyPostfix]
         [HarmonyPatch(typeof(Emote), "DoEmote")]
         public static void DoEmote_Postfix(Emotes emote)
         {

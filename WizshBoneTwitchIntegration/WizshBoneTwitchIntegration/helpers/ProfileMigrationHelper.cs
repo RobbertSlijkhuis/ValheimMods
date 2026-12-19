@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.Types;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -87,6 +88,12 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (data.version < 2)
                 MigrateItemStackSize(data);
 
+            // MIGRATION(1.0.3): profile step 3, v2 -> v3. The conditions part runs at read: it needs no prefabs, and
+            // the editor must never show (and save over) a condition that is still in the old field. It runs again on
+            // every read until the part at spawn has run too, which it can: it does nothing once the old fields are gone.
+            if (data.version < 3)
+                MigrateConditions(data, source);
+
             // MIGRATION(1.0.3): profile step 3, at spawn. v2 -> v3: "commandable" as it worked in 1.0.2.
             if (data.version < 3 && SpawnStepsCanRun)
                 MigrateCommandable(data, CreatureHelper.IsCommandablePrefab);
@@ -155,6 +162,81 @@ namespace WizshBoneTwitchIntegration.Helpers
                 Jotunn.Logger.LogWarning($"[WBTI] Could not read the version of '{path}': {e.Message}");
                 return 0;
             }
+        }
+
+        // MIGRATION(1.0.3): profile step 3, conditions. Remove with the other MIGRATION(1.0.3) parts.
+        /// <summary>
+        /// Redeems and creatures (in redeems, surprise chest items and creature groups) stored their conditions as
+        /// globalKeyAdd/globalKeyRemove; they are now unlockCondition/lockCondition, ids from
+        /// <see cref="ProgressionConditions"/>. Each old value moves to the new field as that condition's id; a value
+        /// that is no condition is dropped with a warning. The old fields are cleared, so the next save no longer
+        /// writes them. Returns how many values were moved or dropped.
+        /// </summary>
+        internal static int MigrateConditions(ModData data, string source)
+        {
+            int changed = 0;
+
+            foreach (RedeemData redeem in data.redeems ?? new List<RedeemData>())
+            {
+                if (redeem == null)
+                    continue;
+
+                string owner = $"redeem '{redeem.title}'";
+                changed += MoveCondition(ref redeem.globalKeyAdd, ref redeem.unlockCondition, source, owner);
+                changed += MoveCondition(ref redeem.globalKeyRemove, ref redeem.lockCondition, source, owner);
+
+                changed += MigrateConditions(redeem.creatureData?.list, source, owner);
+
+                foreach (SurpriseChestSpawnData entry in redeem.chestData?.items ?? new List<SurpriseChestSpawnData>())
+                    changed += MigrateConditions(entry?.creatureData, source, owner);
+            }
+
+            foreach (CreatureGroupData group in data.creatureGroups ?? new List<CreatureGroupData>())
+                changed += MigrateConditions(group?.list, source, $"creature group '{group?.group}'");
+
+            return changed;
+        }
+
+        // MIGRATION(1.0.3): profile step 3, conditions.
+        private static int MigrateConditions(List<CreatureData> creatures, string source, string owner)
+        {
+            int changed = 0;
+
+            foreach (CreatureData creature in creatures ?? new List<CreatureData>())
+            {
+                if (creature == null)
+                    continue;
+
+                string creatureOwner = $"{owner}, creature '{creature.prefabName}'";
+                changed += MoveCondition(ref creature.globalKeyAdd, ref creature.unlockCondition, source, creatureOwner);
+                changed += MoveCondition(ref creature.globalKeyRemove, ref creature.lockCondition, source, creatureOwner);
+            }
+
+            return changed;
+        }
+
+        // MIGRATION(1.0.3): profile step 3, conditions. Moves one old value (null = none was read) into its new field.
+        private static int MoveCondition(ref string oldValue, ref string newValue, string source, string owner)
+        {
+            if (oldValue == null)
+                return 0;
+
+            string value = oldValue;
+            oldValue = null;
+
+            if (value == "")
+                return 1;
+
+            ProgressionCondition condition = ProgressionConditions.Find(value);
+
+            if (condition == null)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Profile '{source}', {owner}: condition '{value}' is not a known condition, it was removed.");
+                return 1;
+            }
+
+            newValue = condition.Id;
+            return 1;
         }
 
         // MIGRATION(1.0.3): profile step 3, "commandable". Remove with the other MIGRATION(1.0.3) parts.

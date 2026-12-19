@@ -755,25 +755,25 @@ namespace WizshBoneTwitchIntegration.Gui
 
             GuiHelper.CreateCardDescription(
                 conditionCard,
-                "Offer this redeem only once the add key is set, and hide it once the remove key is set. Both are optional.",
+                "Offer this redeem only once the add condition is met, and hide it once the remove one is. Both optional.",
                 -BoxPadding, Step3Width - 2f * BoxPadding, ConditionDescriptionHeight);
 
             float conditionRowY = -(BoxPadding + ConditionDescriptionHeight + ConditionDescriptionGap);
 
-            // Add / remove condition - dropdowns over Valheim's global keys: OnValueChanged writes
+            // Add / remove condition - dropdowns over ProgressionConditions: OnValueChanged writes
             // straight into m_working, and PopulateStep3Fields re-syncs the displayed value/options
             // every time step 3 is (re-)entered.
             CreateRowLabel(conditionCard, "Add condition", conditionRowY, halfWidth, leftHalfX);
             CreateRowLabel(conditionCard, "Remove condition", conditionRowY, halfWidth, rightHalfX);
             m_addConditionDropdown = new SearchableDropdown();
             float conditionInputY = conditionRowY - LabelHeight - LabelInputGap;
-            GameObject addConditionToggle = m_addConditionDropdown.Build(conditionCard, new Vector2(leftHalfX, conditionInputY), halfWidth, GuiFieldBuilder.FieldHeight, GetAvailableGlobalKeyOptions(), "");
+            GameObject addConditionToggle = m_addConditionDropdown.Build(conditionCard, new Vector2(leftHalfX, conditionInputY), halfWidth, GuiFieldBuilder.FieldHeight, GetAvailableConditionOptions(), "");
             GuiHelper.PivotToTop((RectTransform)addConditionToggle.transform, conditionInputY);
-            m_addConditionDropdown.OnValueChanged += v => m_working.globalKeyAdd = v;
+            m_addConditionDropdown.OnValueChanged += v => m_working.unlockCondition = v;
             m_removeConditionDropdown = new SearchableDropdown();
-            GameObject removeConditionToggle = m_removeConditionDropdown.Build(conditionCard, new Vector2(rightHalfX, conditionInputY), halfWidth, GuiFieldBuilder.FieldHeight, GetAvailableGlobalKeyOptions(), "");
+            GameObject removeConditionToggle = m_removeConditionDropdown.Build(conditionCard, new Vector2(rightHalfX, conditionInputY), halfWidth, GuiFieldBuilder.FieldHeight, GetAvailableConditionOptions(), "");
             GuiHelper.PivotToTop((RectTransform)removeConditionToggle.transform, conditionInputY);
-            m_removeConditionDropdown.OnValueChanged += v => m_working.globalKeyRemove = v;
+            m_removeConditionDropdown.OnValueChanged += v => m_working.lockCondition = v;
 
             y -= conditionCardHeight + RowGap;
 
@@ -862,18 +862,16 @@ namespace WizshBoneTwitchIntegration.Gui
         }
 
         /// <summary>
-        /// Value = the global key string ZoneSystem stores (what gets saved), Label = a readable
-        /// name matching vanilla boss naming. A small fixed list, not a runtime scan, so no
-        /// caching is needed. Includes a leading "" -> "None" entry, deliberately excludes
-        /// <see cref="GlobalKeyType.DefeatedNothing"/>/<see cref="GlobalKeyType.DefeatedNoBoss"/>
-        /// (sentinels never read by ZoneSystem, not real global keys).
+        /// Value = the condition's id (what gets saved), Label = its readable name, from
+        /// <see cref="ProgressionConditions"/>. A small fixed list, not a runtime scan, so no
+        /// caching is needed. Includes a leading "" -> "None" entry.
         /// </summary>
-        private static List<DropdownOption> GetAvailableGlobalKeyOptions()
+        private static List<DropdownOption> GetAvailableConditionOptions()
         {
             List<DropdownOption> options = new List<DropdownOption> { new DropdownOption("", "None") };
 
-            foreach (KeyValuePair<string, string> key in GlobalKeyType.Labeled)
-                options.Add(new DropdownOption(key.Key, key.Value));
+            foreach (ProgressionCondition condition in ProgressionConditions.All)
+                options.Add(new DropdownOption(condition.Id, condition.Label));
 
             return options;
         }
@@ -952,8 +950,8 @@ namespace WizshBoneTwitchIntegration.Gui
 
             m_userInputToggle.isOn = m_working.userInput;
             m_ignoreSafezoneToggle.isOn = m_working.ignoreWard;
-            m_addConditionDropdown.SetOptions(EnsureIncludesCurrentValue(GetAvailableGlobalKeyOptions(), m_working.globalKeyAdd), m_working.globalKeyAdd ?? "");
-            m_removeConditionDropdown.SetOptions(EnsureIncludesCurrentValue(GetAvailableGlobalKeyOptions(), m_working.globalKeyRemove), m_working.globalKeyRemove ?? "");
+            m_addConditionDropdown.SetOptions(EnsureIncludesCurrentValue(GetAvailableConditionOptions(), m_working.unlockCondition), m_working.unlockCondition ?? "");
+            m_removeConditionDropdown.SetOptions(EnsureIncludesCurrentValue(GetAvailableConditionOptions(), m_working.lockCondition), m_working.lockCondition ?? "");
         }
 
         // ── nav row ───────────────────────────────────────────────────────

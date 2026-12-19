@@ -420,9 +420,17 @@ namespace WizshBoneTwitchIntegration.Components
                     string chestRedeemerId = chestTag != null && chestTag.HasRedeemer ? chestTag.RedeemerId : null;
                     string followPlayerName = m_netView.GetZDO().GetString(s_followPlayerHash, "");
 
+                    // This game can be another player's (the chest's owner): the conditions are the spawner's, as they
+                    // were when the chest spawned. A chest saved without them uses this game's own.
+                    SpawnerSettings spawner = SpawnerSettings.Read(m_netView.GetZDO());
+
                     foreach (CreatureData creature in spawnData.creatureData)
                     {
-                        if (!ProgressionHelper.IsAllowedByGlobalKeys(creature.globalKeyAdd, creature.globalKeyRemove))
+                        bool allowed = spawner != null
+                            ? spawner.IsAllowed(creature.unlockCondition, creature.lockCondition)
+                            : ProgressionHelper.IsAllowed(creature.unlockCondition, creature.lockCondition);
+
+                        if (!allowed)
                             continue;
 
                         if (creature.amount > 0)

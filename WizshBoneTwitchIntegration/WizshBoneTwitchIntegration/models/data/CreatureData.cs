@@ -15,8 +15,14 @@ namespace WizshBoneTwitchIntegration.Models
         public string emissionColor = null;
         public float damageScale = 0;
         public bool friendly = false;
-        public string globalKeyAdd = "";
-        public string globalKeyRemove = "";
+        // When the creature spawns (ProgressionConditions ids, "" = none): once unlockCondition is reached, until
+        // lockCondition is. Checked by ProgressionHelper.IsAllowed.
+        public string unlockCondition = "";
+        public string lockCondition = "";
+
+        // MIGRATION(1.0.3): profile step 3, conditions. Read-only legacy keys, see RedeemData.globalKeyAdd.
+        public string globalKeyAdd;
+        public string globalKeyRemove;
         // The creature's Character group (m_group): creatures sharing a non-empty group never treat each
         // other as enemies, even when their factions would. Null = keep the prefab's own group.
         public string group = null;

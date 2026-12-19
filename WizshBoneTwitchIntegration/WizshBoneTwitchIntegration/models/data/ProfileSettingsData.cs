@@ -42,6 +42,11 @@ namespace WizshBoneTwitchIntegration.Models
         public string redeemTitlePrefix = "WBTI";
         public int redeemsDiscountPercent = 0;
 
+        // Kill conditions of redeems and creatures (ProgressionConditions): true = this player's own kills
+        // (their character's kill stats), false = the world's keys, shared by everyone in the world.
+        // Material conditions are always the player's own.
+        public bool progressionPerPlayer = true;
+
         // Rejections: auto reject (cancel + refund) redeems that arrive while the streamer is in
         // one of these states.
         public bool rejectWhenPaused = true;
@@ -76,8 +81,8 @@ namespace WizshBoneTwitchIntegration.Models
         /// <summary>
         /// Copies the player's own settings: the ones an accepted sync keeps (SYNC_ISSUES.md
         /// decision 4) and a locked built-in profile still lets its user change. That is the
-        /// Settings tab's whole Redeems section (login, auto resolve, prefix, the three rejects)
-        /// plus the discount, all of Chatting, Deaths and Status HUD, and "Show safe zone message".
+        /// Settings tab's whole Redeems section (login, auto resolve, prefix, the three rejects,
+        /// per-player progression) plus the discount, all of Chatting, Deaths and Status HUD, and "Show safe zone message".
         /// Everything else is the profile's shared content. Keep in sync with the Settings/Home tab
         /// rows that stay editable on a locked profile.
         /// </summary>
@@ -100,6 +105,7 @@ namespace WizshBoneTwitchIntegration.Models
             enableRedeemsOnLogin = source.enableRedeemsOnLogin;
             autoResolveRedeems = source.autoResolveRedeems;
             redeemsDiscountPercent = source.redeemsDiscountPercent;
+            progressionPerPlayer = source.progressionPerPlayer;
 
             hudPosition = source.hudPosition;
             hudOffsetX = source.hudOffsetX;

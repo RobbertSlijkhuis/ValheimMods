@@ -31,9 +31,18 @@ namespace WizshBoneTwitchIntegration.Models
         public int maxPerStream = 0;
         public int maxPerUserPerStream = 0;
 
-        public string globalKeyAdd = "";
+        // When the redeem is offered (ProgressionConditions ids, "" = none): once unlockCondition is reached,
+        // until lockCondition is. Checked by ProgressionHelper.IsAllowed.
+        public string unlockCondition = "";
 
-        public string globalKeyRemove = "";
+        public string lockCondition = "";
+
+        // MIGRATION(1.0.3): profile step 3, conditions (ProfileMigrationHelper.MigrateConditions).
+        // Read-only legacy keys: unlockCondition/lockCondition used to be called globalKeyAdd/globalKeyRemove. They are
+        // only ever deserialized (null is never written back) so ProfileMigrationHelper can carry them over.
+        public string globalKeyAdd;
+
+        public string globalKeyRemove;
 
         public bool ignoreWard = false;
 

@@ -17,6 +17,9 @@ namespace WizshBoneTwitchIntegration.Helpers
     {
         public static ProfileSettingsData Current = new ProfileSettingsData();
 
+        // progressionPerPlayer as last applied by ApplyToLiveComponents; null before the first apply.
+        private static bool? s_appliedProgressionPerPlayer;
+
         /// <summary>
         /// Re-reads the active profile's profile.yaml and re-applies every live side effect
         /// that used to live in PluginConfig.cs's SettingChanged handlers. Called at startup,
@@ -123,6 +126,14 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// </summary>
         public static void ApplyToLiveComponents()
         {
+            // A change of where kill conditions come from changes which redeems are offered (a Settings tab edit, a
+            // profile switch, a sync). Not on the first apply: nothing has been offered by the old value yet.
+            bool progressionSourceChanged = s_appliedProgressionPerPlayer.HasValue && s_appliedProgressionPerPlayer.Value != Current.progressionPerPlayer;
+            s_appliedProgressionPerPlayer = Current.progressionPerPlayer;
+
+            if (progressionSourceChanged)
+                ProgressionHelper.NotifyChanged();
+
             TwitchChatting chatting = Game.instance?.gameObject.GetComponent<TwitchChatting>();
             if (chatting != null)
             {

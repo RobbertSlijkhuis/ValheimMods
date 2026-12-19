@@ -223,7 +223,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             int total = ours + (others ?? 0);
             bool over = total > max;
 
-            // A global key that isn't in the world yet would raise the slots in use to the warn threshold when it's added.
+            // A condition this player hasn't reached yet would raise the slots in use to the warn threshold once reached.
             bool unlockOver = GetUnlockWarnings(customRewards, others ?? 0).Count > 0;
             bool nearLimit = total >= SlotsWarnThreshold || unlockOver;
 
@@ -244,30 +244,30 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         }
 
         /// <summary>
-        /// The global keys that would raise the slots in use to the warn threshold (<see cref="SlotsWarnThreshold"/>)
-        /// or beyond once the world gains them (the next boss, a first troll kill...), with the slots they would use.
-        /// Keys that don't add any redeem are left out, so being at 45 already
-        /// doesn't list every key. Empty outside a world, where global keys don't exist, and for keys the world
-        /// already has (those are in the current count).
+        /// The conditions that would raise the slots in use to the warn threshold (<see cref="SlotsWarnThreshold"/>)
+        /// or beyond once this player reaches them (the next boss, a first troll kill, a new metal...), with the slots
+        /// they would use. Conditions that don't add any redeem are left out, so being at 45 already doesn't list every
+        /// one. Empty outside a world, and while the conditions can't be checked; conditions already reached are left
+        /// out too (those are in the current count).
         /// </summary>
         private static List<(string Label, int After)> GetUnlockWarnings(TwitchCustomRewards customRewards, int others)
         {
             List<(string Label, int After)> warnings = new List<(string Label, int After)>();
 
-            if (ZoneSystem.instance == null)
+            if (ZoneSystem.instance == null || !ProgressionHelper.IsReady)
                 return warnings;
 
             int current = customRewards.CountPushedRedeems() + others;
 
-            foreach (KeyValuePair<string, string> key in GlobalKeyType.Labeled)
+            foreach (ProgressionCondition condition in ProgressionConditions.All)
             {
-                if (ZoneSystem.instance.GetGlobalKey(key.Key))
+                if (ProgressionHelper.IsMet(condition.Id))
                     continue;
 
-                int after = customRewards.CountPushedRedeemsAfter(key.Key) + others;
+                int after = customRewards.CountPushedRedeemsAfter(condition.Id) + others;
 
                 if (after >= SlotsWarnThreshold && after > current)
-                    warnings.Add((key.Value, after));
+                    warnings.Add((condition.Label, after));
             }
 
             return warnings;
@@ -310,7 +310,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             List<(string Label, int After)> unlockWarnings = GetUnlockWarnings(customRewards, others ?? 0);
             string unlockLines = unlockWarnings.Count == 0
                 ? ""
-                : "\nSlots once the world gets:\n" + string.Join("\n", unlockWarnings.Select(w =>
+                : "\nSlots once you reach:\n" + string.Join("\n", unlockWarnings.Select(w =>
                     $"  {w.Label}: {ColorBySlots($"{w.After} / {max}", w.After)}"));
 
             if (others == null)

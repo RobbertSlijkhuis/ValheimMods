@@ -292,6 +292,9 @@ namespace WizshBoneTwitchIntegration.Commands
             // MIGRATION(1.0.3): 12b. Profile step 3, "commandable" as it worked in 1.0.2.
             TestCommandableMigration();
 
+            // MIGRATION(1.0.3): 12c. Profile step 3, globalKeyAdd/globalKeyRemove into unlockCondition/lockCondition.
+            TestConditionsMigration();
+
             // 13. Rename
             string renameTarget = NewTestName("ren");
             m_report.Check(ProfileManager.CreateProfile(renameTarget, out _), "Rename: create target profile");
@@ -470,6 +473,68 @@ namespace WizshBoneTwitchIntegration.Commands
             ModData read = ExtraConfigHelper.ReadRedeemsConfig(path, out bool migrated);
             m_report.Check(migrated && read?.version == ProfileMigrationHelper.CurrentVersion, "Commandable: a version 2 file reads as version 3");
             m_report.Check(read?.redeems?[0]?.creatureData?.list?[0]?.commandable == true, "Commandable: its friendly Wolf is commandable after the read");
+        }
+
+        // MIGRATION(1.0.3): profile step 3, conditions. Remove with the other MIGRATION(1.0.3) parts.
+        /// <summary>
+        /// The step itself on a redeem, its creatures, a chest creature and a creature group: known keys move (in any
+        /// case, saved as the condition's id), an unknown one is dropped, the old fields are cleared. Then the whole read
+        /// of a version 2 file. Run in a world: the version only goes up after the first player spawn.
+        /// </summary>
+        private void TestConditionsMigration()
+        {
+            CreatureData redeemCreature = new CreatureData { prefabName = "Troll", globalKeyAdd = "killedtroll", globalKeyRemove = "" };
+            CreatureData chestCreature = new CreatureData { prefabName = "Bat", globalKeyRemove = "Defeated_Bonemass" };
+            CreatureData groupCreature = new CreatureData { prefabName = "Surtling", globalKeyAdd = "some_unknown_key" };
+            CreatureData untouched = new CreatureData { prefabName = "Boar" };
+
+            RedeemData redeem = new RedeemData
+            {
+                title = "Conditions test",
+                globalKeyAdd = "defeated_eikthyr",
+                globalKeyRemove = "defeated_gdking",
+                creatureData = new SpawnCreatureData { list = new List<CreatureData> { redeemCreature, untouched } },
+                chestData = new SurpriseChestData
+                {
+                    items = new List<SurpriseChestSpawnData> { new SurpriseChestSpawnData { creatureData = new List<CreatureData> { chestCreature } } },
+                },
+            };
+
+            var data = new ModData
+            {
+                redeems = new List<RedeemData> { redeem },
+                creatureGroups = new List<CreatureGroupData> { new CreatureGroupData { group = "test", list = new List<CreatureData> { groupCreature } } },
+            };
+
+            m_report.Check(ProfileMigrationHelper.MigrateConditions(data, "test") == 6, "Conditions: six old values moved or dropped");
+            m_report.Check(redeem.unlockCondition == "defeated_eikthyr" && redeem.lockCondition == "defeated_gdking", "Conditions: a redeem's keys moved");
+            m_report.Check(redeemCreature.unlockCondition == "killedtroll" && redeemCreature.lockCondition == "", "Conditions: a redeem creature's keys moved, an empty one stays empty");
+            m_report.Check(chestCreature.lockCondition == "defeated_bonemass", "Conditions: a chest creature's key moved, saved as the condition's id");
+            m_report.Check(groupCreature.unlockCondition == "", "Conditions: an unknown key is dropped");
+            m_report.Check(untouched.unlockCondition == "" && untouched.lockCondition == "", "Conditions: a creature without keys is left alone");
+            m_report.Check(redeem.globalKeyAdd == null && redeem.globalKeyRemove == null && redeemCreature.globalKeyAdd == null
+                && redeemCreature.globalKeyRemove == null && chestCreature.globalKeyRemove == null && groupCreature.globalKeyAdd == null,
+                "Conditions: the old fields are cleared");
+            m_report.Check(ProfileMigrationHelper.MigrateConditions(data, "test") == 0, "Conditions: running it again changes nothing");
+
+            string name = NewTestName("cond");
+            m_report.Check(ProfileManager.CreateProfile(name, out _), "Conditions: create profile");
+            Track(name);
+            string path = ProfileManager.GetRedeemPath(name);
+
+            // The old field names are what a version 2 file has: the legacy fields are still written while they are set.
+            var oldRedeem = new RedeemData { title = "Old conditions", type = RedeemType.Mist, globalKeyAdd = "defeated_dragon", globalKeyRemove = "defeated_goblinking" };
+            ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { oldRedeem });
+
+            string[] lines = File.ReadAllLines(path);
+            lines[0] = "version: 2";
+            File.WriteAllLines(path, lines);
+
+            ModData read = ExtraConfigHelper.ReadRedeemsConfig(path, out bool migrated);
+            RedeemData readRedeem = read?.redeems?[0];
+            m_report.Check(migrated && read?.version == ProfileMigrationHelper.CurrentVersion, "Conditions: a version 2 file reads as the current version");
+            m_report.Check(readRedeem?.unlockCondition == "defeated_dragon" && readRedeem?.lockCondition == "defeated_goblinking", "Conditions: its keys are the conditions after the read");
+            m_report.Check(readRedeem?.globalKeyAdd == null && readRedeem?.globalKeyRemove == null, "Conditions: its old fields are gone after the read");
         }
 
         /// <summary>
