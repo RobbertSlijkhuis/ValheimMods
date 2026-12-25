@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Jotunn.Managers;
-using TwitchSDK.Interop;
+using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using UnityEngine.UI;
 using WizshBoneTwitchIntegration.Commands;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.TwitchApi;
 using WizshBoneTwitchIntegration.TwitchIntegration;
+using WizshBoneTwitchIntegration.Types;
 
 namespace WizshBoneTwitchIntegration.Gui.Tabs
 {
@@ -15,8 +18,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
     /// Redeems tab content - list/toggle/test/copy/delete plus a profile quick-switcher (built
     /// directly against RedesignUI.dc.html's structure, mirroring <see cref="ProfilesTab"/>'s
     /// toolbar/column-header/row patterns), and the create/edit wizard
-    /// (<see cref="RedeemWizard"/>) swapped in over the list the same way
-    /// GUI_OLD/tabs/RedeemsTab.cs swaps its list/create views. Backend calls
+    /// (<see cref="RedeemWizard"/>) swapped in over the list. Backend calls
     /// (<see cref="RedeemManager"/>/<see cref="ProfileManager"/>) are reused unchanged.
     /// </summary>
     internal class RedeemsTab : IShellTabView
@@ -29,10 +31,11 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private readonly ConfirmDialog m_confirmDialog = new ConfirmDialog();
         private readonly CopyRedeemDialog m_copyRedeemDialog = new CopyRedeemDialog();
         private readonly RedeemWizard m_redeemWizard = new RedeemWizard();
+        private readonly SlotBreakdownDialog m_slotBreakdownDialog = new SlotBreakdownDialog();
 
         private SearchableDropdown m_profileDropdown;
         private Text m_titleText;
-        private Text m_slotsText;
+        private SlotsSummaryCard m_slotsCard;
         private Button m_newRedeemBtn;
 
         private readonly ColumnSortState m_sortState = new ColumnSortState("title");
@@ -41,7 +44,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// <summary>
         /// Wired up by <see cref="WizshBoneShellGUI"/> right after construction (same pattern as
         /// <see cref="HomeTab.OnCreateRedeemRequested"/>) so the Test action can close the whole shell
-        /// panel before running the redeem, matching GUI_OLD's <c>OnTestRedeem</c>.
+        /// panel before running the redeem.
         /// </summary>
         public Action OnCloseRequested;
 
@@ -62,15 +65,20 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private const float TitleY   = -30f;
         private const float TitleWidth = 300f;
         private const float DescriptionY = -50f;
-        private const float SlotsTextWidth = 480f;
-        // Centered under the top bar's Login/Logout button, not on the content area's own center.
-        private const float SlotsTextX = ShellTopBar.LoginButtonCenterX - ContentWidth / 2f;
-        private const int SlotsWarnThreshold = 40;
-        private const float ToolbarY = -99f;
-        private const float ColumnHeaderY = -136f;
-        private const float ListTopInset = 155f;
 
-        private const float SearchWidth = 300f;
+        // The Twitch slots card (SlotsSummaryCard) under the description, which is 20 high and centred on DescriptionY.
+        // The toolbar, column headers and list below it are moved down by SlotsCardShift to make room for it.
+        private const float SlotsCardGap = 10f;
+        private const float SlotsCardTopY = DescriptionY - 10f - SlotsCardGap;
+        private const float SlotsCardHeight = 80f;
+        private const float SlotsCardShift = SlotsCardGap + SlotsCardHeight;
+
+        private const float ToolbarY = -99f - SlotsCardShift;
+        private const float ColumnHeaderY = -136f - SlotsCardShift;
+        private const float ListTopInset = 155f + SlotsCardShift;
+
+        // Narrowed from 300 to make room for the 80-wide Retry button after the history button.
+        private const float SearchWidth = 220f;
         private const float ToolbarButtonSpacing = 10f;
         private const float NewRedeemBtnWidth = 150f;
         private const float HistoryBtnWidth = 160f;
@@ -127,6 +135,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             m_confirmDialog.Init();
             m_copyRedeemDialog.Init();
+            m_slotBreakdownDialog.Init();
 
             // UIContainer.Create defaults to inactive - fine for every other tab's own m_root,
             // since WizshBoneShellGUI.SelectTab explicitly activates whichever tab root is
@@ -141,14 +150,32 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "These are your channel point rewards. Create, edit and toggle them here, and use View history to complete redeems or refund points.",
                 m_listRoot, new Vector2(0f, DescriptionY), width: ContentWidth - 2f * ContentMargin);
 
-            m_slotsText = GuiHelper.CreateTabDescription(
-                "", m_listRoot, new Vector2(SlotsTextX, TitleY), width: SlotsTextWidth);
-            m_slotsText.alignment = TextAnchor.MiddleCenter;
-            m_slotsText.gameObject.AddComponent<TooltipTrigger>().Init(BuildSlotsTooltip);
+            // A smaller version of the slot breakdown dialog's "Right now" card.
+            m_slotsCard = SlotsSummaryCard.Create(m_listRoot, new Vector2(0f, SlotsCardTopY), ContentWidth - 2f * ContentMargin,
+                new SlotsSummaryCard.Options
+                {
+                    Title = "Twitch slots",
+                    Height = SlotsCardHeight,
+                    Padding = 12f,
+                    LabelY = -18f,
+                    ValueY = -40f,
+                    BarY = -64f,
+                    BarHeight = 8f,
+                    TotalFontSize = 16,
+                    TotalNumberSize = 24,
+                    StatValueFontSize = 18,
+                    OnDetails = m_slotBreakdownDialog.Show,
+                    OnRetry = OnRetryPush,
+                });
 
             // Unsubscribe first so a re-run of Create can't stack a second handler.
-            TwitchCustomRewards.ChannelRewardCountsChanged -= OnChannelRewardCountsChanged;
-            TwitchCustomRewards.ChannelRewardCountsChanged += OnChannelRewardCountsChanged;
+            TwitchCustomRewards.ChannelRewardCountsChanged -= OnSlotsMayHaveChanged;
+            TwitchCustomRewards.ChannelRewardCountsChanged += OnSlotsMayHaveChanged;
+
+            // A kill or a new material changes which redeems take a slot. With redeems on, the sync that follows also
+            // fires ChannelRewardCountsChanged, but with redeems off or logged out nothing else would update the card.
+            ProgressionHelper.Changed -= OnSlotsMayHaveChanged;
+            ProgressionHelper.Changed += OnSlotsMayHaveChanged;
 
             BuildToolbar();
             BuildColumnHeaders();
@@ -170,8 +197,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// <summary>
         /// Re-populates the row list and profile dropdown. Call whenever the shell re-shows this
         /// tab (redeems/profiles on disk may have changed via sync, the Profiles tab, or another
-        /// session). Doesn't force the wizard closed if it's open - matches GUI_OLD's Refresh(),
-        /// which only ever touched the list view regardless of which sub-view was showing.
+        /// session). Doesn't force the wizard closed if it's open: it only touches the list view
+        /// regardless of which sub-view is showing.
         /// </summary>
         public void Refresh()
         {
@@ -183,81 +210,49 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 Game.instance.gameObject.GetComponent<TwitchCustomRewards>().RefreshChannelRewardCounts();
         }
 
-        // A lookup finished (or logout cleared it) while the tab may already be open - e.g. it was opened
-        // before logging in. Only touches the label when the list view is actually showing; the wizard
-        // and other tabs refresh it themselves when they come back (RefreshList).
-        private void OnChannelRewardCountsChanged()
+        /// <summary>
+        /// Unsubscribes from the static <see cref="TwitchCustomRewards.ChannelRewardCountsChanged"/> and
+        /// <see cref="ProgressionHelper.Changed"/>, which outlive this tab. Called by <see cref="WizshBoneShellGUI.Dispose"/>
+        /// at the end of the session.
+        /// </summary>
+        public void Dispose()
+        {
+            TwitchCustomRewards.ChannelRewardCountsChanged -= OnSlotsMayHaveChanged;
+            ProgressionHelper.Changed -= OnSlotsMayHaveChanged;
+        }
+
+        // A lookup finished (or logout cleared it), or the player's progression changed, while the tab may already be
+        // open - e.g. it was opened before logging in. Only touches the card when the list view is actually showing;
+        // the wizard and other tabs refresh it themselves when they come back (RefreshList).
+        private void OnSlotsMayHaveChanged()
         {
             if (m_listRoot != null && m_listRoot.activeInHierarchy)
-                UpdateSlotsText();
+                UpdateSlotsCard();
         }
 
         /// <summary>
-        /// "Twitch slots" counter: Twitch caps a channel at 50 custom rewards, shared with rewards the
+        /// "Twitch slots" card: Twitch caps a channel at 50 custom rewards, shared with rewards the
         /// streamer made themselves. Only enabled redeems are sent to Twitch, so they are what's counted.
         /// </summary>
-        private void UpdateSlotsText()
+        private void UpdateSlotsCard()
         {
-            if (m_slotsText == null || Game.instance == null)
+            if (m_slotsCard == null || Game.instance == null)
                 return;
 
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-            int ours = customRewards.CountPushedRedeems();
-            int? others = customRewards.IsLoggedIn ? customRewards.OtherChannelRewards : null;
-            int max = TwitchRewardLimitHelper.MaxRewards;
-
-            int total = ours + (others ?? 0);
-            bool over = total > max;
-
-            bool nearLimit = total >= SlotsWarnThreshold;
-
-            // The "used / max" figure is Valheim yellow. From the warn threshold the whole line is orange,
-            // and red once over the limit - the yellow is dropped then so it doesn't soften the warning.
-            string usage = over || nearLimit ? $"{total} / {max}" : Emphasis.Of($"{total} / {max}");
-
-            m_slotsText.text = others == null
-                ? $"Twitch slots: {usage} estimate"
-                : $"Twitch slots: {usage} used";
-            m_slotsText.color = over ? Color.red
-                : nearLimit ? GUIManager.Instance.ValheimOrange
-                : GUIManager.Instance.ValheimBeige;
+            m_slotsCard.Refresh(Game.instance.gameObject.GetComponent<TwitchCustomRewards>());
         }
 
-        /// <summary>
-        /// Hover text of the slots counter: how many slots this mod's enabled redeems take and how many
-        /// rewards the channel already has on Twitch. Evaluated each time the tooltip opens.
-        /// </summary>
-        private static string BuildSlotsTooltip()
+        private void OnRetryPush()
         {
-            string title = $"<b><color=#{ColorUtility.ToHtmlStringRGB(GUIManager.Instance.ValheimOrange)}>Twitch slots</color></b>";
-
-            if (Game.instance == null)
-                return title;
-
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-            int ours = customRewards.CountPushedRedeems();
-            int? others = customRewards.IsLoggedIn ? customRewards.OtherChannelRewards : null;
-            int max = TwitchRewardLimitHelper.MaxRewards;
-
-            string oursLine = $"This mod (enabled): {Emphasis.Of(ours.ToString())}";
-
-            if (others == null)
-            {
-                return $"{title}\n{oursLine}\nAlready on Twitch: unknown (not logged in, or Twitch could not be reached)." +
-                       $"\nTwitch allows {max} in total.";
-            }
-
-            int total = ours + others.Value;
-            return $"{title}\n{oursLine}" +
-                   $"\nAlready on Twitch: {Emphasis.Of(others.Value.ToString())}" +
-                   $"\nTotal: {Emphasis.Of($"{total} / {max}")}";
+            if (Game.instance != null)
+                Game.instance.gameObject.GetComponent<TwitchCustomRewards>().RetryPush();
         }
 
         /// <summary>
         /// Called when the active profile's redeems were replaced (sync, switch, import or reload).
         /// An open wizard was working on the old data - saving it would fail, or add the redeem to
-        /// the wrong profile - and for a profile that just became synced would still allow saving
-        /// over it, so it is closed without saving before the list refreshes.
+        /// the wrong profile - or overwrite what just came in, so it is closed without saving before
+        /// the list refreshes.
         /// </summary>
         public void OnActiveProfileReplaced(ProfileManager.ActiveProfileChange reason)
         {
@@ -277,6 +272,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 case ProfileManager.ActiveProfileChange.Sync:   return "This profile was just updated by a sync";
                 case ProfileManager.ActiveProfileChange.Switch: return "The active profile was switched";
                 case ProfileManager.ActiveProfileChange.Import: return "This profile was just replaced by an import";
+                case ProfileManager.ActiveProfileChange.Restore: return "This profile was just restored from a backup";
                 default:                                        return "This profile was reloaded from disk";
             }
         }
@@ -454,12 +450,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             // Total redeems in the active profile - deliberately not the search-filtered count.
             // CreateTitle upper-cases its text, so match that here.
             m_titleText.text = $"REDEEMS ({RedeemHelper.redeems.Count})";
-            UpdateSlotsText();
+            UpdateSlotsCard();
 
-            // A synced profile is read-only here: no new redeems, no toggling/deleting, and Edit
+            // A locked built-in profile is read-only here: no new redeems, no toggling/deleting, and Edit
             // becomes a view-only "Show" (see BuildRow).
-            bool isSynced = IsActiveProfileSynced();
-            m_newRedeemBtn.interactable = !isSynced;
+            bool isReadOnly = IsActiveProfileReadOnly();
+            m_newRedeemBtn.interactable = !isReadOnly;
 
             float yOffset = -(ListRow.ListTopPadding + ListRow.ItemHeight / 2f);
             int rowIndex = 0;
@@ -473,7 +469,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     && redeem.type.IndexOf(m_searchText, StringComparison.OrdinalIgnoreCase) < 0)
                     continue;
 
-                BuildRow(redeem, yOffset, rowIndex, isSynced);
+                BuildRow(redeem, yOffset, rowIndex, isReadOnly);
                 yOffset -= ListRow.ItemHeight + ListRow.ItemSpacing;
                 rowIndex++;
             }
@@ -482,8 +478,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             contentRt.sizeDelta = new Vector2(contentRt.sizeDelta.x, Mathf.Abs(yOffset) + ListRow.ItemHeight / 2f);
         }
 
-        // Synced or locked built-in: either way the active profile's redeems can't be edited.
-        private static bool IsActiveProfileSynced()
+        // A locked built-in profile's redeems can't be edited.
+        private static bool IsActiveProfileReadOnly()
         {
             return ProfileManager.IsReadOnlyProfile(ProfileManager.ActiveProfile);
         }
@@ -493,30 +489,27 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// already disabled/hidden for read-only profiles (see <see cref="BuildRow"/>); this is the
         /// backstop for entry points that aren't a button on this tab (Home's "Create a new redeem").
         /// </summary>
-        private static bool BlockedBySync()
+        private static bool BlockedByReadOnly()
         {
-            if (!IsActiveProfileSynced())
+            if (!IsActiveProfileReadOnly())
                 return false;
 
-            string reason = ProfileManager.IsLockedProfile(ProfileManager.ActiveProfile)
-                ? "This is a built-in profile and read-only."
-                : "This profile is synced and read-only - only the owner can change it.";
-            ToastNotifications.Show(reason, ToastType.Warning);
+            ToastNotifications.Show("This is a built-in profile and read-only.", ToastType.Warning);
             return true;
         }
 
-        private void BuildRow(RedeemData redeem, float yOffset, int rowIndex, bool isSynced)
+        private void BuildRow(RedeemData redeem, float yOffset, int rowIndex, bool isReadOnly)
         {
             RedeemData captured = redeem;
 
             var (row, rowBackground) = ListRow.Create(m_redeemListContainer, "RedeemRow", yOffset);
             var revealOnHover = new List<GameObject>();
 
-            Color toggleColor = captured.enabled ? new Color(0.2f, 0.8f, 0.2f) : new Color(0.8f, 0.2f, 0.2f);
+            Color toggleColor = captured.enabled ? GuiHelper.BrightGreenColor : GuiHelper.BrightRedColor;
             GameObject toggleBtn = ListRow.CreateActionButton(row, captured.enabled ? "On" : "Off", ColOnX - 5f, ColOnTextW - 10f, ListRow.ItemHeight, toggleColor, () => OnToggleRedeem(captured));
             toggleBtn.SetActive(true);
-            // Still shows On/Off on a synced profile, just can't be flipped.
-            toggleBtn.GetComponent<Button>().interactable = !isSynced;
+            // Still shows On/Off on a read-only profile, just can't be flipped.
+            toggleBtn.GetComponent<Button>().interactable = !isReadOnly;
 
             // Shows the Twitch-facing (prefixed) title - RedeemData.title itself is stored
             // prefix-free, see RedeemManager.GetFullTitle.
@@ -545,7 +538,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 position: new Vector2(ColTypeX, 0f),
                 font: GUIManager.Instance.AveriaSerifBold,
                 fontSize: GuiFieldBuilder.FieldFontSize,
-                color: new Color(0.56f, 0.7f, 0.79f, 1f),
+                color: GuiHelper.BlueGreyColor,
                 outline: true,
                 outlineColor: Color.black,
                 width: ColTypeW,
@@ -579,8 +572,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             testBtn.AddComponent<TooltipTrigger>().Init("Trigger redeem", "Triggers this redeem's effect in-game right now, no Twitch redemption needed.");
             revealOnHover.Add(testBtn);
 
-            // A synced profile can be looked at but not changed: "Show" opens the wizard view-only.
-            GameObject editBtn = isSynced
+            // A read-only profile can be looked at but not changed: "Show" opens the wizard view-only.
+            GameObject editBtn = isReadOnly
                 ? ListRow.CreateActionButton(row, "Show", BtnEditX, ActionBtnWidth, ListRow.ItemHeight, GUIManager.Instance.ValheimBeige, () => OpenView(captured))
                 : ListRow.CreateActionButton(row, "Edit", BtnEditX, ActionBtnWidth, ListRow.ItemHeight, Color.cyan, () => OpenEdit(captured));
             revealOnHover.Add(editBtn);
@@ -588,8 +581,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             GameObject copyBtn = ListRow.CreateActionButton(row, "Copy", BtnCopyX, ActionBtnWidth, ListRow.ItemHeight, GUIManager.Instance.ValheimBeige, () => OnCopyRedeem(captured));
             revealOnHover.Add(copyBtn);
 
-            // No Delete on a synced profile (hidden rather than disabled, like the old GUI).
-            if (!isSynced)
+            // No Delete on a read-only profile (hidden rather than disabled, like the old GUI).
+            if (!isReadOnly)
             {
                 GameObject deleteBtn = ListRow.CreateActionButton(row, "X", BtnDeleteX, DeleteBtnWidth, ListRow.ItemHeight, Color.red, () => OnDeleteRedeem(captured));
                 deleteBtn.SetActive(true);
@@ -607,7 +600,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// </summary>
         public void OpenCreate()
         {
-            if (BlockedBySync())
+            if (BlockedByReadOnly())
                 return;
 
             m_listRoot.SetActive(false);
@@ -616,7 +609,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private void OpenEdit(RedeemData redeem)
         {
-            if (BlockedBySync())
+            if (BlockedByReadOnly())
                 return;
 
             m_listRoot.SetActive(false);
@@ -644,22 +637,35 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private void OnToggleRedeem(RedeemData redeem)
         {
-            if (BlockedBySync())
+            if (BlockedByReadOnly())
                 return;
 
             TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
             string fullTitle = RedeemManager.GetFullTitle(redeem);
 
-            // HasUnresolvedRedeemsFor/history entries key off the Twitch-facing (prefixed) title,
-            // not RedeemData.title - see RedeemManager.GetFullTitle.
             bool willDisable = redeem.enabled;
-            if (willDisable && customRewards.HasUnresolvedRedeemsFor(fullTitle))
+
+            // Room on Twitch: the reward stays there, disabled, so the redeems waiting on it can still be completed or
+            // refunded from the history. No warning needed.
+            if (willDisable && customRewards.CanKeepDisabled(redeem))
+            {
+                customRewards.KeepDisabled(redeem);
+                RedeemManager.SetEnabled(redeem, false, out string keepError);
+                ToastNotifications.Show(keepError ?? $"'{fullTitle}' disabled. Its reward stays hidden on Twitch, so redeems still waiting on it can be completed or refunded.",
+                    keepError != null ? ToastType.Error : ToastType.Success);
+                RefreshList();
+                return;
+            }
+
+            // No room: the reward is removed from Twitch, which completes the redeems waiting on it.
+            if (willDisable && customRewards.HasUnresolvedRedeemsFor(redeem))
             {
                 m_confirmDialog.Show(
                     title:       "Disable Redeem",
-                    description: $"Auto-resolve is off. Pending '{fullTitle}' redeems won't be refunded automatically. Are you sure?",
+                    description: $"Pending '{fullTitle}' redeems can no longer be completed or refunded. Are you sure?",
                     onConfirm:   () =>
                     {
+                        customRewards.ForgetKeptDisabled(redeem);
                         RedeemManager.SetEnabled(redeem, false, out string disableError);
                         ToastNotifications.Show(disableError ?? $"'{fullTitle}' disabled.", disableError != null ? ToastType.Error : ToastType.Success);
                         RefreshList();
@@ -670,6 +676,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 return;
             }
 
+            // Enabling, or disabling with the reward removed: no earlier mark to keep it hidden on Twitch may stay behind.
+            customRewards.ForgetKeptDisabled(redeem);
             RedeemManager.SetEnabled(redeem, !redeem.enabled, out string error);
             ToastNotifications.Show(error ?? $"'{fullTitle}' {(redeem.enabled ? "enabled" : "disabled")}.", error != null ? ToastType.Error : ToastType.Success);
             RefreshList();
@@ -678,7 +686,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private void OnTestRedeem(RedeemData redeem)
         {
             // A background row's Test button is still clickable while these dialogs are open (no
-            // full-screen blocker) - close everything first, matching GUI_OLD's OnTestRedeem, so
+            // full-screen blocker) - close everything first, so
             // nothing is left orphaned on screen holding an outstanding InputBlockGate.Push().
             m_confirmDialog.Hide();
             m_copyRedeemDialog.Hide();
@@ -687,13 +695,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
 
-            // The title must match what TwitchCustomRewards.HandleRedeem looks the redeem up by - the
-            // Twitch-facing (prefixed) title, not the raw RedeemData.title.
-            CustomRewardEvent rewardEvent = TestRedeemEventHelper.Create(RedeemManager.GetFullTitle(redeem), redeem.points);
+            CustomRewardEvent rewardEvent = TestRedeemEventHelper.Create(redeem);
 
             FakeRedeemerCommand.Apply(rewardEvent); // debug: only does anything after WBTIFakeRedeemer
 
-            WizshBoneTwitchIntegration.useRedeemCommand = true;
             customRewards.HandleRedeem(rewardEvent);
         }
 
@@ -739,20 +744,38 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private void OnDeleteRedeem(RedeemData redeem)
         {
-            if (BlockedBySync())
+            if (BlockedByReadOnly())
                 return;
 
             string fullTitle = RedeemManager.GetFullTitle(redeem);
 
+            void Delete()
+            {
+                bool deleted = RedeemManager.DeleteRedeem(redeem, out string error);
+                ToastNotifications.Show(deleted ? $"'{fullTitle}' removed." : error, deleted ? ToastType.Success : ToastType.Error);
+                RefreshList();
+            }
+
+            // Deleting the redeem removes its reward from Twitch, which marks its waiting redemptions completed: they can
+            // no longer be refunded. Same warning as disabling (OnToggleRedeem).
+            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
+
+            if (customRewards != null && customRewards.HasUnresolvedRedeemsFor(redeem))
+            {
+                m_confirmDialog.Show(
+                    title:       "Delete Redeem",
+                    description: $"Pending '{fullTitle}' redeems can no longer be completed or refunded. Delete it anyway?\nThis cannot be undone.",
+                    onConfirm:   Delete,
+                    confirmText: "Delete",
+                    cancelText:  "Open history",
+                    onCancel:    () => OnOpenHistoryRequested?.Invoke());
+                return;
+            }
+
             m_confirmDialog.Show(
                 title:       "Delete Redeem",
                 description: $"Are you sure you want to delete '{fullTitle}'?\nThis cannot be undone.",
-                onConfirm:   () =>
-                {
-                    bool deleted = RedeemManager.DeleteRedeem(redeem, out string error);
-                    ToastNotifications.Show(deleted ? $"'{fullTitle}' removed." : error, deleted ? ToastType.Success : ToastType.Error);
-                    RefreshList();
-                },
+                onConfirm:   Delete,
                 confirmText: "Delete");
         }
     }

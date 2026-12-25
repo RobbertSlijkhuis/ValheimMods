@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.Types;
 
@@ -73,26 +74,55 @@ namespace WizshBoneTwitchIntegration.Gui
             for (int i = 0; i < roots.Length; i++)
                 layouts[i] = new Step2RowLayout(roots[i], list.CardContentTopY, list.CardContentWidth);
 
+            Toggle commandable = null;
+            Action refreshEquipItems = null;
+
             generalHead?.Invoke(layouts[0]);
-            BuildGeneralTab(layouts[0], creature, onLabelChanged, allowDropsDefault);
-            BuildAppearanceTab(layouts[1], creature);
-            BuildBehaviorTab(layouts[2], creature);
+            BuildGeneralTab(layouts[0], creature, onLabelChanged, allowDropsDefault, onPrefabPicked: () =>
+            {
+                // A newly picked creature starts with what the base game has for it.
+                creature.commandable = RedeemPrefabCatalog.IsCommandableCreature(creature.prefabName);
+
+                // Not built yet while the General tab picks the first creature for a new entry.
+                if (commandable != null)
+                    commandable.isOn = creature.commandable;
+
+                refreshEquipItems?.Invoke();
+            });
+            refreshEquipItems = BuildAppearanceTab(layouts[1], creature);
+            commandable = BuildBehaviorTab(layouts[2], creature);
             BuildSpawnTab(layouts[3], creature);
 
             for (int i = 0; i < layouts.Length; i++)
                 list.SetTabContentHeight(i, Mathf.Abs(layouts[i].CurrentY));
         }
 
-        private static void BuildGeneralTab(Step2RowLayout layout, CreatureData creature, Action onLabelChanged, bool allowDropsDefault)
+        private static void BuildGeneralTab(Step2RowLayout layout, CreatureData creature, Action onLabelChanged, bool allowDropsDefault, Action onPrefabPicked)
         {
+            string firstPrefab = RedeemPrefabCatalog.CreaturePrefabs.Count > 0 ? RedeemPrefabCatalog.CreaturePrefabs[0].Value : null;
+
+            // The dropdown shows its first option when no prefab is saved, so save that option too - otherwise it would
+            // display a creature that was never actually stored.
+            if (string.IsNullOrEmpty(creature.prefabName) && firstPrefab != null)
+            {
+                creature.prefabName = firstPrefab;
+                onPrefabPicked();
+                onLabelChanged?.Invoke();
+            }
+
             List<DropdownOption> prefabOptions = RedeemPrefabCatalog.EnsureIncludesCurrentValue(RedeemPrefabCatalog.CreaturePrefabs, creature.prefabName);
             layout.DropdownRow("Prefab name", "Which creature prefab gets spawned.",
                 prefabOptions, creature.prefabName, v =>
                 {
+                    // Picking the same creature again keeps the settings.
+                    if (v == creature.prefabName)
+                        return;
+
                     creature.prefabName = v;
+                    onPrefabPicked();
                     onLabelChanged?.Invoke();
                 },
-                defaultValue: null);
+                defaultValue: firstPrefab);
 
             layout.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
                 creature.announceMessage ?? "", "Optional announcement", v => creature.announceMessage = v, defaultValue: "");
@@ -112,12 +142,12 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => layout.IntRow("Level", "Star level of the creature (1 = none, up to 10 = max).",
                     creature.level, v => creature.level = v, defaultValue: 1, min: 1, max: 10),
                 () => layout.FloatRow("Max health", "Replaces the creature's maximum health. 0 = the creature's own. Health scaling from the profile settings is applied on top.",
-                    creature.maxHealth, v => creature.maxHealth = v, defaultValue: 0f, min: 0f));
+                    creature.maxHealth, v => creature.maxHealth = v, defaultValue: 0f, min: 0f, max: 1000000f));
 
             layout.PairRow(
                 () => layout.FloatRow("Health scale", "Overrides how strongly this creature's health scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
                     creature.healthScale, v => creature.healthScale = v, defaultValue: 0f, min: 0f),
-                () => layout.FloatRow("Damage scale", "Overrides how strongly this creature's damage scales with the player's progression. 0 = use the profile setting.",
+                () => layout.FloatRow("Damage scale", "Overrides how strongly this creature's damage scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
                     creature.damageScale, v => creature.damageScale = v, defaultValue: 0f, min: 0f));
 
             layout.PairRow(
@@ -133,7 +163,8 @@ namespace WizshBoneTwitchIntegration.Gui
                     creature.name ?? "", "Redeemer's name", v => creature.name = string.IsNullOrEmpty(v) ? null : v, defaultValue: ""));
         }
 
-        private static void BuildAppearanceTab(Step2RowLayout layout, CreatureData creature)
+        // Returns the action that fits Equip items to the current prefab, for when the prefab changes.
+        private static Action BuildAppearanceTab(Step2RowLayout layout, CreatureData creature)
         {
             BuildColorRow(layout, creature);
 
@@ -143,30 +174,65 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => layout.ToggleRow("Force color", $"Makes the {Emphasis.Of("Color")} above win even when the redeemer is a registered viewer with their own personal color. Off by default, so a viewer's own color takes priority.",
                     creature.forceColor, v => creature.forceColor = v, defaultValue: false));
 
-            List<string> equipValues = creature.equipItems ?? (creature.equipItems = new List<string>());
-            List<DropdownOption> equipOptions = RedeemPrefabCatalog.EquippableItemPrefabs;
+            // The row keeps this list for its reset button too, so a prefab change refills it in place
+            // instead of handing the row a new one.
+            var equipOptions = new List<DropdownOption>();
 
-            // A saved item that is no longer in the catalog still has to show up (and stay checked).
-            foreach (string value in equipValues)
-                equipOptions = RedeemPrefabCatalog.EnsureIncludesCurrentValue(equipOptions, value);
+            SearchableChecklist equipItems = layout.ChecklistRow("Equip items",
+                "Items the creature wears or holds, e.g. a helmet or a tankard. They are added to the creature's inventory and equipped; the slot is chosen by the item type and replaces whatever was there. A held item can be swapped out for a weapon when the creature has a target. Only available for Skeletons and Draugr (Draugr: held items and helmets only), and only lists the items this creature can use; picking another creature removes the ones it can't.",
+                equipOptions, creature.equipItems ?? new List<string>(), v => creature.equipItems = v);
 
-            layout.ChecklistRow("Equip items",
-                "Items the creature wears or holds, e.g. a helmet or a tankard. They are added to the creature's inventory and equipped; the slot is chosen by the item type and replaces whatever was there. A held item can be swapped out for a weapon when the creature has a target.",
-                equipOptions, equipValues, v => creature.equipItems = v);
+            Action refresh = () => RefreshEquipItems(equipItems, equipOptions, creature);
+            refresh();
 
             List<string> removeValues = creature.removeEquipment ?? (creature.removeEquipment = new List<string>());
             layout.ChecklistRow("Remove equipment",
                 $"Parts of the creature's default loadout to take away before the {Emphasis.Of("Equip items")} are equipped. Removed items leave its inventory, so it can't use them again. Warning: removing weapons also removes a creature's natural attacks and can leave it unable to attack. A weapon you add above sits alongside its default weapons unless you remove those too.",
                 RemoveEquipmentOptions, removeValues, v => creature.removeEquipment = v);
+
+            return refresh;
         }
 
-        private static void BuildBehaviorTab(Step2RowLayout layout, CreatureData creature)
+        // Fits Equip items to the creature's current prefab: removes saved items it can't use, lists
+        // only the items it can use, and disables the list when it isn't a supported creature.
+        // Runs when the creature is opened and when its prefab changes, so a profile is cleaned up as
+        // soon as the creature is opened (and saved with the redeem). CreatureGearHelper skips such
+        // items at spawn too, for profiles not opened since.
+        private static void RefreshEquipItems(SearchableChecklist checklist, List<DropdownOption> options, CreatureData creature)
         {
+            string prefab = creature.prefabName;
+            List<string> values = creature.equipItems ?? (creature.equipItems = new List<string>());
+
+            values.RemoveAll(item => !RedeemPrefabCatalog.CanEquip(prefab, item));
+
+            options.Clear();
+            options.AddRange(RedeemPrefabCatalog.GetEquippableItemsFor(prefab));
+
+            // A saved item that is no longer in the catalog still has to show up (and stay checked).
+            List<DropdownOption> withSaved = options;
+            foreach (string value in values)
+                withSaved = RedeemPrefabCatalog.EnsureIncludesCurrentValue(withSaved, value);
+
+            if (withSaved != options)
+            {
+                options.Clear();
+                options.AddRange(withSaved);
+            }
+
+            checklist.SetOptions(options, values);
+            checklist.Interactable = CreatureGearHelper.IsGearSupported(prefab);
+        }
+
+        // Returns the Commandable toggle, which changes along with the prefab.
+        private static Toggle BuildBehaviorTab(Step2RowLayout layout, CreatureData creature)
+        {
+            Toggle commandable = null;
+
             layout.PairRow(
                 () => layout.ToggleRow("Friendly", "Whether the creature is friendly toward the player.",
                     creature.friendly, v => creature.friendly = v, defaultValue: false),
-                () => layout.ToggleRow("Commandable", $"Requires {Emphasis.Of("Friendly")} to be enabled. Whether the player can command this creature.",
-                    creature.commandable, v => creature.commandable = v, defaultValue: false));
+                () => commandable = layout.ToggleRow("Commandable", $"Requires {Emphasis.Of("Friendly")} to be enabled. Whether the player can command this creature. Picking a creature sets this to what the game itself has for it.",
+                    creature.commandable, v => creature.commandable = v, getDefault: () => RedeemPrefabCatalog.IsCommandableCreature(creature.prefabName)));
 
             layout.PairRow(
                 () => layout.ToggleRow("Fully passive", "The creature never targets anything and nothing targets it, not even wild monsters. Players can still kill it manually.",
@@ -197,6 +263,8 @@ namespace WizshBoneTwitchIntegration.Gui
 
             layout.FloatRow("Speed multiplier", "Multiplies the creature's walking and running speed (1 = normal speed).",
                 creature.speedMultiplier, v => creature.speedMultiplier = v, defaultValue: 1f, min: 0f);
+
+            return commandable;
         }
 
         private static void BuildSpawnTab(Step2RowLayout layout, CreatureData creature)

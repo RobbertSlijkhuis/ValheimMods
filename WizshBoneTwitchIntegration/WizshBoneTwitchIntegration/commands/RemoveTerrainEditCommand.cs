@@ -1,8 +1,8 @@
 using Jotunn.Entities;
 using System;
-using System.Linq;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Commands
 {
@@ -20,33 +20,25 @@ namespace WizshBoneTwitchIntegration.Commands
 
                 if (args.Length > 0)
                 {
-                    scanRadius = float.Parse(args[0]);
+                    if (!NumberHelper.TryParseFloat(args[0], out scanRadius))
+                        throw new Exception("Invalid radius: " + args[0]);
                 }
 
                 if (Player.m_localPlayer == null)
                     throw new Exception("Player is null");
 
-                // The terrain-edit marker has no Collider, so it's looked up in its own static
-                // instance list by distance. Every terrain edit spawns one, permanent or timed.
-                int removed = 0;
-
-                foreach (TwitchTerrainReset marker in TwitchTerrainReset.Instances.ToList())
+                // Every terrain edit spawns a marker, permanent or timed. MIGRATION(1.0.3): IsOldMarker, for markers
+                // from 1.0.0 and 1.0.1, which have no redeem marker (see TwitchTerrainReset.IsOldMarker).
+                foreach (GameObject marker in RedeemSpawnHelper.Find(Player.m_localPlayer.transform.position, scanRadius,
+                    (zdo, go) => go.GetComponent<TwitchTerrainReset>() != null
+                        && (TwitchBasePersistentData.HasRedeemSpawnMark(zdo) || TwitchTerrainReset.IsOldMarker(zdo))))
                 {
-                    if (marker == null)
-                        continue;
-
-                    if (Vector3.Distance(marker.transform.position, Player.m_localPlayer.transform.position) > scanRadius)
-                        continue;
-
-                    marker.RemoveNow();
-                    removed++;
+                    marker.GetComponent<TwitchTerrainReset>().RemoveNow();
                 }
-
-                Jotunn.Logger.LogWarning($"[WBTI] Removed {removed} terrain edit(s)");
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError(e);
+                Jotunn.Logger.LogError($"[WBTI] {Name}: {e}");
             }
         }
     }

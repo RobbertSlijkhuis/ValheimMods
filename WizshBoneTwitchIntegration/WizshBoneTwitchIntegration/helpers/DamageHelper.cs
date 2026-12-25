@@ -22,6 +22,16 @@ namespace WizshBoneTwitchIntegration.Helpers
             return TwitchPersistentDamage.IsNearRecentHit(source.transform.position);
         }
 
+        // Smite's rod: the AOE_ROD object in lightningAOE. By design it keeps its prefab's own damage (a small target that
+        // rarely hits, but hits hard); the redeem's damage only sets the area Aoe.
+        private const string SmiteRodName = "AOE_ROD";
+
+        /// <summary>Whether this Aoe is Smite's rod.</summary>
+        public static bool IsSmiteRod(Aoe aoe)
+        {
+            return aoe.gameObject.name == SmiteRodName;
+        }
+
         /// <summary>
         /// Convert DamageData to HitData.DamageTypes
         /// </summary>
@@ -88,8 +98,15 @@ namespace WizshBoneTwitchIntegration.Helpers
             damages.m_pickaxe = 0f;
 
             float totalDamage = damages.GetTotalDamage();
-            damages.Modify(maxDamage / totalDamage);
-            damages.IncreaseEqually(armor * damageData.armorPercentage);
+
+            // Nothing to scale (only chop/pickaxe, or no damage at all): dividing by 0 would make every damage NaN.
+            if (totalDamage > 0f)
+            {
+                damages.Modify(maxDamage / totalDamage);
+                damages.IncreaseEqually(armor * damageData.armorPercentage);
+            }
+            else
+                Jotunn.Logger.LogWarning("[WBTI] Damage based on max health and armor has no damage to scale (only chop/pickaxe or none), using it unscaled.");
 
             damages.m_chop = originalChop;
             damages.m_pickaxe = originalPickaxe;

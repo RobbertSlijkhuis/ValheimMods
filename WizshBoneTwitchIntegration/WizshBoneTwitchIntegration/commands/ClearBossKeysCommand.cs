@@ -21,6 +21,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 ZoneSystem.instance.RemoveGlobalKey(GlobalKeyType.DefeatedYagluth);
                 ZoneSystem.instance.RemoveGlobalKey(GlobalKeyType.DefeatedQueen);
                 ZoneSystem.instance.RemoveGlobalKey(GlobalKeyType.DefeatedFader);
+                ZoneSystem.instance.RemoveGlobalKey(GlobalKeyType.DefeatedFrozenKing);
             }
             catch (Exception error)
             {

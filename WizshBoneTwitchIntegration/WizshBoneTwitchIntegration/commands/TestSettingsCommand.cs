@@ -34,6 +34,9 @@ namespace WizshBoneTwitchIntegration.Commands
             m_report = new SelfTestReport("WBTI");
             m_report.LogHeader("Settings");
 
+            if (m_report.RefuseWhileRedeemsLive("Settings"))
+                return;
+
             bool keepProfile = args.Any(a => a.Equals("--keep", StringComparison.OrdinalIgnoreCase));
 
             string originalActive = ProfileManager.ActiveProfile;
@@ -107,6 +110,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 rejectWhenPaused      = false,
                 rejectWhenSleeping    = false,
                 rejectWhenTeleporting = false,
+                progressionPerPlayer  = false,
 
                 wardEnabled       = false,
                 wardRecipe        = "Wood:99, Stone: 1, Iron:5",
@@ -124,6 +128,8 @@ namespace WizshBoneTwitchIntegration.Commands
                 showTopDeathCausers = true,
                 showTotalDeathCount = false,
                 showSafeZoneMessage = false,
+                deathSoundsEnabled = false,
+                deathSoundVolume = 0.35f,
                 wardMaxCount = 7,
             };
 
@@ -167,8 +173,66 @@ namespace WizshBoneTwitchIntegration.Commands
                 Jotunn.Logger.LogWarning("[WBTI] Settings self-test: no TwitchChatting component found (no world loaded?) - skipping live component checks.");
             }
 
-            // 5. Delete - last on purpose: doubles as the run's actual teardown (unless --keep).
+            // 5. Own settings (SYNC_ISSUES.md decision 4): an accepted sync keeps exactly these from the player's own
+            // profile and takes everything else from the sender. "edited" differs from the defaults in every field.
+            TestOwnSettings(edited);
+
+            // 6. Delete - last on purpose: doubles as the run's actual teardown (unless --keep).
             TestDelete(originalActive, keepProfile);
+        }
+
+        private void TestOwnSettings(ProfileSettingsData own)
+        {
+            ProfileSettingsData incoming = new ProfileSettingsData();
+            incoming.CopyPersonalSettingsFrom(own);
+
+            m_report.Check(
+                incoming.enableRedeemsOnLogin == own.enableRedeemsOnLogin
+                && incoming.autoResolveRedeems == own.autoResolveRedeems
+                && incoming.redeemTitlePrefix == own.redeemTitlePrefix
+                && incoming.redeemsDiscountPercent == own.redeemsDiscountPercent
+                && incoming.rejectWhenPaused == own.rejectWhenPaused
+                && incoming.rejectWhenSleeping == own.rejectWhenSleeping
+                && incoming.rejectWhenTeleporting == own.rejectWhenTeleporting
+                && incoming.progressionPerPlayer == own.progressionPerPlayer,
+                "Own settings: the whole Redeems section and the discount are kept");
+            m_report.Check(
+                incoming.chattingEnabled == own.chattingEnabled
+                && incoming.chattingBlackList == own.chattingBlackList
+                && incoming.chattingClaimDuration == own.chattingClaimDuration
+                && incoming.chattingCullingRange == own.chattingCullingRange
+                && incoming.chattingInterval == own.chattingInterval
+                && incoming.chattingRadius == own.chattingRadius
+                && incoming.chattingMaxTalkers == own.chattingMaxTalkers
+                && incoming.chattingClaimFreeForAll == own.chattingClaimFreeForAll,
+                "Own settings: Chatting is kept");
+            m_report.Check(
+                incoming.hudPosition == own.hudPosition
+                && incoming.hudOffsetX == own.hudOffsetX
+                && incoming.hudOffsetY == own.hudOffsetY
+                && incoming.showDeathCounter == own.showDeathCounter
+                && incoming.showTopDeathCausers == own.showTopDeathCausers
+                && incoming.showTotalDeathCount == own.showTotalDeathCount
+                && incoming.deathSoundsEnabled == own.deathSoundsEnabled
+                && incoming.deathSoundVolume == own.deathSoundVolume
+                && incoming.showSafeZoneMessage == own.showSafeZoneMessage,
+                "Own settings: Deaths, Status HUD and 'Show safe zone message' are kept");
+
+            ProfileSettingsData defaults = new ProfileSettingsData();
+            m_report.Check(
+                incoming.creaturesSameFaction == defaults.creaturesSameFaction
+                && incoming.creaturesMaxAmount == defaults.creaturesMaxAmount
+                && incoming.creaturesScaling == defaults.creaturesScaling
+                && incoming.indestructibleBoats == defaults.indestructibleBoats
+                && incoming.indestructibleChests == defaults.indestructibleChests
+                && incoming.wardEnabled == defaults.wardEnabled
+                && incoming.wardRecipe == defaults.wardRecipe
+                && incoming.wardBurnCreatures == defaults.wardBurnCreatures
+                && incoming.wardPushCreatures == defaults.wardPushCreatures
+                && incoming.wardMaxCount == defaults.wardMaxCount
+                && incoming.safezoneTraders == defaults.safezoneTraders
+                && incoming.safezoneBoats == defaults.safezoneBoats,
+                "Own settings: creatures, indestructible, ward and safe zones come from the sender");
         }
 
         /// <summary>
@@ -203,6 +267,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 && a.rejectWhenPaused == b.rejectWhenPaused
                 && a.rejectWhenSleeping == b.rejectWhenSleeping
                 && a.rejectWhenTeleporting == b.rejectWhenTeleporting
+                && a.progressionPerPlayer == b.progressionPerPlayer
                 && a.wardEnabled == b.wardEnabled
                 && a.wardRecipe == b.wardRecipe
                 && a.wardBurnCreatures == b.wardBurnCreatures
@@ -217,6 +282,8 @@ namespace WizshBoneTwitchIntegration.Commands
                 && a.showTopDeathCausers == b.showTopDeathCausers
                 && a.showTotalDeathCount == b.showTotalDeathCount
                 && a.showSafeZoneMessage == b.showSafeZoneMessage
+                && a.deathSoundsEnabled == b.deathSoundsEnabled
+                && a.deathSoundVolume == b.deathSoundVolume
                 && a.wardMaxCount == b.wardMaxCount;
         }
 

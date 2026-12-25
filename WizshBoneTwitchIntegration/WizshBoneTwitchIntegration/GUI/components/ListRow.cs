@@ -11,9 +11,7 @@ namespace WizshBoneTwitchIntegration.Gui
     /// wiring, action-button factory) - extracted from <see cref="Tabs.ProfilesTab"/>'s row code
     /// once <see cref="Tabs.ViewersTab"/> needed the exact same plumbing. Column layout and cell
     /// content stay bespoke per tab (name text vs. a color swatch vs. a status badge differ enough
-    /// per data model that forcing them through one generic row/column spec just adds indirection -
-    /// see GUI_OLD/components/TabListLayout.cs, which only ever generalized the chrome around a
-    /// list, never the rows themselves).
+    /// per data model that forcing them through one generic row/column spec just adds indirection).
     /// </summary>
     internal static class ListRow
     {
@@ -47,8 +45,9 @@ namespace WizshBoneTwitchIntegration.Gui
         ///   under the tab root would render at the identical literal X. Without this second,
         ///   shifted object, compensating by moving the row itself (background included) just trades
         ///   the clipped-text bug for a background that no longer reaches the row's true left edge.
+        /// <paramref name="height"/> is <see cref="ItemHeight"/> unless a list needs taller rows (e.g. two lines).
         /// </summary>
-        public static (GameObject Row, Image Background) Create(GameObject container, string name, float yOffset)
+        public static (GameObject Row, Image Background) Create(GameObject container, string name, float yOffset, float height = ItemHeight)
         {
             GameObject outer = new GameObject(name);
             outer.transform.SetParent(container.transform, false);
@@ -58,7 +57,7 @@ namespace WizshBoneTwitchIntegration.Gui
             outerRt.anchorMax        = new Vector2(1f, 1f);
             outerRt.pivot            = new Vector2(0.5f, 0.5f);
             outerRt.anchoredPosition = new Vector2(0f, yOffset);
-            outerRt.sizeDelta        = new Vector2(0f, ItemHeight);
+            outerRt.sizeDelta        = new Vector2(0f, height);
 
             Image background = outer.AddComponent<Image>();
 

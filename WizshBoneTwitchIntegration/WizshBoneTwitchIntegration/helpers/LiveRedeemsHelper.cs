@@ -5,10 +5,11 @@ namespace WizshBoneTwitchIntegration.Helpers
 {
     /// <summary>
     /// Logic behind the "replacing the active profile's redeems while redeems are live" warning
-    /// (see gui/dialogs/LiveRedeemsPrompt.cs): switching to another profile, or importing over the
-    /// active one. Both only swap local data and never touch Twitch, so with redeems live the old
-    /// rewards stay on Twitch while the redeem list underneath them is replaced - hence the
-    /// redeems have to be turned off as part of such an action.
+    /// (see gui/dialogs/LiveRedeemsPrompt.cs): switching to another profile, or importing over,
+    /// restoring a backup over or resetting the active one. Each replaces the redeem list under the
+    /// rewards on Twitch, and redemptions still waiting in Twitch's queue can only be completed or
+    /// refunded while redeems are on - hence the prompt (with Open history when any are waiting),
+    /// and the redeems are turned off as part of such an action.
     /// </summary>
     internal static class LiveRedeemsHelper
     {

@@ -11,8 +11,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
     /// Help tab content (formerly "Debug") - a single under-title orientation line (same
     /// TitleY/DescriptionY convention as SettingsTab/RedeemsTab), above the same card grid
     /// matching <see cref="HomeTab"/>'s card style (RedesignUI.dc.html only mocks up the first
-    /// card; the "Clear Toasts" card is a safety net for stuck toasts, and the "Debug mode" toggle is carried over from GUI_OLD/tabs/DebugTab.cs,
-    /// which the mockup didn't include), followed by a clickable topic list explaining
+    /// card; the "Clear Toasts" card is a safety net for stuck toasts, and the "Debug mode" toggle
+    /// isn't in the mockup), followed by a clickable topic list explaining
     /// Login/Profiles/Redeems/Viewers/Settings/Safezones/Commands. Purely client-local: nothing here touches
     /// ZDOs or the network.
     /// </summary>
@@ -20,7 +20,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
     {
         private GameObject m_root;
         private Toggle m_safeZoneDebugToggle;
-        private Text m_safeZoneDebugStatusText;
 
         private readonly SelectorList m_topicList = new SelectorList();
         private readonly SelectorPreviewPanel m_topicPreview = new SelectorPreviewPanel();
@@ -40,9 +39,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "your entire setup at once. You can import, export, copy and even sync profiles. That lets you share " +
                 "a profile, make a copy to adjust it slightly, or make sure you and your friends have the same " +
                 "Redeems and Settings." +
-                "\n\nBuilt-in profiles (Normal and Chatting only, shown in grey-blue) ship with the mod. They can't be renamed, deleted or synced, but Reset puts one back to its original redeems and settings." +
-                "\n\nSynced profiles are read-only for everyone except the owner, so only the owner can push changes. " +
-                "This prevents drift: some redeems read values from their configuration, and those must be the same for everyone!" +
+                "\n\nBuilt-in profiles (Normal and Chatting only, shown in grey-blue) ship with the mod. They can't be renamed or deleted, but Reset puts one back to its original redeems and settings." +
+                "\n\nSync sends a profile to every player online. Each player is asked first (press F3 when the message shows), " +
+                "and keeps their own Redeems, Chatting, Deaths and Status HUD settings. The profile it replaces is kept under Backups. " +
+                "You see who accepted it, and can look it up again under Messages." +
                 "\n\nA redeem history (the last 1000 redeems) is kept, which allows you to complete redeems or refund points. " +
                 "If you like to have control over that, I recommend keeping auto-resolve off.",
             ["Redeems"] =
@@ -84,21 +84,23 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "If a redeem leaves something behind that gets in your way, you can clean it up with the remove commands. " +
                 "Open the in-game console (F5) and type one of them. They only remove things spawned by this mod, never " +
                 "your own builds or vanilla creatures." +
-                "\n\nMost commands remove everything within 30 meters of you. Add a number to change the radius, for example " +
-                "\"WBTIRemoveCreatures 60\"." +
-                "\n\n- WBTIRemoveCreatures: spawned creatures" +
-                "\n- WBTIRemoveBoats: spawned boats" +
-                "\n- WBTIRemoveChests: surprise chests" +
-                "\n- WBTIRemoveDoors: spawned doors" +
-                "\n- WBTIRemoveTraps: spawned traps" +
-                "\n- WBTIRemoveWindmills: spawned windmills" +
-                "\n- WBTIRemoveLogs: spawned logs" +
-                "\n- WBTIRemoveMist: spawned mist (default radius is 100 meters)" +
-                "\n- WBTIRemoveWeather: spawned weather zones and restores the normal weather. This one has no radius, " +
-                "it removes all of them." +
-                "\n- WBTIRemoveTerrainEdit: undoes terrain edits, including permanent ones, and restores the original terrain " +
-                "(default radius is 100 meters). Terrain edits made before this command existed can't be undone." +
-                "\n\nTip: if you are not sure which one you need, run the matching command while standing next to the problem.",
+                "\n\nMost commands remove everything within 100 meters of you. Add a number to change the radius, for example " +
+                "\"WBTIRemoveCreatures 30\"." +
+                "\n\n- WBTIRemoveCreatures" +
+                "\n- WBTIRemoveBoats" +
+                "\n- WBTIRemoveChests" +
+                "\n- WBTIRemoveDoors" +
+                "\n- WBTIRemoveTraps" +
+                "\n- WBTIRemoveWindmills" +
+                "\n- WBTIRemoveLogs" +
+                "\n- WBTIRemoveMist" +
+                "\n- WBTIRemoveWeather" +
+                "\n- WBTIRemoveTimeStop" +
+                "\n- WBTIRemoveTerrainEdit" +
+                "\n\n- WBTIRemoveWeather also restores the normal weather." +
+                "\n- WBTIRemoveTimeStop also unfreezes what the time stop zones froze." +
+                "\n- WBTIRemoveTerrainEdit restores the original terrain, also for permanent edits. Permanent terrain edits " +
+                "made before version 1.0.3 can't be undone.",
         };
 
         private static readonly Color EnabledColor = new Color(0.95f, 0.65f, 0.2f, 1f);
@@ -162,7 +164,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         public void Refresh()
         {
             // Re-sync in case the value changed elsewhere (e.g. an external config-manager mod)
-            // while this tab wasn't visible - matches GUI_OLD/tabs/DebugTab.cs's Refresh().
+            // while this tab wasn't visible.
             if (m_safeZoneDebugToggle != null)
                 m_safeZoneDebugToggle.isOn = PluginConfig.configShowSafeZoneDebug.Value;
         }
@@ -190,7 +192,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             bool currentValue = PluginConfig.configShowSafeZoneDebug.Value;
             var row = GuiHelper.CreateToggleStatusRow(card, CardWidth, currentValue, OnSafeZoneDebugToggled, EnabledColor);
             m_safeZoneDebugToggle = row.Toggle;
-            m_safeZoneDebugStatusText = row.Status;
 
             GuiHelper.CreateCardDescription(card, "Shows safezone, weather zone and timed terrain edit bounds as a wireframe, plus time left on timed redeems.", CardWidth - 24f, height: 38f);
         }
@@ -236,9 +237,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             // Setting .Value fires configShowSafeZoneDebug.SettingChanged, which already calls
             // ColliderBoundsHelper.Reevaluate and RedeemTimerHelper.SetVisible - no extra plumbing needed here.
             PluginConfig.configShowSafeZoneDebug.Value = value;
-
-            m_safeZoneDebugStatusText.text = value ? "Enabled" : "Disabled";
-            m_safeZoneDebugStatusText.color = value ? EnabledColor : GUIManager.Instance.ValheimBeige;
         }
 
         private void OnUnstuckSafezones()

@@ -236,7 +236,10 @@ namespace WizshBoneTwitchIntegration.Gui
             // The dropdown shows its first option when the saved value is missing, so save that
             // option too - otherwise it would display an item that was never actually stored.
             if (string.IsNullOrEmpty(item.prefabName) && RedeemPrefabCatalog.ItemPrefabs.Count > 0)
+            {
                 item.prefabName = RedeemPrefabCatalog.ItemPrefabs[0].Value;
+                m_list.RefreshListLabels();
+            }
 
             // The amount is limited to one stack of the chosen item (the game caps it at spawn anyway).
             int maxStack = RedeemPrefabCatalog.GetItemMaxStack(item.prefabName);
@@ -260,8 +263,8 @@ namespace WizshBoneTwitchIntegration.Gui
                         m_list.RefreshListLabels();
                     },
                     defaultValue: 1, min: 1, max: maxStack),
-                () => layout.IntRow("Quality", "Quality level of the item, up to 10. Items that can't be upgraded past their normal max quality are capped at it, and items without quality levels stay at 1.",
-                    item.quality, v => item.quality = v, defaultValue: 1, min: 1, max: ItemData.MaxQuality));
+                () => layout.IntRow("Quality", $"Quality level of the item ({ItemData.MinQuality}-{ItemData.MaxQuality}). Items that can't be upgraded past their normal max quality are capped at it, and items without quality levels stay at 1.",
+                    item.quality, v => item.quality = v, defaultValue: 1, min: ItemData.MinQuality, max: ItemData.MaxQuality));
         }
 
         // ── lifecycle ────────────────────────────────────────────────────────

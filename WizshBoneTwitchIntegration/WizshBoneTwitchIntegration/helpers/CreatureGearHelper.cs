@@ -4,12 +4,14 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.Types;
 
 namespace WizshBoneTwitchIntegration.Helpers
 {
     // Changes what a spawned creature wears/holds: removes parts of its default loadout
     // (CreatureData.removeEquipment) and equips vanilla items on top (CreatureData.equipItems).
-    // Works for any creature with a Humanoid, whether or not it is passive.
+    // Removing works for any creature with a Humanoid, whether or not it is passive; equipping only
+    // for supported creatures and the slots their family allows (CanEquip, SupportedCreatures).
     //
     // The creature's inventory is the source of truth: MonsterAI re-picks the creature's weapon from
     // its inventory (Humanoid.EquipBestWeapon) whenever it has a target. So equipped items are added
@@ -49,9 +51,6 @@ namespace WizshBoneTwitchIntegration.Helpers
         {
             if (humanoid == null || creatureData == null || !HasGear(creatureData))
                 return;
-
-            if (humanoid.GetComponent<VisEquipment>() == null)
-                Jotunn.Logger.LogWarning($"[WBTI] CreatureGearHelper: {humanoid.name} has no VisEquipment, equipped gear will not be visible.");
 
             humanoid.StartCoroutine(ApplyNextFrame(humanoid, creatureData));
         }
@@ -186,8 +185,213 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
         }
 
+        [Flags]
+        private enum GearSlots
+        {
+            None = 0,
+            Hands = 1,
+            Helmet = 2,
+            // Chest, legs, cape, utility and trinket: skinned to (or attached around) the body, so
+            // they only fit a skeleton like the Player's.
+            Body = 4,
+        }
+
+        // The creatures that can get equipment, and which slots. A fixed list: a creature only works
+        // with gear when its attach points sit where gear belongs and its own attack animations suit
+        // a held weapon, which only an in-game check shows (EQUIP_CREATURES_TODO.md). The Skeleton's
+        // skeleton matches the Player's, so armor fits; the Draugr's doesn't, so it gets held items
+        // and helmets only. The "_sleeping" variants aren't listed (not offered in the editor either).
+        private static readonly Dictionary<string, GearSlots> SupportedCreatures = BuildSupportedCreatures();
+
+        private static Dictionary<string, GearSlots> BuildSupportedCreatures()
+        {
+            const GearSlots skeleton = GearSlots.Hands | GearSlots.Helmet | GearSlots.Body;
+            const GearSlots draugr = GearSlots.Hands | GearSlots.Helmet;
+
+            return new Dictionary<string, GearSlots>
+            {
+                { ValheimCreatureType.Skeleton, skeleton },
+                { ValheimCreatureType.Skeleton_aspect, skeleton },
+                { ValheimCreatureType.Skeleton_DeepNorth, skeleton },
+                { ValheimCreatureType.Skeleton_Friendly, skeleton },
+                { ValheimCreatureType.Skeleton_Hildir, skeleton },
+                { ValheimCreatureType.Skeleton_Hildir_nochest, skeleton },
+                { ValheimCreatureType.Skeleton_Meadows, skeleton },
+                { ValheimCreatureType.Skeleton_Meadows_noarcher, skeleton },
+                { ValheimCreatureType.Skeleton_Mountains, skeleton },
+                { ValheimCreatureType.Skeleton_Mountains_noarcher, skeleton },
+                { ValheimCreatureType.Skeleton_NoArcher, skeleton },
+                { ValheimCreatureType.Skeleton_Poison, skeleton },
+                { ValheimCreatureType.Skeleton_Swamps, skeleton },
+                { ValheimCreatureType.Skeleton_Swamps_noarcher, skeleton },
+
+                { ValheimCreatureType.Draugr, draugr },
+                { ValheimCreatureType.Draugr_Elite, draugr },
+                { ValheimCreatureType.Draugr_Ranged, draugr },
+            };
+        }
+
+        /// <summary>Whether the creature prefab can get equipment at all.</summary>
+        public static bool IsGearSupported(string creaturePrefab)
+        {
+            return !string.IsNullOrEmpty(creaturePrefab) && SupportedCreatures.ContainsKey(creaturePrefab);
+        }
+
+        // Whether the creature can use the item: it is a supported creature, its family allows the
+        // item's slot, and it can show it (CanShowItem). Used by the editor (on the creature prefab,
+        // RedeemPrefabCatalog) and at spawn (on the instance), so both agree.
+        public static bool CanEquip(string creaturePrefab, VisEquipment vis, ItemDrop item)
+        {
+            if (item == null || item.m_itemData?.m_shared == null)
+                return false;
+
+            if (string.IsNullOrEmpty(creaturePrefab) || !SupportedCreatures.TryGetValue(creaturePrefab, out GearSlots slots))
+                return false;
+
+            GearSlots slot = GetSlot(item.m_itemData.m_shared.m_itemType);
+
+            return slot != GearSlots.None && (slots & slot) == slot && CanShowItem(vis, item);
+        }
+
+        private static GearSlots GetSlot(ItemDrop.ItemData.ItemType itemType)
+        {
+            switch (itemType)
+            {
+                case ItemDrop.ItemData.ItemType.Tool:
+                case ItemDrop.ItemData.ItemType.Torch:
+                case ItemDrop.ItemData.ItemType.OneHandedWeapon:
+                case ItemDrop.ItemData.ItemType.TwoHandedWeapon:
+                case ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft:
+                case ItemDrop.ItemData.ItemType.Shield:
+                case ItemDrop.ItemData.ItemType.Bow:
+                    return GearSlots.Hands;
+
+                case ItemDrop.ItemData.ItemType.Helmet:
+                    return GearSlots.Helmet;
+
+                case ItemDrop.ItemData.ItemType.Chest:
+                case ItemDrop.ItemData.ItemType.Legs:
+                case ItemDrop.ItemData.ItemType.Shoulder:
+                case ItemDrop.ItemData.ItemType.Utility:
+                case ItemDrop.ItemData.ItemType.Trinket:
+                    return GearSlots.Body;
+
+                default:
+                    return GearSlots.None;
+            }
+        }
+
+        // Whether this creature can show the item, judged the way VisEquipment attaches it: a held
+        // item or helmet needs its joint (VisEquipment.AttachItem), body armor needs the body model,
+        // and armor parts named "attach_<bone>" need that bone (VisEquipment.AttachArmor). Part of
+        // CanEquip, as a safety check under the fixed support list. Also keeps out items vanilla
+        // can't equip on this creature without an NRE: e.g.
+        // Humanoid.EquipItem reads m_visEquipment.m_leftHand for a TwoHandedWeaponLeft without a null
+        // check, and AttachArmor reads m_bodyModel for an "attach_skin" utility/trinket part.
+        private static bool CanShowItem(VisEquipment vis, ItemDrop item)
+        {
+            if (vis == null || item == null || item.m_itemData?.m_shared == null)
+                return false;
+
+            switch (item.m_itemData.m_shared.m_itemType)
+            {
+                case ItemDrop.ItemData.ItemType.Tool:
+                case ItemDrop.ItemData.ItemType.OneHandedWeapon:
+                case ItemDrop.ItemData.ItemType.TwoHandedWeapon:
+                    return CanAttachItem(vis, item, vis.m_rightHand);
+
+                // Humanoid.EquipItem puts a torch in the left hand next to a one-handed weapon,
+                // otherwise in the right hand.
+                case ItemDrop.ItemData.ItemType.Torch:
+                    return CanAttachItem(vis, item, vis.m_rightHand) && CanAttachItem(vis, item, vis.m_leftHand);
+
+                case ItemDrop.ItemData.ItemType.Shield:
+                case ItemDrop.ItemData.ItemType.Bow:
+                case ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft:
+                    return CanAttachItem(vis, item, vis.m_leftHand);
+
+                case ItemDrop.ItemData.ItemType.Helmet:
+                    return CanAttachItem(vis, item, vis.m_helmet);
+
+                // VisEquipment.SetChestEquipped/SetLegEquipped/SetShoulderEquipped do nothing
+                // without a body model.
+                case ItemDrop.ItemData.ItemType.Chest:
+                case ItemDrop.ItemData.ItemType.Legs:
+                case ItemDrop.ItemData.ItemType.Shoulder:
+                    return vis.m_bodyModel != null && CanAttachArmor(vis, item);
+
+                case ItemDrop.ItemData.ItemType.Utility:
+                case ItemDrop.ItemData.ItemType.Trinket:
+                    return CanAttachArmor(vis, item);
+
+                default:
+                    return false;
+            }
+        }
+
+        // Mirrors VisEquipment.AttachItem (not a back attach): it uses the item's first child named
+        // "attach" (parented to the joint) or "attach_skin" (skinned to the body model).
+        private static bool CanAttachItem(VisEquipment vis, ItemDrop item, Transform joint)
+        {
+            Transform itemRoot = item.transform;
+
+            for (int i = 0; i < itemRoot.childCount; i++)
+            {
+                string name = itemRoot.GetChild(i).name;
+
+                if (name == "attach")
+                    return joint != null;
+
+                if (name == "attach_skin")
+                    return vis.m_bodyModel != null;
+            }
+
+            return false;
+        }
+
+        // Mirrors VisEquipment.AttachArmor: every child named "attach_<x>" is one part, "attach_skin"
+        // skinned to the body model, any other attached to the bone named <x> under the creature's
+        // "Visual" child (or its root without one, as VisEquipment.Awake finds it). A missing bone
+        // only skips that part in vanilla, but then the item doesn't show as made, so every part has
+        // to fit.
+        private static bool CanAttachArmor(VisEquipment vis, ItemDrop item)
+        {
+            Transform visual = vis.transform.Find("Visual");
+
+            if (visual == null)
+                visual = vis.transform;
+
+            Transform itemRoot = item.transform;
+            int parts = 0;
+
+            for (int i = 0; i < itemRoot.childCount; i++)
+            {
+                string name = itemRoot.GetChild(i).name;
+
+                if (!name.StartsWith("attach_", StringComparison.Ordinal))
+                    continue;
+
+                parts++;
+                string joint = name.Substring("attach_".Length);
+
+                if (joint == "skin")
+                {
+                    if (vis.m_bodyModel == null)
+                        return false;
+                }
+                else if (Utils.FindChild(visual, joint) == null)
+                {
+                    return false;
+                }
+            }
+
+            return parts > 0;
+        }
+
         // Equips each prefab in order. Humanoid.EquipItem picks the slot from the item's own type
-        // and unequips whatever it replaces, so no per-slot handling is needed here.
+        // and unequips whatever it replaces, so no per-slot handling is needed here. An item this
+        // creature can't use (CanEquip) is skipped: the editor already removes those, so this only
+        // catches a profile that wasn't opened in the editor since, or was edited by hand.
         private static IEnumerator EquipItems(Humanoid humanoid, List<string> prefabNames)
         {
             if (prefabNames == null)
@@ -195,7 +399,18 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             foreach (string prefabName in prefabNames)
             {
-                ItemDrop.ItemData itemData = AddItemByPrefabName(humanoid, prefabName);
+                ItemDrop itemDrop = ResolveItemDrop(prefabName);
+
+                if (itemDrop == null)
+                    continue;
+
+                if (!CanEquip(Utils.GetPrefabName(humanoid.gameObject), humanoid.GetVisEquipment(), itemDrop))
+                {
+                    Jotunn.Logger.LogWarning($"[WBTI] CreatureGearHelper: {humanoid.name} can't use '{prefabName}', skipping.");
+                    continue;
+                }
+
+                ItemDrop.ItemData itemData = AddItem(humanoid, itemDrop, prefabName);
 
                 if (itemData == null)
                     continue;
@@ -416,14 +631,10 @@ namespace WizshBoneTwitchIntegration.Helpers
             humanoid.GetInventory().RemoveItem(itemData);
         }
 
-        // Adds the item to the humanoid's own inventory via Humanoid.PickupPrefab - the same route
-        // vanilla GiveDefaultItem uses for a monster's default loadout. It instantiates the prefab (so
-        // ItemDrop.Awake runs and m_dropPrefab is set, which Humanoid.SetupVisEquipment needs) and
-        // moves its ItemData into the inventory. Humanoid.EquipItem requires the item to already be a
-        // member of the inventory. Returns null if the item could not be resolved or added. A
+        // The item prefab's ItemDrop, or null (logged) if it can't be resolved or equipped. A
         // missing/unresolvable item is logged and skipped, not thrown - cosmetic gear failing to
         // resolve shouldn't abort the whole creature spawn.
-        private static ItemDrop.ItemData AddItemByPrefabName(Humanoid humanoid, string prefabName)
+        private static ItemDrop ResolveItemDrop(string prefabName)
         {
             if (string.IsNullOrEmpty(prefabName))
                 return null;
@@ -453,7 +664,17 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return null;
             }
 
-            ItemDrop.ItemData itemData = humanoid.PickupPrefab(itemPrefab, 0, autoequip: false);
+            return itemDrop;
+        }
+
+        // Adds the item to the humanoid's own inventory via Humanoid.PickupPrefab - the same route
+        // vanilla GiveDefaultItem uses for a monster's default loadout. It instantiates the prefab (so
+        // ItemDrop.Awake runs and m_dropPrefab is set, which Humanoid.SetupVisEquipment needs) and
+        // moves its ItemData into the inventory. Humanoid.EquipItem requires the item to already be a
+        // member of the inventory. Returns null if the item could not be added.
+        private static ItemDrop.ItemData AddItem(Humanoid humanoid, ItemDrop itemDrop, string prefabName)
+        {
+            ItemDrop.ItemData itemData = humanoid.PickupPrefab(itemDrop.gameObject, 0, autoequip: false);
 
             // What Humanoid.EquipItem needs is this exact instance being in the inventory, so verify
             // that rather than trusting PickupPrefab's result alone.

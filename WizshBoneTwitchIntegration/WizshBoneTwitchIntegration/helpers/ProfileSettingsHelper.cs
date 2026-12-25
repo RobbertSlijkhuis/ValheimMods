@@ -17,6 +17,9 @@ namespace WizshBoneTwitchIntegration.Helpers
     {
         public static ProfileSettingsData Current = new ProfileSettingsData();
 
+        // progressionPerPlayer as last applied by ApplyToLiveComponents; null before the first apply.
+        private static bool? s_appliedProgressionPerPlayer;
+
         /// <summary>
         /// Re-reads the active profile's profile.yaml and re-applies every live side effect
         /// that used to live in PluginConfig.cs's SettingChanged handlers. Called at startup,
@@ -38,6 +41,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 Current = data.settings;
             }
+            // MIGRATION(1.0.0): settings.yaml into profile.yaml.
             else if (File.Exists(ProfileManager.GetActiveSettingsPath()))
             {
                 // Pre-merge profile: settings still live in a standalone settings.yaml (this
@@ -60,7 +64,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             return true;
         }
 
-        private const int MaxPrefixLength = 6;
+        public const int MaxPrefixLength = 6;
 
         private static string ClampPrefix(string prefix)
         {
@@ -122,6 +126,14 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// </summary>
         public static void ApplyToLiveComponents()
         {
+            // A change of where kill conditions come from changes which redeems are offered (a Settings tab edit, a
+            // profile switch, a sync). Not on the first apply: nothing has been offered by the old value yet.
+            bool progressionSourceChanged = s_appliedProgressionPerPlayer.HasValue && s_appliedProgressionPerPlayer.Value != Current.progressionPerPlayer;
+            s_appliedProgressionPerPlayer = Current.progressionPerPlayer;
+
+            if (progressionSourceChanged)
+                ProgressionHelper.NotifyChanged();
+
             TwitchChatting chatting = Game.instance?.gameObject.GetComponent<TwitchChatting>();
             if (chatting != null)
             {
@@ -145,8 +157,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             WizshBoneGUI gui = Game.instance?.gameObject.GetComponent<WizshBoneGUI>();
             gui?.RepositionHUD();
 
-            // safezoneBoats/safezoneTraders switch ship/trader zones on and off, which the debug
-            // bounds outline should follow.
+            // safezoneTraders switches trader zones on and off (and safezoneBoats boat zones that have no
+            // saved setting yet, see TwitchBuiltSettings), which the debug bounds outline should follow.
             ColliderBoundsHelper.Reevaluate();
 
             Jotunn.Managers.PrefabManager prefabManager = Jotunn.Managers.PrefabManager.Instance;

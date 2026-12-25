@@ -33,10 +33,14 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             try
             {
-                if (character != null && !character.IsPlayer() && character.GetComponent<TwitchCreaturePersistentData>() != null)
+                TwitchCreaturePersistentData creatureData = character != null && !character.IsPlayer() ? character.GetComponent<TwitchCreaturePersistentData>() : null;
+
+                if (creatureData != null)
                 {
                     entry.character = character;
-                    entry.scale = AttackScaleHelper.GetAttackScale(character);
+
+                    // Relative to the prefab, not the native scale: the world settings make the body bigger too.
+                    entry.scale = creatureData.VisualScale;
                 }
             }
             finally
@@ -129,9 +133,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         {
             TwitchCreaturePersistentData data = DyingCharacter.GetComponent<TwitchCreaturePersistentData>();
 
-            // Same condition the creature itself was recolored under (TwitchCreaturePersistentData.Start).
+            // Same condition the creature itself was recolored under (TwitchCreaturePersistentData.ApplyColors).
             if (data.RedeemerName == null
-                || !RecolorHelper.CanRecolorCreature(data.RedeemerName, DyingCharacter.name, data.ColorOverride, data.EmissionColorOverride))
+                || !RecolorHelper.CanRecolorCreature(data.RedeemerColors, DyingCharacter.name, data.ColorOverride, data.EmissionColorOverride))
                 return;
 
             string creatureKey = DyingCharacter.name.Replace("(Clone)", "");
@@ -145,7 +149,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (effect == null || effect.GetComponent<Ragdoll>() == null)
                     continue;
 
-                TwitchRagdollRecolor.Apply(effect, creatureKey, data.RedeemerName, data.ColorOverride, data.EmissionColorOverride, data.ForceColorOverride);
+                TwitchRagdollRecolor.Apply(effect, creatureKey, data.RedeemerColors, data.ColorOverride, data.EmissionColorOverride, data.ForceColorOverride);
             }
         }
     }

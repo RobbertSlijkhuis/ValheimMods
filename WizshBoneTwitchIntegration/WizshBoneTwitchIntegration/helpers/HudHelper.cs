@@ -1,4 +1,6 @@
-﻿using UnityEngine;
+﻿using System.Collections.Generic;
+using UnityEngine;
+using WizshBoneTwitchIntegration.Components;
 
 namespace WizshBoneTwitchIntegration.Helpers
 {
@@ -17,11 +19,17 @@ namespace WizshBoneTwitchIntegration.Helpers
         public static void ResetPlayerSpawned() => PlayerHasSpawned = false;
 
         /// <summary>
-        /// Generate hud game objects to display more stars
+        /// Adds the extra level stars (level_custom_2 .. level_custom_11) and <see cref="TwitchHudLevelStars"/> to the
+        /// enemy HUD template, once per EnemyHud (called from its Awake). Every HUD vanilla copies from the template
+        /// gets both.
         /// </summary>
-        /// <param name="hudBase"></param>
-        public static void GenerateLevels(RectTransform hudBase)
+        public static void GenerateLevels(EnemyHud enemyHud)
         {
+            RectTransform hudBase = enemyHud.transform.Find("HudRoot/HudBase") as RectTransform;
+
+            if (hudBase.GetComponent<TwitchHudLevelStars>() != null)
+                return;
+
             RectTransform refLevel = hudBase.transform.Find("level_2") as RectTransform;
             float moveRight = 16f;
 
@@ -33,6 +41,30 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 GameObject star = level.transform.GetChild(0).gameObject;
                 star.transform.localPosition = new Vector3(moveRight * index, 0f, 0f);
+            }
+
+            hudBase.gameObject.AddComponent<TwitchHudLevelStars>();
+        }
+
+        /// <summary>
+        /// Shows each enemy HUD's extra level stars for its creature's level. Runs every frame (after
+        /// EnemyHud.UpdateHuds). Boss, player and mount HUDs come from other templates, have no
+        /// <see cref="TwitchHudLevelStars"/> and are skipped.
+        /// </summary>
+        public static void UpdateLevels(EnemyHud enemyHud)
+        {
+            foreach (KeyValuePair<Character, EnemyHud.HudData> hud in enemyHud.m_huds)
+            {
+                EnemyHud.HudData value = hud.Value;
+
+                // A destroyed HUD or creature is skipped: GetComponent on a destroyed GameObject throws.
+                if (value == null || value.m_gui == null || value.m_character == null)
+                    continue;
+
+                TwitchHudLevelStars stars = value.m_gui.GetComponent<TwitchHudLevelStars>();
+
+                if (stars != null)
+                    stars.ShowLevel(value.m_character.GetLevel());
             }
         }
     }

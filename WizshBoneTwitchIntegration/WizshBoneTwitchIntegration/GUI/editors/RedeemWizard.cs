@@ -14,13 +14,12 @@ namespace WizshBoneTwitchIntegration.Gui
     /// The redeem create/edit wizard - built against RedesignUI.dc.html's 3-step flow (choose
     /// effect -> configure parameters -> Twitch reward setup). Create runs all 3 steps; Edit
     /// starts at step 2 since the effect type can't change once a redeem exists (mirrors the
-    /// mockup's <c>wizardSteps</c>/<c>isEdit</c> logic and GUI_OLD/tabs/RedeemsTab.cs's
-    /// <c>ShowEditView</c> locking its type dropdown).
+    /// mockup's <c>wizardSteps</c>/<c>isEdit</c> logic).
     ///
-    /// Step 2 (per-type parameters) is a placeholder for every type this round - real per-type
-    /// fields are future rounds' scope, one type at a time. Step 1 and step 3 are fully wired to
-    /// the real backend: <see cref="RedeemManager"/> already validates/persists/pushes to Twitch,
-    /// this class just calls into it exactly like GUI_OLD's create view did.
+    /// Step 2 (per-type parameters) is filled in by the per-type forms in <c>Redeems/</c>; a type
+    /// without a form (the raw SpawnAbility type) shows a placeholder. Step 1 and step 3 are fully
+    /// wired to the real backend: <see cref="RedeemManager"/> validates/persists/pushes to Twitch,
+    /// this class just calls into it.
     ///
     /// Owned by <see cref="Tabs.RedeemsTab"/> the same way <see cref="ConfirmDialog"/>/
     /// <see cref="InputDialog"/> are owned by other tabs, except this is an inline content swap
@@ -90,7 +89,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private RedeemData m_working;
         private bool m_isEdit;
 
-        // View-only mode (a redeem in a synced profile): every step's fields are shown but can't
+        // View-only mode (a redeem in a locked built-in profile): every step's fields are shown but can't
         // be changed, and nothing can be saved. Done with one CanvasGroup per step root whose
         // `interactable` is switched off - that disables every Selectable underneath (inputs,
         // toggles, buttons, dropdowns, color swatches), including ones step-2 forms build later,
@@ -306,7 +305,7 @@ namespace WizshBoneTwitchIntegration.Gui
         /// <summary>
         /// Opens <paramref name="redeem"/> like <see cref="OpenEdit"/>, but view-only: every field
         /// is visible and can be browsed (Back/Next, scrolling), yet nothing can be changed or
-        /// saved. Used for redeems in a synced profile.
+        /// saved. Used for redeems in a locked built-in profile.
         /// </summary>
         public void OpenView(RedeemData redeem, bool pointsEditable = false)
         {
@@ -347,7 +346,7 @@ namespace WizshBoneTwitchIntegration.Gui
             m_isEdit = true;
             m_floorStep = 2;
 
-            // Normalize now, not just on display: a redeem created via GUI_OLD (or before this
+            // Normalize now, not just on display: a redeem created by an older version (or before this
             // wizard stopped baking the prefix in) still has it baked into m_working.title at this
             // point. Without this, saving without ever touching the title field would silently
             // keep the old baked-in value instead of moving it to the prefix-free storage this
@@ -457,7 +456,7 @@ namespace WizshBoneTwitchIntegration.Gui
             m_stepTitleText.text = validStep ? titles[m_step] : "";
             string viewPrefix = !m_readOnly ? ""
                 : m_pointsEditable ? "View only (built-in profile, only Points can be changed) - "
-                : "View only (synced profile) - ";
+                : "View only (built-in profile) - ";
             m_stepDescriptionText.text = validStep ? viewPrefix + descriptions[m_step] : "";
         }
 
@@ -701,12 +700,12 @@ namespace WizshBoneTwitchIntegration.Gui
                 graphic.raycastTarget = false;
             m_prefixInput.textComponent.alignment = TextAnchor.MiddleCenter;
 
-            m_titleInput = GuiFieldBuilder.CreateInputField(rewardBox, new Vector2(middleCenterX, titleRowY), middleWidth, placeholderText: "Reward title");
+            m_titleInput = GuiFieldBuilder.CreateInputField(rewardBox, new Vector2(middleCenterX, titleRowY), middleWidth, placeholderText: "Reward title", maxLength: RedeemManager.MaxTitleLength);
             m_titleInput.onValueChanged.AddListener(OnTitleInputChanged);
             LayoutTitleRow();
 
             float descriptionRowY = secondContentTopY - RowHeight / 2f;
-            m_descriptionInput = GuiFieldBuilder.CreateInputField(rewardBox, new Vector2(middleCenterX, descriptionRowY), middleWidth, placeholderText: "Description shown to viewers when they open the reward");
+            m_descriptionInput = GuiFieldBuilder.CreateInputField(rewardBox, new Vector2(middleCenterX, descriptionRowY), middleWidth, placeholderText: "Description shown to viewers when they open the reward", maxLength: RedeemManager.MaxDescriptionLength);
             m_descriptionInput.onValueChanged.AddListener(v => m_working.description = v);
 
             // Cooldown: number on the left, unit dropdown on the right, sharing the points column.
@@ -756,26 +755,25 @@ namespace WizshBoneTwitchIntegration.Gui
 
             GuiHelper.CreateCardDescription(
                 conditionCard,
-                "Offer this redeem only once the add key is set, and hide it once the remove key is set. Both are optional.",
+                "Offer this redeem only once the add condition is met, and hide it once the remove one is. Both optional.",
                 -BoxPadding, Step3Width - 2f * BoxPadding, ConditionDescriptionHeight);
 
             float conditionRowY = -(BoxPadding + ConditionDescriptionHeight + ConditionDescriptionGap);
 
-            // Add / remove condition - dropdowns over Valheim's global keys, matching GUI_OLD's
-            // FieldUIBuilder.BuildStringDropdownField wiring: OnValueChanged writes straight into
-            // m_working, and PopulateStep3Fields re-syncs the displayed value/options every time
-            // step 3 is (re-)entered.
+            // Add / remove condition - dropdowns over ProgressionConditions: OnValueChanged writes
+            // straight into m_working, and PopulateStep3Fields re-syncs the displayed value/options
+            // every time step 3 is (re-)entered.
             CreateRowLabel(conditionCard, "Add condition", conditionRowY, halfWidth, leftHalfX);
             CreateRowLabel(conditionCard, "Remove condition", conditionRowY, halfWidth, rightHalfX);
             m_addConditionDropdown = new SearchableDropdown();
             float conditionInputY = conditionRowY - LabelHeight - LabelInputGap;
-            GameObject addConditionToggle = m_addConditionDropdown.Build(conditionCard, new Vector2(leftHalfX, conditionInputY), halfWidth, GuiFieldBuilder.FieldHeight, GetAvailableGlobalKeyOptions(), "");
+            GameObject addConditionToggle = m_addConditionDropdown.Build(conditionCard, new Vector2(leftHalfX, conditionInputY), halfWidth, GuiFieldBuilder.FieldHeight, GetAvailableConditionOptions(), "");
             GuiHelper.PivotToTop((RectTransform)addConditionToggle.transform, conditionInputY);
-            m_addConditionDropdown.OnValueChanged += v => m_working.globalKeyAdd = v;
+            m_addConditionDropdown.OnValueChanged += v => m_working.unlockCondition = v;
             m_removeConditionDropdown = new SearchableDropdown();
-            GameObject removeConditionToggle = m_removeConditionDropdown.Build(conditionCard, new Vector2(rightHalfX, conditionInputY), halfWidth, GuiFieldBuilder.FieldHeight, GetAvailableGlobalKeyOptions(), "");
+            GameObject removeConditionToggle = m_removeConditionDropdown.Build(conditionCard, new Vector2(rightHalfX, conditionInputY), halfWidth, GuiFieldBuilder.FieldHeight, GetAvailableConditionOptions(), "");
             GuiHelper.PivotToTop((RectTransform)removeConditionToggle.transform, conditionInputY);
-            m_removeConditionDropdown.OnValueChanged += v => m_working.globalKeyRemove = v;
+            m_removeConditionDropdown.OnValueChanged += v => m_working.lockCondition = v;
 
             y -= conditionCardHeight + RowGap;
 
@@ -864,37 +862,25 @@ namespace WizshBoneTwitchIntegration.Gui
         }
 
         /// <summary>
-        /// Value = the global key string ZoneSystem stores (what gets saved), Label = a readable
-        /// name matching vanilla boss naming. A small fixed list, not a runtime scan, so no
-        /// caching is needed. Ported from GUI_OLD/editors/FieldUIBuilder.cs's method of the same
-        /// name - includes a leading "" -> "None" entry, deliberately excludes
-        /// <see cref="GlobalKeyType.DefeatedNothing"/>/<see cref="GlobalKeyType.DefeatedNoBoss"/>
-        /// (sentinels never read by ZoneSystem, not real global keys).
+        /// Value = the condition's id (what gets saved), Label = its readable name, from
+        /// <see cref="ProgressionConditions"/>. A small fixed list, not a runtime scan, so no
+        /// caching is needed. Includes a leading "" -> "None" entry.
         /// </summary>
-        private static List<DropdownOption> GetAvailableGlobalKeyOptions()
+        private static List<DropdownOption> GetAvailableConditionOptions()
         {
-            return new List<DropdownOption>
-            {
-                new DropdownOption("", "None"),
-                new DropdownOption(GlobalKeyType.DefeatedEikthyr, "Defeated Eikthyr"),
-                new DropdownOption(GlobalKeyType.DefeatedElder, "Defeated the Elder"),
-                new DropdownOption(GlobalKeyType.DefeatedBonemass, "Defeated Bonemass"),
-                new DropdownOption(GlobalKeyType.DefeatedModer, "Defeated Moder"),
-                new DropdownOption(GlobalKeyType.DefeatedYagluth, "Defeated Yagluth"),
-                new DropdownOption(GlobalKeyType.DefeatedQueen, "Defeated the Queen"),
-                new DropdownOption(GlobalKeyType.DefeatedFader, "Defeated Fader"),
-                new DropdownOption(GlobalKeyType.KilledBat, "Killed a Bat"),
-                new DropdownOption(GlobalKeyType.KilledTroll, "Killed a Troll"),
-                new DropdownOption(GlobalKeyType.killedSurtling, "Killed a Surtling"),
-            };
+            List<DropdownOption> options = new List<DropdownOption> { new DropdownOption("", "None") };
+
+            foreach (ProgressionCondition condition in ProgressionConditions.All)
+                options.Add(new DropdownOption(condition.Id, condition.Label));
+
+            return options;
         }
 
         /// <summary>
         /// Returns <paramref name="options"/> with <paramref name="currentValue"/> added in
-        /// (sorted) if it's missing - so a saved value set outside this curated list (e.g. via
-        /// GUI_OLD or a hand-edited profile.yaml) still displays correctly instead of silently
-        /// reverting to "None". Ported from GUI_OLD/editors/FieldUIBuilder.cs's method of the same
-        /// name.
+        /// (sorted) if it's missing - so a saved value set outside this curated list (e.g. via a
+        /// hand-edited profile.yaml) still displays correctly instead of silently reverting to
+        /// "None".
         /// </summary>
         private static List<DropdownOption> EnsureIncludesCurrentValue(List<DropdownOption> options, string currentValue)
         {
@@ -919,9 +905,9 @@ namespace WizshBoneTwitchIntegration.Gui
         /// Strips the current profile's redeem title prefix from <paramref name="title"/> if it's
         /// already there, otherwise returns it unchanged. Used both live (<see cref="OnTitleInputChanged"/>)
         /// and once up front when opening an existing redeem for edit (<see cref="OpenEdit"/>) -
-        /// the latter matters because a redeem created via GUI_OLD (which always bakes the prefix
-        /// into the stored title) or one saved before this wizard stopped doing the same still has
-        /// it baked into <see cref="m_working"/>'s title until normalized.
+        /// the latter matters because a redeem saved by an older version (which baked the prefix
+        /// into the stored title) still has it baked into <see cref="m_working"/>'s title until
+        /// normalized.
         /// </summary>
         private static string StripKnownPrefix(string title)
         {
@@ -964,8 +950,8 @@ namespace WizshBoneTwitchIntegration.Gui
 
             m_userInputToggle.isOn = m_working.userInput;
             m_ignoreSafezoneToggle.isOn = m_working.ignoreWard;
-            m_addConditionDropdown.SetOptions(EnsureIncludesCurrentValue(GetAvailableGlobalKeyOptions(), m_working.globalKeyAdd), m_working.globalKeyAdd ?? "");
-            m_removeConditionDropdown.SetOptions(EnsureIncludesCurrentValue(GetAvailableGlobalKeyOptions(), m_working.globalKeyRemove), m_working.globalKeyRemove ?? "");
+            m_addConditionDropdown.SetOptions(EnsureIncludesCurrentValue(GetAvailableConditionOptions(), m_working.unlockCondition), m_working.unlockCondition ?? "");
+            m_removeConditionDropdown.SetOptions(EnsureIncludesCurrentValue(GetAvailableConditionOptions(), m_working.lockCondition), m_working.lockCondition ?? "");
         }
 
         // ── nav row ───────────────────────────────────────────────────────
@@ -1061,8 +1047,8 @@ namespace WizshBoneTwitchIntegration.Gui
             // Windmill/Smite/Trap's locked prefab, TerrainEdit's always-on raise) - apply them now
             // so the saved data (and anything that inspects it, like the redeem list or a
             // hand-exported profile.yaml) reflects the true values immediately. Redundant with, but
-            // not a replacement for, SpawnAbilityHelper.Normalizers' own redemption-time
-            // re-enforcement of the same values for hand-edited YAML.
+            // not a replacement for, SpawnAbilityHelper.Normalizers' (SpawnAbilityNormalizer) own
+            // redemption-time re-enforcement of the same values for hand-edited YAML.
             if (m_step2Forms.TryGetValue(m_working.type, out IRedeemStep2Form activeForm) && activeForm is IForcesValuesOnSave forcing)
                 forcing.ApplyForcedValues(m_working);
 

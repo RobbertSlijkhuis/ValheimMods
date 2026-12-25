@@ -5,6 +5,7 @@ using System.Linq;
 using Jotunn.Entities;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.Types;
 
 namespace WizshBoneTwitchIntegration.Commands
 {
@@ -34,6 +35,9 @@ namespace WizshBoneTwitchIntegration.Commands
         {
             m_report = new SelfTestReport("WBTI");
             m_report.LogHeader("Profile");
+
+            if (m_report.RefuseWhileRedeemsLive("Profile"))
+                return;
             m_testProfiles.Clear();
 
             bool keepProfiles = args.Any(a => a.Equals("--keep", StringComparison.OrdinalIgnoreCase));
@@ -185,12 +189,15 @@ namespace WizshBoneTwitchIntegration.Commands
                 RedeemHelper.redeems?.Count == (reloadedActive?.redeems?.Count ?? -1),
                 "Import (overwrite, active): RedeemHelper reflects the reload");
 
-            // 8. Import into a synced (read-only) profile is rejected
-            string syncedName = NewTestName("synced");
-            m_report.Check(ProfileManager.CreateProfile(syncedName, out _), "Synced: create profile");
-            Track(syncedName);
-            ProfileManager.MarkAsSynced(syncedName);
-            m_report.Check(!ProfileManager.ImportProfileTo(exportPath, syncedName, out _, out _), "Import: rejected for synced profile");
+            // 8. Backups (SYNC_ISSUES.md decision 8): an import over a profile backs up the version it replaced, a new
+            // profile gets none.
+            List<ProfileBackupEntry> overBackups = ProfileBackupHelper.Read(overwriteTarget);
+            m_report.Check(
+                overBackups.Count == 1 && overBackups[0].source == ProfileBackupHelper.SourceImport && overBackups[0].from == Path.GetFileName(exportPath),
+                "Backups: import over a profile adds one, with source Import and the file name");
+            m_report.Check(!ProfileBackupHelper.HasBackups(importNewName), "Backups: import as a new profile adds none");
+            TestBackups();
+            TestCompareRedeems();
 
             // 9. ResolveImportProfileName (pure string logic, no filesystem involved)
             m_report.Check(ProfileManager.ResolveImportProfileName("myprofile (1).yaml") == "myprofile", "ResolveImportProfileName: strips '(1)' suffix");
@@ -225,6 +232,15 @@ namespace WizshBoneTwitchIntegration.Commands
                 m_report.Check(
                     replacements.Count == 2 && replacements[1] == ProfileManager.ActiveProfileChange.Import,
                     "Event: importing over the active profile raises Import");
+
+                // Windows ignores capitals in folder names: the same profile typed in other capitals is still the active one.
+                ProfileManager.ImportProfileTo(exportPath, copyTarget.ToUpperInvariant(), out bool createdUpper, out _);
+                m_report.Check(
+                    !createdUpper && replacements.Count == 3 && replacements[2] == ProfileManager.ActiveProfileChange.Import,
+                    "Event: importing over the active profile in other capitals raises Import too");
+                m_report.Check(
+                    ProfileManager.GetExistingProfileName(copyTarget.ToUpperInvariant()) == copyTarget,
+                    "GetExistingProfileName: other capitals give the existing folder's name");
             }
             finally
             {
@@ -232,6 +248,7 @@ namespace WizshBoneTwitchIntegration.Commands
             }
             m_report.Check(ProfileManager.SelectProfile(source), "Event: switch back to source");
 
+            // MIGRATION(1.0.0): redeems.yaml -> profile.yaml.
             // 11. Legacy redeems.yaml -> profile.yaml filename migration - a profile still on the
             // old filename should have it renamed transparently the first time its path is
             // resolved, no matter which caller triggers the resolve.
@@ -249,6 +266,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 resolvedPath == newPath && File.Exists(newPath) && !File.Exists(oldPath),
                 "Filename migration: GetRedeemPath renames redeems.yaml to profile.yaml on resolve");
 
+            // MIGRATION(1.0.0): settings.yaml into profile.yaml.
             // 12. Legacy settings.yaml migration - a profile from the old two-file scheme
             // (profile.yaml with no "settings:" key + a standalone settings.yaml) should adopt
             // the standalone file's values on first Reload, then fold them into profile.yaml so
@@ -271,6 +289,12 @@ namespace WizshBoneTwitchIntegration.Commands
                 "Legacy: values folded into profile.yaml after migration");
             m_report.Check(ProfileManager.SelectProfile(source), "Legacy: switch back to source");
 
+            // MIGRATION(1.0.3): 12b. Profile step 3, "commandable" as it worked in 1.0.2.
+            TestCommandableMigration();
+
+            // MIGRATION(1.0.3): 12c. Profile step 3, globalKeyAdd/globalKeyRemove into unlockCondition/lockCondition.
+            TestConditionsMigration();
+
             // 13. Rename
             string renameTarget = NewTestName("ren");
             m_report.Check(ProfileManager.CreateProfile(renameTarget, out _), "Rename: create target profile");
@@ -283,7 +307,6 @@ namespace WizshBoneTwitchIntegration.Commands
                 "Rename: folder actually renamed on disk");
 
             m_report.Check(!ProfileManager.RenameProfile(renameTargetNew, copyTarget, out _), "Rename: colliding name rejected");
-            m_report.Check(!ProfileManager.RenameProfile(syncedName, syncedName + "_x", out _), "Rename: synced profile rejected");
 
             string sourceRenamed = source + "_renamed";
             m_report.Check(ProfileManager.RenameProfile(source, sourceRenamed, out _), "Rename: active profile rename succeeds");
@@ -293,6 +316,226 @@ namespace WizshBoneTwitchIntegration.Commands
 
             // 14. Delete - last on purpose: doubles as the run's actual teardown (unless --keep).
             TestDelete(originalActive, keepProfiles);
+        }
+
+        /// <summary>
+        /// At most <see cref="ProfileBackupHelper.MaxBackups"/>, newest first; a restore puts the version back and adds
+        /// no backup itself. Each version has one redeem titled with its number, so they can be told apart.
+        /// </summary>
+        private void TestBackups()
+        {
+            string name = NewTestName("bk");
+            m_report.Check(ProfileManager.CreateProfile(name, out _), "Backups: create profile");
+            Track(name);
+            string path = ProfileManager.GetRedeemPath(name);
+
+            const int Versions = ProfileBackupHelper.MaxBackups + 2;
+            for (int i = 1; i <= Versions; i++)
+            {
+                ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { new RedeemData { title = "Version " + i } });
+                ProfileBackupHelper.Add(name, ProfileBackupHelper.SourceSync, "Sender " + i);
+            }
+
+            List<ProfileBackupEntry> backups = ProfileBackupHelper.Read(name);
+            m_report.Check(backups.Count == ProfileBackupHelper.MaxBackups, $"Backups: at most {ProfileBackupHelper.MaxBackups} are kept");
+            m_report.Check(
+                backups.Count > 0 && backups[0].from == "Sender " + Versions && backups[backups.Count - 1].from == "Sender " + (Versions - ProfileBackupHelper.MaxBackups + 1),
+                "Backups: newest first, the oldest dropped");
+            m_report.Check(backups.Count > 0 && backups[0].redeemCount == 1, "Backups: redeem count stored");
+
+            // Restore the oldest kept one.
+            int oldest = backups.Count - 1;
+            m_report.Check(ProfileBackupHelper.Restore(name, backups[oldest], out string restoreError), "Backups: restore succeeds " + (restoreError ?? ""));
+            m_report.Check(File.ReadAllText(path) == backups[oldest].yaml, "Backups: restore puts that version back");
+            m_report.Check(ProfileBackupHelper.Read(name).Count == backups.Count, "Backups: a restore adds no backup");
+            m_report.Check(!ProfileBackupHelper.Restore(name, null, out _), "Backups: no backup given is rejected");
+
+            // The list as the Backups dialog showed it, then a sync adds a backup at the top (every row moves down):
+            // the row's own backup is still the one put back.
+            ProfileBackupEntry shownNewest = backups[0];
+            ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { new RedeemData { title = "Arrived later" } });
+            ProfileBackupHelper.Add(name, ProfileBackupHelper.SourceSync, "Later sender");
+            ProfileBackupHelper.Restore(name, shownNewest, out _);
+            m_report.Check(File.ReadAllText(path) == shownNewest.yaml, "Backups: restore puts back the shown backup, even after a new one was added");
+            m_report.Check(!File.Exists(path + ".incoming"), "Backups: restore leaves no file next to the profile");
+
+            // A replace that fails after the backup was made takes it back out again.
+            string backupsBefore = File.ReadAllText(ProfileBackupHelper.GetPath(name));
+            Action undoBackup = ProfileBackupHelper.Add(name, ProfileBackupHelper.SourceSync, "Undone");
+            undoBackup();
+            m_report.Check(File.ReadAllText(ProfileBackupHelper.GetPath(name)) == backupsBefore, "Backups: undo puts the list back as it was");
+
+            // A backups file that can't be read is kept aside, never overwritten.
+            string backupsPath = ProfileBackupHelper.GetPath(name);
+            const string Damaged = "backups: [ this is not: valid";
+            File.WriteAllText(backupsPath, Damaged);
+            ProfileBackupHelper.Add(name, ProfileBackupHelper.SourceSync, "After damage");
+            string[] aside = Directory.GetFiles(Path.GetDirectoryName(backupsPath), Path.GetFileName(backupsPath) + ".unreadable-*");
+            m_report.Check(aside.Length == 1 && File.ReadAllText(aside[0]) == Damaged, "Backups: an unreadable file is kept aside unchanged");
+            m_report.Check(ProfileBackupHelper.Read(name).Count == 1, "Backups: a new list is started next to it");
+        }
+
+        /// <summary>The sync offer dialog's added/removed redeems, compared by redeem id (not title).</summary>
+        private void TestCompareRedeems()
+        {
+            string name = NewTestName("cmp");
+            m_report.Check(ProfileManager.CreateProfile(name, out _), "Compare: create profile");
+            Track(name);
+            string path = ProfileManager.GetRedeemPath(name);
+
+            var kept = new RedeemData { id = RedeemIdHelper.NewId(), title = "Kept" };
+            var gone = new RedeemData { id = RedeemIdHelper.NewId(), title = "Gone" };
+            ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { kept, gone });
+            string ownYaml = File.ReadAllText(path);
+
+            // The incoming version: "Kept" renamed, "Gone" removed, "New" added.
+            var renamed = new RedeemData { id = kept.id, title = "Kept, renamed" };
+            var added = new RedeemData { id = RedeemIdHelper.NewId(), title = "New" };
+            string tempPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.yaml");
+            ExtraConfigHelper.WriteRedeemsConfig(tempPath, null, null, new List<RedeemData> { renamed, added });
+            var offer = new ProfileSyncHelper.SyncOffer { ProfileName = name, SenderName = "Test", Data = ExtraConfigHelper.ReadRedeemsConfigFromText(File.ReadAllText(tempPath)) };
+            File.Delete(tempPath);
+
+            ProfileSyncHelper.CompareRedeems(offer, out List<string> addedTitles, out List<string> removedTitles, out bool isNew, out int incomingCount);
+            m_report.Check(!isNew && incomingCount == 2, "Compare: existing profile, two incoming redeems");
+            m_report.Check(addedTitles.SequenceEqual(new[] { "New" }), "Compare: added by id");
+            m_report.Check(removedTitles.SequenceEqual(new[] { "Gone" }), "Compare: removed by id, a rename is neither");
+
+            var sameOffer = new ProfileSyncHelper.SyncOffer { ProfileName = name, SenderName = "Test", Data = ExtraConfigHelper.ReadRedeemsConfigFromText(ownYaml) };
+            ProfileSyncHelper.CompareRedeems(sameOffer, out addedTitles, out removedTitles, out _, out _);
+            m_report.Check(addedTitles.Count == 0 && removedTitles.Count == 0, "Compare: the same profile adds and removes nothing");
+
+            var newOffer = new ProfileSyncHelper.SyncOffer { ProfileName = NewTestName("cmp_none"), SenderName = "Test", Data = ExtraConfigHelper.ReadRedeemsConfigFromText(ownYaml) };
+            ProfileSyncHelper.CompareRedeems(newOffer, out _, out _, out bool isNewProfile, out _);
+            m_report.Check(isNewProfile, "Compare: a profile this player doesn't have is new");
+        }
+
+        // MIGRATION(1.0.3): profile step 3, "commandable". Remove with the other MIGRATION(1.0.3) parts.
+        /// <summary>
+        /// The step itself with a made-up list of commandable prefabs ("TestPet"), then the whole read of a
+        /// version 2 file with a friendly Wolf (the game makes wolves commandable). Run in a world: the step
+        /// only runs after the first player spawn.
+        /// </summary>
+        private void TestCommandableMigration()
+        {
+            CreatureData NewCreature(string prefab, bool friendly, bool commandable) =>
+                new CreatureData { prefabName = prefab, friendly = friendly, commandable = commandable };
+
+            CreatureData friendlyPet = NewCreature("TestPet", true, false);
+            CreatureData wildPet = NewCreature("TestPet", false, false);
+            CreatureData friendlyOther = NewCreature("TestOther", true, false);
+            CreatureData chestPet = NewCreature("TestPet", true, false);
+            CreatureData groupPet = NewCreature("TestPet", true, false);
+
+            var data = new ModData
+            {
+                redeems = new List<RedeemData>
+                {
+                    new RedeemData
+                    {
+                        title = "Commandable test",
+                        creatureData = new SpawnCreatureData { list = new List<CreatureData> { friendlyPet, wildPet, friendlyOther } },
+                        chestData = new SurpriseChestData
+                        {
+                            items = new List<SurpriseChestSpawnData> { new SurpriseChestSpawnData { creatureData = new List<CreatureData> { chestPet } } },
+                        },
+                    },
+                },
+                creatureGroups = new List<CreatureGroupData> { new CreatureGroupData { group = "test", list = new List<CreatureData> { groupPet } } },
+            };
+
+            System.Func<string, bool> isCommandable = prefab => prefab == "TestPet";
+
+            m_report.Check(ProfileMigrationHelper.MigrateCommandable(data, isCommandable) == 3, "Commandable: three creatures changed");
+            m_report.Check(friendlyPet.commandable && chestPet.commandable && groupPet.commandable, "Commandable: friendly commandable prefab turned on, in a redeem, a chest and a group");
+            m_report.Check(!wildPet.commandable, "Commandable: a creature that isn't friendly is left alone");
+            m_report.Check(!friendlyOther.commandable, "Commandable: a prefab the game doesn't make commandable is left alone");
+            m_report.Check(ProfileMigrationHelper.MigrateCommandable(data, isCommandable) == 0, "Commandable: running it again changes nothing");
+
+            string name = NewTestName("cmd");
+            m_report.Check(ProfileManager.CreateProfile(name, out _), "Commandable: create profile");
+            Track(name);
+            string path = ProfileManager.GetRedeemPath(name);
+
+            var redeem = new RedeemData
+            {
+                title = "Friendly wolf",
+                type = RedeemType.SpawnCreature,
+                creatureData = new SpawnCreatureData { list = new List<CreatureData> { NewCreature("Wolf", true, false) } },
+            };
+            ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { redeem });
+
+            // Back to how a 1.0.2 profile starts.
+            string[] lines = File.ReadAllLines(path);
+            lines[0] = "version: 2";
+            File.WriteAllLines(path, lines);
+
+            ModData read = ExtraConfigHelper.ReadRedeemsConfig(path, out bool migrated);
+            m_report.Check(migrated && read?.version == ProfileMigrationHelper.CurrentVersion, "Commandable: a version 2 file reads as version 3");
+            m_report.Check(read?.redeems?[0]?.creatureData?.list?[0]?.commandable == true, "Commandable: its friendly Wolf is commandable after the read");
+        }
+
+        // MIGRATION(1.0.3): profile step 3, conditions. Remove with the other MIGRATION(1.0.3) parts.
+        /// <summary>
+        /// The step itself on a redeem, its creatures, a chest creature and a creature group: known keys move (in any
+        /// case, saved as the condition's id), an unknown one is dropped, the old fields are cleared. Then the whole read
+        /// of a version 2 file. Run in a world: the version only goes up after the first player spawn.
+        /// </summary>
+        private void TestConditionsMigration()
+        {
+            CreatureData redeemCreature = new CreatureData { prefabName = "Troll", globalKeyAdd = "killedtroll", globalKeyRemove = "" };
+            CreatureData chestCreature = new CreatureData { prefabName = "Bat", globalKeyRemove = "Defeated_Bonemass" };
+            CreatureData groupCreature = new CreatureData { prefabName = "Surtling", globalKeyAdd = "some_unknown_key" };
+            CreatureData untouched = new CreatureData { prefabName = "Boar" };
+
+            RedeemData redeem = new RedeemData
+            {
+                title = "Conditions test",
+                globalKeyAdd = "defeated_eikthyr",
+                globalKeyRemove = "defeated_gdking",
+                creatureData = new SpawnCreatureData { list = new List<CreatureData> { redeemCreature, untouched } },
+                chestData = new SurpriseChestData
+                {
+                    items = new List<SurpriseChestSpawnData> { new SurpriseChestSpawnData { creatureData = new List<CreatureData> { chestCreature } } },
+                },
+            };
+
+            var data = new ModData
+            {
+                redeems = new List<RedeemData> { redeem },
+                creatureGroups = new List<CreatureGroupData> { new CreatureGroupData { group = "test", list = new List<CreatureData> { groupCreature } } },
+            };
+
+            m_report.Check(ProfileMigrationHelper.MigrateConditions(data, "test") == 6, "Conditions: six old values moved or dropped");
+            m_report.Check(redeem.unlockCondition == "defeated_eikthyr" && redeem.lockCondition == "defeated_gdking", "Conditions: a redeem's keys moved");
+            // killedtroll was a world key condition in 1.0.2 and is no longer one: dropped like any unknown key.
+            m_report.Check(redeemCreature.unlockCondition == "" && redeemCreature.lockCondition == "", "Conditions: a removed condition (killedtroll) is dropped, an empty one stays empty");
+            m_report.Check(chestCreature.lockCondition == "defeated_bonemass", "Conditions: a chest creature's key moved, saved as the condition's id");
+            m_report.Check(groupCreature.unlockCondition == "", "Conditions: an unknown key is dropped");
+            m_report.Check(untouched.unlockCondition == "" && untouched.lockCondition == "", "Conditions: a creature without keys is left alone");
+            m_report.Check(redeem.globalKeyAdd == null && redeem.globalKeyRemove == null && redeemCreature.globalKeyAdd == null
+                && redeemCreature.globalKeyRemove == null && chestCreature.globalKeyRemove == null && groupCreature.globalKeyAdd == null,
+                "Conditions: the old fields are cleared");
+            m_report.Check(ProfileMigrationHelper.MigrateConditions(data, "test") == 0, "Conditions: running it again changes nothing");
+
+            string name = NewTestName("cond");
+            m_report.Check(ProfileManager.CreateProfile(name, out _), "Conditions: create profile");
+            Track(name);
+            string path = ProfileManager.GetRedeemPath(name);
+
+            // The old field names are what a version 2 file has: the legacy fields are still written while they are set.
+            var oldRedeem = new RedeemData { title = "Old conditions", type = RedeemType.Mist, globalKeyAdd = "defeated_dragon", globalKeyRemove = "defeated_goblinking" };
+            ExtraConfigHelper.WriteRedeemsConfig(path, null, null, new List<RedeemData> { oldRedeem });
+
+            string[] lines = File.ReadAllLines(path);
+            lines[0] = "version: 2";
+            File.WriteAllLines(path, lines);
+
+            ModData read = ExtraConfigHelper.ReadRedeemsConfig(path, out bool migrated);
+            RedeemData readRedeem = read?.redeems?[0];
+            m_report.Check(migrated && read?.version == ProfileMigrationHelper.CurrentVersion, "Conditions: a version 2 file reads as the current version");
+            m_report.Check(readRedeem?.unlockCondition == "defeated_dragon" && readRedeem?.lockCondition == "defeated_goblinking", "Conditions: its keys are the conditions after the read");
+            m_report.Check(readRedeem?.globalKeyAdd == null && readRedeem?.globalKeyRemove == null, "Conditions: its old fields are gone after the read");
         }
 
         /// <summary>

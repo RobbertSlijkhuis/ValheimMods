@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Components
 {
@@ -84,7 +85,7 @@ namespace WizshBoneTwitchIntegration.Components
                 if (netView == null || !netView.IsValid())
                     return;
 
-                float clampedSpeed = Mathf.Clamp(speed, 0f, 10f);
+                float clampedSpeed = Mathf.Clamp(speed, SpawnAbilityData.MinWindmillRotationSpeed, SpawnAbilityData.MaxWindmillRotationSpeed);
                 float seed = UnityEngine.Random.Range(0f, 1000f);
 
                 netView.GetZDO().Set(s_speedHash, clampedSpeed);

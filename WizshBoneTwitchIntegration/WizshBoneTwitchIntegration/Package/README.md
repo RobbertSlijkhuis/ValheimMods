@@ -49,9 +49,10 @@ they caused.
 
 ### Profiles
 A profile holds all your redeems and settings. Switch, copy, rename, import and
-export profiles to share a setup, or sync a profile so you and your friends run the exact same
-configuration. Synced profiles are read-only for everyone except the owner.
-The built-in profiles (Normal and Chatting only) can't be renamed, deleted or synced, but can be reset to their original content.
+export profiles to share a setup, or sync a profile so you and your friends run the same
+configuration. Each player is asked before a sync is applied and keeps their own Redeems, Chatting,
+Deaths and Status HUD settings; the profile it replaces is kept under Backups.
+The built-in profiles (Normal and Chatting only) can't be renamed or deleted, but can be reset to their original content.
 
 ### Settings
 Everything below is configured per profile and saves automatically:

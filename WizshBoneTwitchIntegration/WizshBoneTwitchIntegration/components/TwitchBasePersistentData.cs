@@ -1,5 +1,7 @@
 using System;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Helpers;
+using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Components
 {
@@ -23,6 +25,7 @@ namespace WizshBoneTwitchIntegration.Components
         ShipIdlePhysics   = 1 << 8,
         SpawnScale        = 1 << 9,
         RagdollRecolor    = 1 << 10,
+        ImpactSettings    = 1 << 11,
     }
 
     internal class TwitchBasePersistentData : MonoBehaviour
@@ -38,6 +41,13 @@ namespace WizshBoneTwitchIntegration.Components
         private bool m_isRedeemSpawn;
         public bool IsRedeemSpawn => m_isRedeemSpawn;
 
+        /// <summary>The redeem marker straight from the ZDO, for code that runs before or without this component.</summary>
+        public static bool HasRedeemSpawnMark(ZDO zdo)
+        {
+            var flags = (PersistentComponentFlags)zdo.GetInt(s_activeComponentsHash, 0);
+            return flags.HasFlag(PersistentComponentFlags.RedeemSpawn);
+        }
+
         public void MarkRedeemSpawn()
         {
             m_isRedeemSpawn = true;
@@ -48,7 +58,9 @@ namespace WizshBoneTwitchIntegration.Components
         // title), stored once as "id|rawTitle". Same replicate-through-the-ZDO pattern as the other
         // persistent data: the spawning client writes it once (see RedeemerTagHelper), every
         // client's Awake reads it back - no RPC. Used to credit the streamer's death to a redeem
-        // (see DeathCreditHelper); absent for the streamer's own and test redeems, so they never credit.
+        // (see DeathCreditHelper), and by a redeem creature to know whose chat it shows (TwitchCreatureClaim).
+        // Written for every redeem with a redeemer ID, the streamer's own included; absent for a test redeem
+        // while the streamer is logged out, which has no ID.
         private static readonly int s_redeemerHash = "WBTI_Redeemer".GetStableHashCode();
         private string m_redeemerId;
         private string m_redeemerRawTitle;
@@ -84,6 +96,144 @@ namespace WizshBoneTwitchIntegration.Components
             m_redeemerRawTitle = stored.Substring(separator + 1);
         }
 
+        /// <summary>
+        /// The redeemer's Twitch ID straight from the ZDO, "" when it has none. For code that may run before this
+        /// component's Awake (the order of components' Awake on one object isn't fixed).
+        /// </summary>
+        public static string ReadRedeemerId(ZDO zdo)
+        {
+            string stored = zdo != null ? zdo.GetString(s_redeemerHash, "") : "";
+            int separator = stored.IndexOf('|');
+
+            return separator > 0 ? stored.Substring(0, separator) : "";
+        }
+
+        // The id of the redeem that spawned this object (RedeemData.id), which the persistent components resolve
+        // their config by. Only those components store it (TwitchPersistentDamage, TwitchPiecePersistentData,
+        // TwitchCreaturePersistentData, TwitchSurpriseChest); other redeem objects, e.g. the time stop zone, have none.
+        // Unlike the redeemer tag above it is also stored for a test redeem while the streamer is logged out.
+        // Absent on objects saved before ids were stored; those resolve by title and get the id written on load.
+        private static readonly int s_redeemIdHash = "WBTI_RedeemId".GetStableHashCode();
+        private string m_redeemId;
+
+        public string RedeemId => m_redeemId;
+
+        /// <summary>Whether the ZDO holds the id of the redeem that spawned the object, for code that runs before or without this component.</summary>
+        public static bool HasRedeemId(ZDO zdo)
+        {
+            return zdo.GetString(s_redeemIdHash, "") != "";
+        }
+
+        private const float RedeemIdRetryInterval = 2f; // MIGRATION(1.0.3): 1.0.2 objects without a redeem id.
+
+        // Set once: an object keeps the id it was first given, so one whose redeem was deleted is never rebound to
+        // another redeem. At spawn the spawner owns the object and the id is written at once. An object saved before
+        // ids were stored is migrated by its owner: every game that loads it runs this, and one that isn't the owner
+        // waits until it is (the server hands out an owner within 2 s when there is none) or the owner has written it.
+        // Never takes ownership (see "Never take ownership to write" in CLAUDE.md).
+        public void SetRedeemId(string id)
+        {
+            if (string.IsNullOrEmpty(id) || !string.IsNullOrEmpty(m_redeemId))
+                return;
+
+            m_redeemId = id;
+
+            if (m_netView == null || !m_netView.IsValid())
+                return;
+
+            if (m_netView.IsOwner())
+                m_netView.GetZDO().Set(s_redeemIdHash, id);
+            else // MIGRATION(1.0.3): 1.0.2 objects without a redeem id; at spawn the spawner is the owner.
+                InvokeRepeating(nameof(WriteRedeemIdWhenOwner), RedeemIdRetryInterval, RedeemIdRetryInterval);
+        }
+
+        // MIGRATION(1.0.3): 1.0.2 objects without a redeem id.
+        // Runs until the id is in the ZDO: written here once this client owns the object, or by its owner meanwhile. The
+        // owner's id wins: another game can have found a different redeem by title, so this game takes the saved one.
+        private void WriteRedeemIdWhenOwner()
+        {
+            ZDO zdo = m_netView != null && m_netView.IsValid() ? m_netView.GetZDO() : null;
+
+            if (zdo != null)
+            {
+                string saved = zdo.GetString(s_redeemIdHash, "");
+
+                if (saved != "")
+                    m_redeemId = saved;
+                else if (!m_netView.IsOwner())
+                    return;
+                else
+                    zdo.Set(s_redeemIdHash, m_redeemId);
+            }
+
+            CancelInvoke(nameof(WriteRedeemIdWhenOwner));
+        }
+
+        // MIGRATION(1.0.3): commit 6b3f5a53 made boats, chests, portals and crops indestructible by writing -1 into the
+        // saved health and keeping the original under "WBTI_origHealth". Commit 65b0dfac replaced that with the damage
+        // patches but never wrote the original back, so those objects still have -1, and vanilla skips every hit on an
+        // object whose saved health is <= 0 (WearNTear.RPC_Damage/ApplyDamage, Destructible.RPC_Damage): they can't be
+        // damaged at all, whatever the indestructible setting says. The owner writes the original back and sets the key
+        // to NaN (a removal can't reach other games). Every game that loads the object runs this; one that isn't the owner checks again until the owner has
+        // done it or it becomes the owner itself (the server hands out an owner within 2 s when there is none). Never
+        // takes ownership (see "Never take ownership to write" in CLAUDE.md).
+        private static readonly int s_legacyOrigHealthHash = "WBTI_origHealth".GetStableHashCode();
+        private const float LegacyHealthRetryInterval = 2f;
+
+        private void StartLegacyHealthRestore()
+        {
+            if (float.IsNaN(m_netView.GetZDO().GetFloat(s_legacyOrigHealthHash, float.NaN)))
+                return;
+
+            if (!TryRestoreLegacyHealth())
+                InvokeRepeating(nameof(RestoreLegacyHealthWhenOwner), LegacyHealthRetryInterval, LegacyHealthRetryInterval);
+        }
+
+        private void RestoreLegacyHealthWhenOwner()
+        {
+            try
+            {
+                if (m_netView == null || !m_netView.IsValid() || TryRestoreLegacyHealth())
+                    CancelInvoke(nameof(RestoreLegacyHealthWhenOwner));
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] TwitchBasePersistentData.RestoreLegacyHealthWhenOwner failed: " + e);
+            }
+        }
+
+        // True when done: the key is NaN or missing (this owner set it to NaN, or the owner did and this game got the
+        // ZDO, or it was never set).
+        private bool TryRestoreLegacyHealth()
+        {
+            ZDO zdo = m_netView.GetZDO();
+            float original = zdo.GetFloat(s_legacyOrigHealthHash, float.NaN);
+
+            if (float.IsNaN(original))
+                return true;
+
+            if (!m_netView.IsOwner())
+                return false;
+
+            // Only the -1 the old code wrote. A piece repaired with the hammer since then already has its health back
+            // (vanilla WearNTear.RPC_Repair) and keeps it; only the key is removed.
+            if (zdo.GetFloat(ZDOVars.s_health, 0f) < 0f)
+            {
+                zdo.Set(ZDOVars.s_health, original);
+
+                // Same as vanilla WearNTear.RPC_Repair: every game updates the piece's damage visual.
+                if (GetComponent<WearNTear>() != null)
+                    m_netView.InvokeRPC(ZNetView.Everybody, "RPC_HealthChanged", original);
+
+                Jotunn.Logger.LogWarning($"[WBTI] Restored the health of '{name}' to {original}: it had -1 from the old indestructible setting.");
+            }
+
+            // NaN, not RemoveFloat: a removal stays on this game only (no revision bump, and a received ZDO only adds
+            // keys, ZDO.Deserialize), so every other game would keep retrying. NaN reaches every game and the save.
+            zdo.Set(s_legacyOrigHealthHash, float.NaN);
+            return true;
+        }
+
         public void Awake()
         {
             try
@@ -95,8 +245,18 @@ namespace WizshBoneTwitchIntegration.Components
 
                 // Read before the early return below, which skips objects with no active flags.
                 ReadRedeemer();
+                m_redeemId = m_netView.GetZDO().GetString(s_redeemIdHash, "");
 
                 StartClaimWatcher();
+
+                // MIGRATION(1.0.3): health left at -1 by the old indestructible setting.
+                StartLegacyHealthRestore();
+
+                // Boats, chests, portals and crops carry their own indestructible/safe zone settings. The ward adds its
+                // own (TwitchSafeZoneControls), as it is a custom piece.
+                TwitchBuiltSettings.Kind? builtKind = TwitchBuiltSettings.KindOf(gameObject);
+                if (builtKind != null)
+                    TwitchBuiltSettings.Ensure(gameObject, builtKind.Value);
 
                 var flags = (PersistentComponentFlags)m_netView.GetZDO().GetInt(s_activeComponentsHash, 0);
 
@@ -106,34 +266,38 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
 
                 if (flags.HasFlag(PersistentComponentFlags.Freeze))
-                    gameObject.AddComponent<TwitchFreezeData>();
+                    AddIfMissing<TwitchFreezeData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.ToggleDoor))
-                    gameObject.AddComponent<TwitchDoorPersistentData>();
+                    AddIfMissing<TwitchDoorPersistentData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.Piece))
-                    gameObject.AddComponent<TwitchPiecePersistentData>();
+                    AddIfMissing<TwitchPiecePersistentData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.HazardDamage))
-                    gameObject.AddComponent<TwitchPersistentDamage>();
+                    AddIfMissing<TwitchPersistentDamage>();
 
                 if (flags.HasFlag(PersistentComponentFlags.ShipSafeZone))
                     TwitchSafeZone.AttachToShip(gameObject);
 
                 if (flags.HasFlag(PersistentComponentFlags.Creature))
-                    gameObject.AddComponent<TwitchCreaturePersistentData>();
+                    AddIfMissing<TwitchCreaturePersistentData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.Destruction))
-                    gameObject.AddComponent<TwitchPersistentDestruction>();
+                    AddIfMissing<TwitchPersistentDestruction>();
 
                 if (flags.HasFlag(PersistentComponentFlags.ShipIdlePhysics))
-                    gameObject.AddComponent<TwitchShipIdlePhysicsData>();
+                    AddIfMissing<TwitchShipIdlePhysicsData>();
 
                 if (flags.HasFlag(PersistentComponentFlags.SpawnScale))
-                    gameObject.AddComponent<TwitchScaledSpawn>();
+                    AddIfMissing<TwitchScaledSpawn>();
 
                 if (flags.HasFlag(PersistentComponentFlags.RagdollRecolor))
-                    gameObject.AddComponent<TwitchRagdollRecolor>();
+                    AddIfMissing<TwitchRagdollRecolor>();
+
+                // MIGRATION(1.0.3): 1.0.2 shower and Detonate objects, the IsOldShowerObject part.
+                if (flags.HasFlag(PersistentComponentFlags.ImpactSettings) || TwitchImpactSettings.IsOldShowerObject(gameObject, m_netView.GetZDO()))
+                    AddIfMissing<TwitchImpactSettings>();
             }
             catch (Exception e)
             {
@@ -141,21 +305,32 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        // A manual creature claim is made (or renamed/released) by whichever client owns the chat, long
-        // after other clients loaded the creature - and a ZDO has no change event, while Awake-time
-        // rehydration only covers creatures that load afterwards. So every claimable instance (anything
-        // with a BaseAI, or a Tameable for non-creature claims like a Rocky) polls its claim field and
-        // hands any change to TwitchCreaturePersistentData. The first read here is the baseline, so a
-        // creature that rehydrates normally in Awake isn't applied twice.
+        // A component can already be on the prefab (e.g. TwitchPersistentDestruction on the weather and time stop zones),
+        // and a second one would run everything twice.
+        private void AddIfMissing<T>() where T : Component
+        {
+            if (gameObject.GetComponent<T>() == null)
+                gameObject.AddComponent<T>();
+        }
+
+        // A manual claim lives only in the ZDO, and every game shows it only from there, the game that made it too
+        // (see ClaimHelper). A ZDO has no change event, so every claimable instance (anything with a BaseAI, or a
+        // Tameable for non-creature claims like a Rocky) polls its claim and hands each change to ClaimHelper.Apply.
+        // The first read, here in Awake, sets up a claim the creature loads with (no claim effect); later changes are
+        // live (with the effect). m_lastClaimData is the claim as last read from the ZDO, so a release knows which
+        // colors to take off; it is never changed any other way.
         private const float ClaimWatchInterval = 1f;
-        private string m_lastClaimData;
+        private ClaimData m_lastClaimData;
 
         private void StartClaimWatcher()
         {
             if (gameObject.GetComponent<BaseAI>() == null && gameObject.GetComponent<Tameable>() == null)
                 return;
 
-            m_lastClaimData = m_netView.GetZDO().GetString(TwitchCreaturePersistentData.s_creatureDataHash, "");
+            m_lastClaimData = ClaimData.Read(m_netView.GetZDO());
+
+            if (m_lastClaimData.IsClaimed)
+                ClaimHelper.Apply(gameObject, new ClaimData(), m_lastClaimData, live: false);
 
             // Randomized start so every creature loaded in the same frame doesn't poll in the same frame.
             InvokeRepeating(nameof(WatchClaim), ClaimWatchInterval + UnityEngine.Random.value, ClaimWatchInterval);
@@ -168,23 +343,19 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_netView == null || !m_netView.IsValid())
                     return;
 
-                string current = m_netView.GetZDO().GetString(TwitchCreaturePersistentData.s_creatureDataHash, "");
+                ClaimData current = ClaimData.Read(m_netView.GetZDO());
 
-                if (current == m_lastClaimData)
+                if (current.SameAs(m_lastClaimData))
                     return;
 
+                ClaimData previous = m_lastClaimData;
                 m_lastClaimData = current;
 
-                TwitchCreaturePersistentData creatureData = gameObject.GetComponent<TwitchCreaturePersistentData>();
-
-                if (creatureData != null)
-                    creatureData.OnZdoChanged();
-                else if (current != "")
-                    gameObject.AddComponent<TwitchCreaturePersistentData>(); // its Awake rehydrates from the ZDO
+                ClaimHelper.Apply(gameObject, previous, current, live: true);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchBasePersistentData.WatchClaim failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchBasePersistentData.WatchClaim failed: " + e);
             }
         }
 
@@ -195,14 +366,23 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_netView == null || !m_netView.IsValid() || !m_netView.IsOwner())
                     return;
 
-                var current = (PersistentComponentFlags)m_netView.GetZDO().GetInt(s_activeComponentsHash, 0);
-                var updated = active ? (current | flag) : (current & ~flag);
-                m_netView.GetZDO().Set(s_activeComponentsHash, (int)updated);
+                SetFlag(m_netView.GetZDO(), flag, active);
             }
             catch (Exception e)
             {
                 Jotunn.Logger.LogError("TwitchBasePersistentData.SetFlag failed: " + e);
             }
+        }
+
+        /// <summary>The same on a ZDO directly, for an owner that may not have the object loaded. Owner only.</summary>
+        public static void SetFlag(ZDO zdo, PersistentComponentFlags flag, bool active)
+        {
+            if (zdo == null || !zdo.IsOwner())
+                return;
+
+            var current = (PersistentComponentFlags)zdo.GetInt(s_activeComponentsHash, 0);
+            var updated = active ? (current | flag) : (current & ~flag);
+            zdo.Set(s_activeComponentsHash, (int)updated);
         }
     }
 }

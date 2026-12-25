@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
@@ -16,11 +15,11 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
     /// Row shell/hover/action-button plumbing is shared via <see cref="ListRow"/> rather than
     /// duplicated, since it's identical to what ProfilesTab already needed.
     ///
-    /// No cached "working list" field (unlike GUI_OLD/tabs/ViewersTab.cs's m_workingViewers) -
-    /// every mutation reads the current viewers fresh via <see cref="LoadViewers"/>, edits, and
-    /// writes straight back through <see cref="Save"/>, matching how <see cref="ProfilesTab"/>
-    /// has no cached list either and just re-reads <c>ProfileManager.GetProfiles()</c> each time.
-    /// Viewer identity is the (unique, case-insensitive) name, same as GUI_OLD.
+    /// No cached "working list" field - every mutation reads the current viewers fresh via
+    /// <see cref="LoadViewers"/>, edits, and writes straight back through <see cref="Save"/>,
+    /// matching how <see cref="ProfilesTab"/> has no cached list either and just re-reads
+    /// <c>ProfileManager.GetProfiles()</c> each time.
+    /// Viewer identity is the (unique, case-insensitive) name.
     /// </summary>
     internal class ViewersTab : IShellTabView
     {
@@ -36,7 +35,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         // Required entry that can't be deleted from the UI - EnsureRequiredViewers would just
         // re-add it on the next read/save anyway, so the Delete button is hidden for it rather
-        // than let a delete silently no-op (mirrors GUI_OLD/tabs/ViewersTab.cs).
+        // than let a delete silently no-op.
         private const string RequiredViewerName = "deathwizsh";
 
         // ── layout constants (same derived-from-shell-size pattern as ProfilesTab.cs) ──────────
@@ -115,6 +114,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 offsetMax: new Vector2(-ContentMargin, -ListTopInset),
                 autoHideScrollbar: true);
 
+            // Unsubscribe first so a re-run of Create can't stack a second handler.
+            ViewerStore.Changed -= OnViewersChanged;
+            ViewerStore.Changed += OnViewersChanged;
+
             RefreshList();
 
             return m_root;
@@ -127,6 +130,23 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         public void Refresh()
         {
             RefreshList();
+        }
+
+        /// <summary>
+        /// Unsubscribes from the static <see cref="ViewerStore.Changed"/>, which outlives this tab. Called by
+        /// <see cref="WizshBoneShellGUI.Dispose"/> at the end of the session.
+        /// </summary>
+        public void Dispose()
+        {
+            ViewerStore.Changed -= OnViewersChanged;
+        }
+
+        // The viewers were saved or reloaded (this tab, a "!color" chat command, WBTIReloadViewers): shows it live while
+        // the tab is showing. A hidden tab re-reads them when it's shown again (Refresh).
+        private void OnViewersChanged()
+        {
+            if (m_root != null && m_root.activeInHierarchy)
+                RefreshList();
         }
 
         // ── toolbar / column headers ────────────────────────────────────────
@@ -212,7 +232,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         // ── row list ─────────────────────────────────────────────────────────
 
-        private static List<ViewerEntry> LoadViewers() => ExtraConfigHelper.ReadViewersConfig() ?? new List<ViewerEntry>();
+        private static List<ViewerEntry> LoadViewers() => ViewerStore.GetCopies();
 
         private void SortViewers(List<ViewerEntry> viewers)
         {
@@ -324,9 +344,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             ).GetComponent<Text>();
             nameText.alignment = TextAnchor.MiddleLeft;
 
+            // An emission color does nothing without a main color (ViewerColors.HasColors), so it shows "none" too.
+            bool hasColor = !string.IsNullOrEmpty(viewer.color);
+
             BuildColorCell(row, ColColorX, viewer.color);
-            BuildColorCell(row, ColEmissionX, EffectiveEmissionColor(viewer),
-                labelOverride: string.IsNullOrEmpty(viewer.emissionColor) ? SameAsColorLabel : null);
+            BuildColorCell(row, ColEmissionX, hasColor ? EffectiveEmissionColor(viewer) : "",
+                labelOverride: hasColor && string.IsNullOrEmpty(viewer.emissionColor) ? SameAsColorLabel : null);
 
             string effectsLabel = viewer.effects != null && viewer.effects.Count > 0
                 ? string.Join(", ", viewer.effects)
@@ -374,27 +397,33 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         /// </summary>
         private static void BuildColorCell(GameObject row, float columnX, string colorHex, string labelOverride = null)
         {
-            Color swatchColor = ParseColor(colorHex);
+            bool hasColor = !string.IsNullOrEmpty(colorHex);
 
             float colorLeftEdge = columnX - ColColorW / 2f;
             float swatchX = colorLeftEdge + SwatchInset + SwatchSize / 2f;
             float hexTextX = swatchX + SwatchSize / 2f + SwatchGap + HexTextWidth / 2f;
 
-            GameObject swatch = new GameObject("ColorSwatch");
-            swatch.transform.SetParent(row.transform, false);
+            // No swatch without a color: a white one would look like a white recolor.
+            GameObject swatch = null;
 
-            RectTransform swatchRt = swatch.AddComponent<RectTransform>();
-            swatchRt.anchorMin = new Vector2(0.5f, 0.5f);
-            swatchRt.anchorMax = new Vector2(0.5f, 0.5f);
-            swatchRt.pivot = new Vector2(0.5f, 0.5f);
-            swatchRt.sizeDelta = new Vector2(SwatchSize, SwatchSize);
-            swatchRt.anchoredPosition = new Vector2(swatchX, 0f);
+            if (hasColor)
+            {
+                swatch = new GameObject("ColorSwatch");
+                swatch.transform.SetParent(row.transform, false);
 
-            swatch.AddComponent<Image>().color = swatchColor;
-            GuiHelper.AddBorder(swatch, Color.black);
+                RectTransform swatchRt = swatch.AddComponent<RectTransform>();
+                swatchRt.anchorMin = new Vector2(0.5f, 0.5f);
+                swatchRt.anchorMax = new Vector2(0.5f, 0.5f);
+                swatchRt.pivot = new Vector2(0.5f, 0.5f);
+                swatchRt.sizeDelta = new Vector2(SwatchSize, SwatchSize);
+                swatchRt.anchoredPosition = new Vector2(swatchX, 0f);
+
+                swatch.AddComponent<Image>().color = ParseColor(colorHex);
+                GuiHelper.AddBorder(swatch, Color.black);
+            }
 
             Text hexText = GUIManager.Instance.CreateText(
-                text: labelOverride ?? (string.IsNullOrEmpty(colorHex) ? "-" : colorHex),
+                text: labelOverride ?? (hasColor ? colorHex : "none"),
                 parent: row.transform,
                 anchorMin: new Vector2(0.5f, 0.5f),
                 anchorMax: new Vector2(0.5f, 0.5f),
@@ -410,7 +439,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             ).GetComponent<Text>();
             hexText.alignment = TextAnchor.MiddleLeft;
 
-            if (!string.IsNullOrEmpty(colorHex))
+            if (hasColor)
             {
                 MakeCopyOnClick(swatch, colorHex);
                 MakeCopyOnClick(hexText.gameObject, colorHex);
@@ -445,7 +474,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 title: "New Viewer",
                 description: "Enter a name and colors for the new viewer.",
                 suggestedName: "",
-                suggestedColor: "#ffffff",
+                suggestedColor: "",
                 suggestedEmissionColor: "",
                 onConfirm: HandleCreateConfirm,
                 confirmText: "+ Add");
@@ -475,7 +504,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 title: "Edit Viewer",
                 description: "Update this viewer's name and colors.",
                 suggestedName: viewer.name,
-                suggestedColor: string.IsNullOrEmpty(viewer.color) ? "#ffffff" : viewer.color,
+                suggestedColor: viewer.color,
                 suggestedEmissionColor: viewer.emissionColor,
                 onConfirm: (name, color, emissionColor) => HandleEditConfirm(originalName, name, color, emissionColor),
                 confirmText: "Save");
@@ -522,49 +551,20 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         }
 
         /// <summary>
-        /// Writes <paramref name="viewers"/> to disk via <see cref="ExtraConfigHelper.WriteViewersConfig"/>,
-        /// backing up the previous file first and restoring it if the write throws - same
-        /// backup/restore shape as GUI_OLD/tabs/ViewersTab.cs's Save(), just delegating the actual
-        /// serialize step to the shared helper instead of duplicating it.
+        /// Saves <paramref name="viewers"/> through <see cref="ViewerStore.Save"/> (a failed save leaves the file as it
+        /// was), then shows the result. The list refreshes through <see cref="OnViewersChanged"/> after a save; a failed save
+        /// changed nothing, so the list is still right.
         /// </summary>
         private void Save(List<ViewerEntry> viewers, string successMessage)
         {
-            string path = WizshBoneTwitchIntegration.viewersPath;
-            string backupPath = path + ".bak";
-            bool saved = false;
+            bool saved = ViewerStore.Save(viewers);
 
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-
-                if (File.Exists(path))
-                    File.Copy(path, backupPath, overwrite: true);
-
-                ExtraConfigHelper.WriteViewersConfig(viewers);
-
-                RecolorHelper.ReloadViewersConfig();
-                saved = true;
-            }
-            catch (Exception ex)
-            {
-                Jotunn.Logger.LogWarning($"[WBTI] Failed to save viewers, restoring backup: {ex}");
-
-                if (File.Exists(backupPath))
-                {
-                    File.Copy(backupPath, path, overwrite: true);
-                    RecolorHelper.ReloadViewersConfig();
-                }
-
-            }
-
-            // Outside the try: a toast problem must never be mistaken for a failed save (which
+            // After the save: a toast problem must never be mistaken for a failed save (which
             // would roll back a file that was written fine).
             if (saved)
                 ToastNotifications.Show(successMessage, ToastType.Success);
             else
-                ToastNotifications.Show("Save failed! Restored previous viewers file.", ToastType.Error);
-
-            RefreshList();
+                ToastNotifications.Show("Save failed! The viewers file was not changed.", ToastType.Error);
         }
     }
 }

@@ -1,20 +1,17 @@
 using Jotunn.Entities;
-using TwitchSDK.Interop;
+using WizshBoneTwitchIntegration.TwitchApi.Models;
 using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Commands
 {
     /// <summary>
-    /// Debug aid: console/Redeems-tab test redeems carry no RedeemerId, so they (on purpose) never
-    /// reach the leaderboard or credit a death. While a fake redeemer is set, those test events get
-    /// a "seed-" Twitch ID (plus a different broadcaster ID, so they aren't treated as the
-    /// streamer's own), which lets the whole chain - leaderboard entry, object tags, death credit -
-    /// be tested without live Twitch redeems. "seed-" entries are removed by WBTILeaderboardClear.
+    /// Debug aid: console/Redeems-tab test redeems come from the logged-in streamer (TestRedeemEventHelper).
+    /// While a fake redeemer is set, those test events get a "seed-" Twitch ID instead, which lets the whole
+    /// chain - leaderboard entry, object tags, death credit - be tested as another viewer without live Twitch
+    /// redeems. "seed-" entries are removed by WBTILeaderboardClear.
     /// </summary>
     internal class FakeRedeemerCommand : ConsoleCommand
     {
-        private const string FakeStreamerId = LeaderboardHelper.SeedIdPrefix + "streamer";
-
         public static string Id { get; private set; }
 
         public override string Name => "WBTIFakeRedeemer";
@@ -41,7 +38,6 @@ namespace WizshBoneTwitchIntegration.Commands
                 return;
 
             customRewardEvent.RedeemerId = LeaderboardHelper.SeedIdPrefix + Id;
-            customRewardEvent.BroadcasterId = FakeStreamerId;
             customRewardEvent.RedeemerName = Id;
         }
     }

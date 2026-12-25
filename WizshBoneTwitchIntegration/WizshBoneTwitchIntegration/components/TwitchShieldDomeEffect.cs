@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 namespace WizshBoneTwitchIntegration.Components
@@ -82,10 +81,20 @@ namespace WizshBoneTwitchIntegration.Components
         private readonly Dictionary<object, DomeEntry> m_domes = new Dictionary<object, DomeEntry>();
         private readonly Dictionary<Color, Texture2D> m_colorTextures = new Dictionary<Color, Texture2D>();
 
+        // Filled again every frame from m_domes, but kept as fields so a frame creates no new objects. Regrouping
+        // every frame instead of only when m_domes changes: a time stop zone that follows a boat or tame calls
+        // SetDome every frame anyway (TwitchTimeStopZone.LateUpdate). A color no longer in use keeps an empty list.
+        private readonly Dictionary<Color, List<DomeEntry>> m_groups = new Dictionary<Color, List<DomeEntry>>();
+        private readonly List<Color> m_groupOrder = new List<Color>();
+        private ShieldDomeData[] m_uploadData = new ShieldDomeData[0];
+
+        // One buffer per color, each exactly its group's size and only made again when that size changes (as vanilla
+        // ShieldDomeImageEffect.PrepareComputeBuffer does). Exact size because the shader is given _DomeCount, and
+        // whether it would cope with a larger buffer can't be checked in the compiled shader.
+        private readonly Dictionary<Color, ComputeBuffer> m_buffers = new Dictionary<Color, ComputeBuffer>();
+
         private Camera m_cam;
         private Material m_material;
-        private ComputeBuffer m_buffer;
-        private int m_bufferCount = -1;
 
         // Only the actual noise texture assets are pulled from the live vanilla instance -
         // there's no shipping our own, and they're not simple values to "play with" like the
@@ -189,19 +198,19 @@ namespace WizshBoneTwitchIntegration.Components
                 m_material.SetFloat(s_normalBias, NormalBias);
                 m_material.SetFloat(s_refractStrength, RefractStrength);
 
-                List<IGrouping<Color, DomeEntry>> groups = m_domes.Values.GroupBy(d => d.color).ToList();
+                GroupDomesByColor();
 
                 RenderTexture current = src;
-                for (int i = 0; i < groups.Count; i++)
+                for (int i = 0; i < m_groupOrder.Count; i++)
                 {
-                    DomeEntry[] group = groups[i].ToArray();
-                    bool isLast = i == groups.Count - 1;
+                    Color color = m_groupOrder[i];
+                    List<DomeEntry> group = m_groups[color];
+                    bool isLast = i == m_groupOrder.Count - 1;
                     RenderTexture target = isLast ? dest : RenderTexture.GetTemporary(src.width, src.height, src.depth, src.format);
 
-                    UploadBuffer(group);
-                    m_material.SetTexture(s_shieldColorGradient, GetColorTexture(groups[i].Key));
-                    m_material.SetBuffer(s_domeBuffer, m_buffer);
-                    m_material.SetInt(s_domeCount, group.Length);
+                    m_material.SetTexture(s_shieldColorGradient, GetColorTexture(color));
+                    m_material.SetBuffer(s_domeBuffer, UploadBuffer(color, group));
+                    m_material.SetInt(s_domeCount, group.Count);
 
                     float radiusScale = group[0].radius / ReferenceRadius;
                     m_material.SetFloat(s_noiseSize, NoiseSize * radiusScale);
@@ -263,17 +272,45 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        private void UploadBuffer(DomeEntry[] group)
+        // Fills m_groups with the domes per color and m_groupOrder with the colors that have any, in the order they
+        // are first met in m_domes (the order the draw passes run in, as with the GroupBy this replaced).
+        private void GroupDomesByColor()
         {
-            if (m_buffer == null || m_bufferCount != group.Length)
+            foreach (List<DomeEntry> list in m_groups.Values)
+                list.Clear();
+
+            m_groupOrder.Clear();
+
+            foreach (DomeEntry entry in m_domes.Values)
             {
-                m_buffer?.Release();
-                m_buffer = new ComputeBuffer(group.Length, ShieldDomeStride, ComputeBufferType.Structured);
-                m_bufferCount = group.Length;
+                if (!m_groups.TryGetValue(entry.color, out List<DomeEntry> list))
+                {
+                    list = new List<DomeEntry>();
+                    m_groups[entry.color] = list;
+                }
+
+                if (list.Count == 0)
+                    m_groupOrder.Add(entry.color);
+
+                list.Add(entry);
+            }
+        }
+
+        // Writes one color's domes into that color's buffer and returns the buffer.
+        private ComputeBuffer UploadBuffer(Color color, List<DomeEntry> group)
+        {
+            if (!m_buffers.TryGetValue(color, out ComputeBuffer buffer) || buffer.count != group.Count)
+            {
+                buffer?.Release();
+                buffer = new ComputeBuffer(group.Count, ShieldDomeStride, ComputeBufferType.Structured);
+                m_buffers[color] = buffer;
             }
 
-            ShieldDomeData[] data = new ShieldDomeData[group.Length];
-            for (int i = 0; i < group.Length; i++)
+            if (m_uploadData.Length < group.Count)
+                m_uploadData = new ShieldDomeData[group.Count];
+
+            ShieldDomeData[] data = m_uploadData;
+            for (int i = 0; i < group.Count; i++)
             {
                 data[i] = new ShieldDomeData
                 {
@@ -287,7 +324,8 @@ namespace WizshBoneTwitchIntegration.Components
                 };
             }
 
-            m_buffer.SetData(data);
+            buffer.SetData(data, 0, 0, group.Count);
+            return buffer;
         }
 
         private Texture2D GetColorTexture(Color color)
@@ -306,8 +344,10 @@ namespace WizshBoneTwitchIntegration.Components
         {
             try
             {
-                m_buffer?.Release();
-                m_buffer = null;
+                foreach (ComputeBuffer buffer in m_buffers.Values)
+                    buffer?.Release();
+
+                m_buffers.Clear();
 
                 if (m_material != null)
                     UnityEngine.Object.Destroy(m_material);

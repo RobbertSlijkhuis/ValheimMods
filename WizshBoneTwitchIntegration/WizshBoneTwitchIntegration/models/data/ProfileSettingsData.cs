@@ -42,6 +42,11 @@ namespace WizshBoneTwitchIntegration.Models
         public string redeemTitlePrefix = "WBTI";
         public int redeemsDiscountPercent = 0;
 
+        // Kill conditions of redeems and creatures (ProgressionConditions): true = this player's own kills
+        // (their character's kill stats), false = the world's keys, shared by everyone in the world.
+        // Material conditions are always the player's own.
+        public bool progressionPerPlayer = true;
+
         // Rejections: auto reject (cancel + refund) redeems that arrive while the streamer is in
         // one of these states.
         public bool rejectWhenPaused = true;
@@ -69,15 +74,25 @@ namespace WizshBoneTwitchIntegration.Models
         public bool showTotalDeathCount = true; // false = only the current world's deaths
         public bool showSafeZoneMessage = true;
 
+        // Death sounds (audio files in the deathsounds folder, see DeathSoundHelper)
+        public bool deathSoundsEnabled = true;
+        public float deathSoundVolume = 1f; // 0..1, on top of Valheim's master/SFX volume
+
         /// <summary>
-        /// Copies the personal preferences - the settings a read-only (synced or locked built-in)
-        /// profile still lets its user change: everything under Chatting and HUD, plus enable
-        /// redeems on login, auto resolve and the redeem discount. Everything else is the
-        /// profile's fixed content. Keep in sync with the Settings/Home tab sections that stay
-        /// editable on a read-only profile.
+        /// Copies the player's own settings: the ones an accepted sync keeps (SYNC_ISSUES.md
+        /// decision 4) and a locked built-in profile still lets its user change. That is the
+        /// Settings tab's whole Redeems section (login, auto resolve, prefix, the three rejects,
+        /// per-player progression) plus the discount, all of Chatting, Deaths and Status HUD, and "Show safe zone message".
+        /// Everything else is the profile's shared content. Keep in sync with the Settings/Home tab
+        /// rows that stay editable on a locked profile.
         /// </summary>
         public void CopyPersonalSettingsFrom(ProfileSettingsData source)
         {
+            redeemTitlePrefix = source.redeemTitlePrefix;
+            rejectWhenPaused = source.rejectWhenPaused;
+            rejectWhenSleeping = source.rejectWhenSleeping;
+            rejectWhenTeleporting = source.rejectWhenTeleporting;
+
             chattingEnabled = source.chattingEnabled;
             chattingBlackList = source.chattingBlackList;
             chattingClaimDuration = source.chattingClaimDuration;
@@ -90,6 +105,7 @@ namespace WizshBoneTwitchIntegration.Models
             enableRedeemsOnLogin = source.enableRedeemsOnLogin;
             autoResolveRedeems = source.autoResolveRedeems;
             redeemsDiscountPercent = source.redeemsDiscountPercent;
+            progressionPerPlayer = source.progressionPerPlayer;
 
             hudPosition = source.hudPosition;
             hudOffsetX = source.hudOffsetX;
@@ -98,6 +114,9 @@ namespace WizshBoneTwitchIntegration.Models
             showTopDeathCausers = source.showTopDeathCausers;
             showTotalDeathCount = source.showTotalDeathCount;
             showSafeZoneMessage = source.showSafeZoneMessage;
+
+            deathSoundsEnabled = source.deathSoundsEnabled;
+            deathSoundVolume = source.deathSoundVolume;
         }
     }
 }

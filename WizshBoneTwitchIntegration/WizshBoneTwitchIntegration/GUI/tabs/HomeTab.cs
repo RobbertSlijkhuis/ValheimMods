@@ -12,9 +12,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
     /// Home tab content - built directly against RedesignUI.dc.html's structure: originally a 3x2
     /// grid of stat/quick-setting cards (Active profile, Redeem status, Chatting feature, Auto
     /// resolve, Enable on login, Redemption log), now with a 7th "Redeem discount" card on its own
-    /// row underneath, plus a "Create a new redeem" button. No login/logout controls here - unlike
-    /// GUI_OLD/tabs/HomeTab.cs, that's already handled by <see cref="ShellTopBar"/> (round 2),
-    /// matching the mockup's Home tab having none either.
+    /// row underneath, plus a "Create a new redeem" button. No login/logout controls here - that's
+    /// handled by <see cref="ShellTopBar"/>, matching the mockup's Home tab having none either.
     ///
     /// Looks up TwitchAuth/TwitchCustomRewards/TwitchChatting itself via Game.instance.gameObject
     /// rather than having them threaded through <see cref="Create"/> - same "own its dependencies"
@@ -33,6 +32,13 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private GameObject m_overviewRoot;
 
         private readonly RedeemHistorySection m_historySection = new RedeemHistorySection();
+
+        // The Redemption log card's "N redeems in history" text, and the history and RedeemHistory.Version it shows.
+        // SyncLiveState updates the text when the history changes (it also fills from Twitch). The instance is kept too:
+        // a new world has a new history whose version can happen to match.
+        private Text m_historyCountText;
+        private RedeemHistory m_countedHistory;
+        private int m_countedVersion;
 
         private readonly ConfirmDialog m_confirmDialog = new ConfirmDialog();
 
@@ -143,6 +149,14 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             if (customRewards.m_enabled != m_builtRedeemsEnabled || chatting.m_enabled != m_builtChattingEnabled)
                 Rebuild();
+
+            // The history changes from Twitch too (new redemptions, completes and refunds on twitch.tv), not only from its
+            // own buttons.
+            m_historySection.RefreshIfChanged();
+
+            RedeemHistory history = customRewards.m_redeemHistory;
+            if (m_historyCountText != null && (history != m_countedHistory || history.Version != m_countedVersion))
+                UpdateHistoryCount(history);
         }
 
         private void Rebuild()
@@ -161,13 +175,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             int totalRedeems = RedeemHelper.redeems.Count;
             int enabledRedeems = RedeemHelper.redeems.Count(r => r.enabled);
 
-            // A synced profile's redeems are read-only - only its owner can change and re-sync
-            // them. Every Home setting (chatting, auto-resolve, enable-on-login, discount) stays
-            // editable; on Home only "Create a new redeem" is locked. The same goes for a locked
-            // built-in profile: these are personal preferences, not part of its fixed content.
-            bool isSynced = ProfileManager.IsReadOnlyProfile(ProfileManager.ActiveProfile);
+            // A locked built-in profile's redeems are read-only. Every Home setting (chatting,
+            // auto-resolve, enable-on-login, discount) stays editable; on Home only "Create a new
+            // redeem" is locked: these are personal preferences, not part of its fixed content.
+            bool isReadOnly = ProfileManager.IsReadOnlyProfile(ProfileManager.ActiveProfile);
 
-            BuildActiveProfileCard(CardTopCenter(0, 0), totalRedeems, isSynced);
+            BuildActiveProfileCard(CardTopCenter(0, 0), totalRedeems, isReadOnly);
 
             BuildToggleCard(
                 CardTopCenter(0, 1), "Redeem status",
@@ -207,7 +220,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             createBtnObj.SetActive(true);
             Button createBtn = createBtnObj.GetComponent<Button>();
             createBtn.onClick.AddListener(() => OnCreateRedeemRequested?.Invoke());
-            createBtn.interactable = !isSynced;
+            createBtn.interactable = !isReadOnly;
         }
 
         private static Vector2 CardTopCenter(int row, int col)
@@ -237,7 +250,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             {
                 m_confirmDialog.Show(
                     title: "Disable Redeems",
-                    description: "Auto-resolve is off. Pending redeems won't be refunded automatically. Are you sure?",
+                    description: "Pending redeems can no longer be completed or refunded. Are you sure?",
                     onConfirm: () => { auth.ToggleRedeems(); Refresh(); },
                     confirmText: "Disable",
                     cancelText: "Open history",
@@ -251,16 +264,14 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         // ── card builders ────────────────────────────────────────────────────────────────────
 
-        private void BuildActiveProfileCard(Vector2 topCenter, int totalRedeems, bool isSynced)
+        private void BuildActiveProfileCard(Vector2 topCenter, int totalRedeems, bool isReadOnly)
         {
             GameObject card = GuiHelper.CreateCard(m_overviewRoot, topCenter, CardWidth, CardHeight);
 
             GuiHelper.CreateCardTitle(card, "Active profile", CardWidth - 24f);
             GuiHelper.CreateCardText(card, ProfileManager.ActiveProfile, -54f, 22, GUIManager.Instance.ValheimOrange, CardWidth - 24f, height: 30f);
 
-            string readOnlyNote = ProfileManager.IsLockedProfile(ProfileManager.ActiveProfile) ? " - built-in, read-only"
-                : isSynced ? " - synced, read-only"
-                : "";
+            string readOnlyNote = isReadOnly ? " - built-in, read-only" : "";
             GuiHelper.CreateCardDescription(card, $"{totalRedeems} redeems configured" + readOnlyNote, CardWidth - 24f);
         }
 
@@ -355,10 +366,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             listener.Init(
                 (key, modifiers) =>
                 {
-                    if (WindowKeyHelper.TryApply(key, modifiers, out string error))
-                        ToastNotifications.Show($"Window key set to {WindowKeyHelper.Describe()}.", ToastType.Success);
-                    else
-                        ToastNotifications.Show(error, ToastType.Warning);
+                    WindowKeyHelper.Apply(key, modifiers);
+                    ToastNotifications.Show($"Window key set to {WindowKeyHelper.Describe()}.", ToastType.Success);
 
                     StopListening();
                 },
@@ -385,10 +394,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             {
                 StopListening();
 
-                if (WindowKeyHelper.TryReset(out string error))
-                    ToastNotifications.Show($"Window key reset to {WindowKeyHelper.Describe()}.", ToastType.Success);
-                else
-                    ToastNotifications.Show(error, ToastType.Warning);
+                WindowKeyHelper.Reset();
+                ToastNotifications.Show($"Window key reset to {WindowKeyHelper.Describe()}.", ToastType.Success);
 
                 label.text = WindowKeyHelper.Describe();
             });
@@ -404,26 +411,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 return;
             }
 
-            // SetRewards removes the current Twitch rewards and re-creates them with the new costs,
-            // and Twitch can only resolve redemptions against the reward that created them - so any
-            // still-unresolved history entries could no longer be fulfilled/refunded afterwards.
-            if (customRewards.HasUnresolvedRedeems())
-            {
-                m_confirmDialog.Show(
-                    title: "Apply Discount",
-                    description: "Auto-resolve is off. Applying the discount re-creates the Twitch redeems, so pending redeems can no longer be resolved afterwards. Are you sure?",
-                    onConfirm: () => PushDiscount(customRewards),
-                    confirmText: "Continue",
-                    cancelText: "Open history",
-                    onCancel: ShowHistory);
-                return;
-            }
-
-            PushDiscount(customRewards);
-        }
-
-        private static void PushDiscount(TwitchCustomRewards customRewards)
-        {
+            // The rewards are edited in place, so they keep their Twitch ids and any redemption still
+            // pending on them can be fulfilled or refunded afterwards.
             customRewards.SetRewards();
             ToastNotifications.Show("Discount applied to Twitch redeem costs.", ToastType.Success);
         }
@@ -434,7 +423,15 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             GuiHelper.CreateCardTitle(card, "Redemption log", CardWidth - 24f);
             GuiHelper.CreateCardButton(card, "View history", CardWidth, ShowHistory);
-            GuiHelper.CreateCardDescription(card, $"{customRewards.m_redeemHistory.Count} redeems in history", CardWidth - 24f);
+            m_historyCountText = GuiHelper.CreateCardDescription(card, "", CardWidth - 24f);
+            UpdateHistoryCount(customRewards.m_redeemHistory);
+        }
+
+        private void UpdateHistoryCount(RedeemHistory history)
+        {
+            m_countedHistory = history;
+            m_countedVersion = history.Version;
+            m_historyCountText.text = $"{history.Count} redeems in history";
         }
 
         /// <summary>

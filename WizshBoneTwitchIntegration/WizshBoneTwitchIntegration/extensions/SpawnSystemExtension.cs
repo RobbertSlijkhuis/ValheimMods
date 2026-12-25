@@ -1,5 +1,5 @@
-﻿using UnityEngine;
-using WizshBoneTwitchIntegration.Components;
+using UnityEngine;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Extensions
 {
@@ -11,7 +11,7 @@ namespace WizshBoneTwitchIntegration.Extensions
 
             foreach (BaseAI creature in BaseAI.BaseAIInstances)
             {
-                if (creature.GetComponent<TwitchCreatureClaim>() == null)
+                if (!ClaimHelper.CountsAsRedeemCreature(creature.gameObject))
                     continue;
 
                 if (maxRange > 0f && Vector3.Distance(Player.m_localPlayer.transform.position, creature.transform.position) > maxRange)

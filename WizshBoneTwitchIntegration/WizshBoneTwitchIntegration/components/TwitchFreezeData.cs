@@ -1,9 +1,25 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Components
 {
+    /// <summary>
+    /// A character frozen by a time stop zone. Every game freezes its own copy (the Animator, AI and particles are local
+    /// Unity state), held by the zones on that game that cover it (Hold/Release).
+    ///
+    /// The freeze is also saved in the creature's ZDO (the record): the zone that froze it, that zone's end time and the
+    /// pose. Only the owner writes or removes it. The owner runs the AI and moves the creature for everyone, so it must
+    /// freeze the creature itself: the zone is a distant object, so the owner has it loaded too (FreezeSyncHelper). On load, Awake freezes the creature at once from the record, in its saved pose, so its AI never
+    /// gets a moment to run. Its zone then takes it over (TwitchTimeStopZone.HandleCharacterEnter); until then the
+    /// record decides, the same on every game: unfrozen once the zone's end time has passed, or once the owner removed
+    /// the record (it asks the server whether the zone still exists and covers the creature).
+    ///
+    /// Players never get a record: their own game freezes them (TimeStopHelper.FreezePlayer); this only mirrors the
+    /// look on the other games.
+    /// </summary>
     internal class TwitchFreezeData : MonoBehaviour
     {
         private ZNetView m_netView;
@@ -12,10 +28,39 @@ namespace WizshBoneTwitchIntegration.Components
         private Rigidbody m_rigidbody;
         private RigidbodyConstraints m_originalConstraints;
         private ParticleSystem[] m_particleSystems;
+        private bool m_isPlayer;
 
-        private static readonly int s_startedHash   = "WBTI_Freeze_Started".GetStableHashCode();
-        private static readonly int s_animHashHash  = "WBTI_Freeze_AnimHash".GetStableHashCode();
-        private static readonly int s_animTimeHash  = "WBTI_Freeze_AnimTime".GetStableHashCode();
+        // The record. Started marks that there is one (a 1.0.x save holds only that, with the pose).
+        private static readonly int s_startedHash    = "WBTI_Freeze_Started".GetStableHashCode();
+        private static readonly int s_animHashHash   = "WBTI_Freeze_AnimHash".GetStableHashCode();
+        private static readonly int s_animTimeHash   = "WBTI_Freeze_AnimTime".GetStableHashCode();
+        private static readonly int s_zoneUserHash   = "WBTI_Freeze_ZoneUser".GetStableHashCode();
+        private static readonly int s_zoneIdHash     = "WBTI_Freeze_ZoneId".GetStableHashCode();
+        private static readonly int s_zoneEndAtHash  = "WBTI_Freeze_ZoneEndAt".GetStableHashCode();
+
+        private const float PollInterval = 0.25f;
+        private const float ZoneQueryInterval = 5f;
+
+        // The zones on this game that keep it frozen. Empty while only the record holds it.
+        private readonly HashSet<TwitchTimeStopZone> m_holdingZones = new HashSet<TwitchTimeStopZone>();
+
+        private bool m_frozen;
+
+        // The freeze this game knows of: its zone and that zone's end time (world time in ms, 0 when unknown).
+        private ZDOID m_zoneId = ZDOID.None;
+        private long m_zoneEndAt;
+
+        // The pose: this game's own snapshot for a freeze made here, or the saved one after a restore.
+        private bool m_hasPose;
+        private int m_poseHash;
+        private float m_poseTime;
+
+        // Whether the record holds this freeze (this game wrote it, or it was restored from it).
+        private bool m_recordWritten;
+
+        private float m_nextZoneQuery;
+
+        private static long NowMs => (long)(ZNet.instance.GetTimeSeconds() * 1000.0);
 
         public void Awake()
         {
@@ -25,13 +70,31 @@ namespace WizshBoneTwitchIntegration.Components
                 m_monsterAI = gameObject.GetComponent<MonsterAI>();
                 m_animator  = gameObject.GetComponentInChildren<Animator>();
                 m_rigidbody = gameObject.GetComponent<Rigidbody>();
+                m_isPlayer  = gameObject.GetComponent<Character>()?.IsPlayer() ?? false;
 
                 if (m_netView == null || !m_netView.IsValid())
                     return;
 
-                string started = m_netView.GetZDO().GetString(s_startedHash, "");
-                if (started == "")
+                InvokeRepeating(nameof(Poll), UnityEngine.Random.value * PollInterval, PollInterval);
+
+                ZDO zdo = m_netView.GetZDO();
+
+                // A freeze from before the record named its zone can't be matched to one: it isn't restored, and its
+                // owner removes it (FreezeSyncHelper.ClearStaleRecord). Nor is one whose zone has run out meanwhile.
+                if (!HasCurrentRecord(zdo))
                     return;
+
+                m_zoneId    = ReadZone(zdo);
+                m_zoneEndAt = zdo.GetLong(s_zoneEndAtHash, 0L);
+
+                if (m_zoneEndAt != 0L && NowMs >= m_zoneEndAt)
+                    return;
+
+                m_poseHash = zdo.GetInt(s_animHashHash, 0);
+                m_poseTime = zdo.GetFloat(s_animTimeHash, 0f);
+                m_hasPose = true;
+                m_recordWritten = true;
+                m_frozen = true;
 
                 StartCoroutine(RestoreAnimAndFreeze());
             }
@@ -41,48 +104,91 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        public void Initialize()
+        // Added for a record that isn't restored (see Awake), or for the Freeze flag without a record: not needed. A zone
+        // that adds this calls Hold in the same frame, before Start.
+        public void Start()
+        {
+            if (!m_frozen)
+                Destroy(this);
+        }
+
+        /// <summary>
+        /// A zone on this game covers the character. A new freeze takes the pose now; a creature already frozen (restored
+        /// on load, or frozen by another zone) keeps its pose, and the zone takes it over.
+        /// </summary>
+        public void Hold(TwitchTimeStopZone zone, ZDOID zoneId, long zoneEndAt)
         {
             try
             {
-                m_netView   = gameObject.GetComponent<ZNetView>();
-                m_monsterAI = gameObject.GetComponent<MonsterAI>();
-                m_animator  = gameObject.GetComponentInChildren<Animator>();
-                m_rigidbody = gameObject.GetComponent<Rigidbody>();
+                bool heldBefore = m_holdingZones.Count > 0;
+                m_holdingZones.Add(zone);
 
-                // Claim ownership before freezing, so this client (the one that actually detected
-                // the freeze) becomes authoritative for the creature's ZDO going forward - the same
-                // built-in mechanic ZNetViewHelper.Destroy() already uses. Without this, a creature
-                // whose real owner isn't standing in the same zone (so their client never applies
-                // this freeze locally) would keep having its position/state pushed over the network
-                // by that owner the whole time, fighting the local freeze rather than just
-                // desyncing once on unfreeze the way a Rigidbody prop would. Players are exempt -
-                // a live player's own client must stay the ZDO owner (it's what drives their
-                // movement input); on a player this component only mirrors the visual freeze
-                // (Animator/particles) onto other clients' copies, so ownership never needs to move.
-                bool isPlayer = gameObject.GetComponent<Character>()?.IsPlayer() ?? false;
-                if (!isPlayer && m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
-                    m_netView.ClaimOwnership();
+                if (m_frozen)
+                {
+                    // Already held by another zone here: that freeze goes on.
+                    if (heldBefore)
+                        return;
 
-                ZDO zdo = m_netView.GetZDO();
+                    // Restored on load, and this is its own zone: the same freeze goes on, with the saved pose.
+                    if (zoneId == m_zoneId)
+                        return;
+
+                    // Restored from another zone's freeze, or its zone left this game: now this zone's freeze, in the pose
+                    // it is in. The owner saves it.
+                    m_zoneId = zoneId;
+                    m_zoneEndAt = zoneEndAt;
+                    m_recordWritten = false;
+                    return;
+                }
 
                 if (m_animator != null)
                 {
                     AnimatorStateInfo info = m_animator.GetCurrentAnimatorStateInfo(0);
-                    zdo.Set(s_animHashHash, info.fullPathHash);
-                    zdo.Set(s_animTimeHash, info.normalizedTime);
+                    m_poseHash = info.fullPathHash;
+                    m_poseTime = info.normalizedTime;
+                    m_hasPose = true;
                 }
 
-                zdo.Set(s_startedHash, DateTime.Now.ToString());
-
-                TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
-                baseData?.SetFlag(PersistentComponentFlags.Freeze, true);
+                m_zoneId = zoneId;
+                m_zoneEndAt = zoneEndAt;
+                m_recordWritten = false;
+                m_frozen = true;
 
                 ApplyFreeze();
+                Poll();
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchFreezeData.Initialize failed: " + e);
+                Jotunn.Logger.LogError("TwitchFreezeData.Hold failed: " + e);
+            }
+        }
+
+        /// <summary>
+        /// A zone on this game no longer covers the character: it left the zone (unfrozen), or the zone ended or only left
+        /// this game's area, which look the same here. Then the record decides (Poll), the same on every game.
+        /// </summary>
+        public void Release(TwitchTimeStopZone zone, bool leftZone)
+        {
+            try
+            {
+                if (!m_holdingZones.Remove(zone) || m_holdingZones.Count > 0)
+                    return;
+
+                // Nothing saved to go on: a player, or a freeze whose owner hasn't saved it (yet).
+                bool hasRecord = m_netView != null && m_netView.IsValid() && HasCurrentRecord(m_netView.GetZDO());
+
+                if (leftZone || m_isPlayer || !hasRecord)
+                {
+                    Unfreeze();
+                    return;
+                }
+
+                m_nextZoneQuery = 0f;
+                Poll();
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchFreezeData.Release failed: " + e);
             }
         }
 
@@ -94,14 +200,11 @@ namespace WizshBoneTwitchIntegration.Components
 
             try
             {
-                if (m_animator != null)
-                {
-                    int   animHash = m_netView.GetZDO().GetInt(s_animHashHash, 0);
-                    float animTime = m_netView.GetZDO().GetFloat(s_animTimeHash, 0f);
+                if (!m_frozen)
+                    yield break;
 
-                    if (animHash != 0)
-                        m_animator.Play(animHash, 0, animTime);
-                }
+                if (m_animator != null && m_poseHash != 0)
+                    m_animator.Play(m_poseHash, 0, m_poseTime);
 
                 ApplyFreeze();
             }
@@ -138,29 +241,106 @@ namespace WizshBoneTwitchIntegration.Components
                 particles.Pause(false);
         }
 
+        private void Poll()
+        {
+            try
+            {
+                if (!m_frozen || m_isPlayer || m_netView == null || !m_netView.IsValid())
+                    return;
+
+                ZDO zdo = m_netView.GetZDO();
+                bool isOwner = m_netView.IsOwner();
+
+                if (m_holdingZones.Count > 0)
+                {
+                    // Frozen by a zone here: the owner saves the freeze (also a game that becomes the owner later).
+                    if (isOwner && !m_recordWritten)
+                        WriteRecord(zdo);
+
+                    return;
+                }
+
+                // Held by the record only. Removed by the owner: the freeze is over.
+                if (!HasCurrentRecord(zdo))
+                {
+                    Unfreeze();
+                    return;
+                }
+
+                // Another game's zone froze it again meanwhile: that freeze goes on.
+                ZDOID zone = ReadZone(zdo);
+
+                if (zone != m_zoneId)
+                {
+                    m_zoneId = zone;
+                    m_zoneEndAt = zdo.GetLong(s_zoneEndAtHash, 0L);
+                }
+
+                // Its zone has run out: the same moment on every game.
+                if (m_zoneEndAt != 0L && NowMs >= m_zoneEndAt)
+                {
+                    Unfreeze();
+                    return;
+                }
+
+                // Gone early (removed), moved away, or only not here yet: the server can tell.
+                if (isOwner && Time.time >= m_nextZoneQuery)
+                {
+                    m_nextZoneQuery = Time.time + ZoneQueryInterval;
+                    FreezeSyncHelper.AskZone(zdo.m_uid, m_zoneId);
+                }
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchFreezeData.Poll failed: " + e);
+            }
+        }
+
+        /// <summary>The server's answer to AskZone. Only the owner acts: it removes the record, and every game follows.</summary>
+        public void OnZoneAnswer(ZDOID zone, bool covers)
+        {
+            if (covers || !m_frozen || m_holdingZones.Count > 0 || zone != m_zoneId)
+                return;
+
+            if (m_netView == null || !m_netView.IsValid() || !m_netView.IsOwner())
+                return;
+
+            Unfreeze();
+        }
+
         public void Unfreeze()
         {
             try
             {
-                if (m_monsterAI != null)
-                    m_monsterAI.enabled = true;
-
-                if (m_rigidbody != null)
-                    m_rigidbody.constraints = m_originalConstraints;
-
-                if (m_animator != null)
-                    m_animator.enabled = true;
-
-                if (m_particleSystems != null)
+                if (m_frozen)
                 {
-                    foreach (ParticleSystem particles in m_particleSystems)
+                    if (m_monsterAI != null)
+                        m_monsterAI.enabled = true;
+
+                    if (m_rigidbody != null)
+                        m_rigidbody.constraints = m_originalConstraints;
+
+                    if (m_animator != null)
+                        m_animator.enabled = true;
+
+                    if (m_particleSystems != null)
                     {
-                        if (particles != null)
-                            particles.Play(false);
+                        foreach (ParticleSystem particles in m_particleSystems)
+                        {
+                            if (particles != null)
+                                particles.Play(false);
+                        }
                     }
                 }
 
-                ClearZDO();
+                m_frozen = false;
+                m_holdingZones.Clear();
+
+                // Only the owner removes the record. Another owner's game removes it itself when it unfreezes, or
+                // before its AI acts next (FreezeSyncHelper.ClearStaleRecord).
+                if (m_netView != null && m_netView.IsValid() && m_netView.IsOwner() && !m_isPlayer)
+                    ClearRecord(m_netView.GetZDO());
+
                 Destroy(this);
             }
             catch (Exception e)
@@ -169,25 +349,55 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        private void ClearZDO()
+        // Owner only.
+        private void WriteRecord(ZDO zdo)
         {
-            try
-            {
-                if (m_netView == null || !m_netView.IsValid())
-                    return;
+            zdo.Set(s_zoneUserHash, m_zoneId.UserID);
+            zdo.Set(s_zoneIdHash, (int)m_zoneId.ID);
+            zdo.Set(s_zoneEndAtHash, m_zoneEndAt);
 
-                ZDO zdo = m_netView.GetZDO();
-                zdo.Set(s_startedHash,  "");
-                zdo.Set(s_animHashHash, 0);
-                zdo.Set(s_animTimeHash, 0f);
-
-                TwitchBasePersistentData baseData = gameObject.GetComponent<TwitchBasePersistentData>();
-                baseData?.SetFlag(PersistentComponentFlags.Freeze, false);
-            }
-            catch (Exception e)
+            if (m_hasPose)
             {
-                Jotunn.Logger.LogError("TwitchFreezeData.ClearZDO failed: " + e);
+                zdo.Set(s_animHashHash, m_poseHash);
+                zdo.Set(s_animTimeHash, m_poseTime);
             }
+
+            zdo.Set(s_startedHash, DateTime.Now.ToString());
+            TwitchBasePersistentData.SetFlag(zdo, PersistentComponentFlags.Freeze, true);
+            m_recordWritten = true;
+        }
+
+        /// <summary>Whether the ZDO holds a record (also one from 1.0.x, which names no zone).</summary>
+        public static bool HasRecord(ZDO zdo)
+        {
+            return zdo.GetString(s_startedHash, "") != "";
+        }
+
+        // A record that names its zone.
+        private static bool HasCurrentRecord(ZDO zdo)
+        {
+            return HasRecord(zdo) && ReadZone(zdo) != ZDOID.None;
+        }
+
+        private static ZDOID ReadZone(ZDO zdo)
+        {
+            return new ZDOID(zdo.GetLong(s_zoneUserHash, 0L), (uint)zdo.GetInt(s_zoneIdHash, 0));
+        }
+
+        /// <summary>Removes the record and the Freeze flag. Owner only.</summary>
+        public static void ClearRecord(ZDO zdo)
+        {
+            if (zdo == null || !zdo.IsOwner())
+                return;
+
+            zdo.Set(s_startedHash,   "");
+            zdo.Set(s_animHashHash,  0);
+            zdo.Set(s_animTimeHash,  0f);
+            zdo.Set(s_zoneUserHash,  0L);
+            zdo.Set(s_zoneIdHash,    0);
+            zdo.Set(s_zoneEndAtHash, 0L);
+
+            TwitchBasePersistentData.SetFlag(zdo, PersistentComponentFlags.Freeze, false);
         }
     }
 }

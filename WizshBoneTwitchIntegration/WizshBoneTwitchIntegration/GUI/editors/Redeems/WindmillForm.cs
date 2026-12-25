@@ -6,8 +6,7 @@ using WizshBoneTwitchIntegration.Models;
 namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
-    /// Step-2 form for Windmill ("Windmills of Death") - field set ported from
-    /// <c>models/views/WindmillView.cs</c>'s curation, all 7 fields kept. Implements
+    /// Step-2 form for Windmill ("Windmills of Death") - all 7 fields kept. Implements
     /// <see cref="IForcesValuesOnSave"/> since the prefab is always the dedicated "Windmill_WBTI"
     /// clone, never user-editable. Allow drops/Break on destroy/Ground offset/Snap to terrain and
     /// the Damage tab are hidden (no tabs at all) and only ever set by <see cref="ApplyDefaults"/> -
@@ -48,8 +47,10 @@ namespace WizshBoneTwitchIntegration.Gui
             layout.PairRow(
                 () => m_duration = layout.IntRow("Duration", "How long the spawned windmills last before they clean themselves up, in seconds (0 = indefinite).",
                     DefaultDuration, v => m_working.spawnAbilityData.duration = v, defaultValue: DefaultDuration),
-                () => m_rotationSpeed = layout.FloatRow("Windmill rotation speed", "Rotation speed applied to spawned windmills (0 = disabled, 0-10).",
-                    DefaultRotationSpeed, v => m_working.spawnAbilityData.windmillRotationSpeed = v, defaultValue: DefaultRotationSpeed, min: 0f, max: 10f));
+                () => m_rotationSpeed = layout.FloatRow("Windmill rotation speed",
+                    $"Rotation speed applied to spawned windmills (0 = disabled, {SpawnAbilityData.MinWindmillRotationSpeed:G}-{SpawnAbilityData.MaxWindmillRotationSpeed:G}).",
+                    DefaultRotationSpeed, v => m_working.spawnAbilityData.windmillRotationSpeed = v, defaultValue: DefaultRotationSpeed,
+                    min: SpawnAbilityData.MinWindmillRotationSpeed, max: SpawnAbilityData.MaxWindmillRotationSpeed));
             layout.PairRow(
                 () => m_minToSpawn = layout.IntRow("Min to spawn", "Minimum number of windmills spawned.",
                     DefaultMinToSpawn, v => m_working.spawnAbilityData.minToSpawn = v, defaultValue: DefaultMinToSpawn),
@@ -98,8 +99,8 @@ namespace WizshBoneTwitchIntegration.Gui
         public void ApplyForcedValues(RedeemData working)
         {
             // Windmill is its own dedicated redeem type, not a name configured through the
-            // generic spawns list - always spawn the lean "Windmill_WBTI" clone, matching
-            // WindmillView's own constructor-forced value.
+            // generic spawns list - always spawn the lean "Windmill_WBTI" clone, same value as
+            // SpawnAbilityNormalizer.Windmill.
             working.spawnAbilityData.spawns = new List<string> { "Windmill_WBTI" };
         }
     }

@@ -1,4 +1,4 @@
-version: 2
+version: 3
 settings:
   chattingEnabled: true
   chattingBlackList: Nightbot, StreamElements
@@ -512,7 +512,7 @@ redeems:
     points: 350
     backgroundColor: '#ffb300'
     cooldown: 180
-    globalKeyAdd: defeated_queen
+    unlockCondition: defeated_queen
     ignoreWard: true
     type: SurpriseChest
     chestData:
@@ -590,8 +590,8 @@ redeems:
     points: 350
     backgroundColor: '#8c8c8c'
     cooldown: 180
-    globalKeyAdd: defeated_eikthyr
-    globalKeyRemove: defeated_gdking
+    unlockCondition: defeated_eikthyr
+    lockCondition: defeated_gdking
     ignoreWard: true
     type: SurpriseChest
     chestData:
@@ -634,7 +634,7 @@ redeems:
     description: Give the streamer a random suprise, food, meads or... monsters!
     points: 350
     cooldown: 180
-    globalKeyRemove: defeated_eikthyr
+    lockCondition: defeated_eikthyr
     ignoreWard: true
     type: SurpriseChest
     chestData:
@@ -676,8 +676,8 @@ redeems:
     points: 350
     backgroundColor: '#ffb300'
     cooldown: 180
-    globalKeyAdd: defeated_goblinking
-    globalKeyRemove: defeated_queen
+    unlockCondition: defeated_goblinking
+    lockCondition: defeated_queen
     ignoreWard: true
     type: SurpriseChest
     chestData:
@@ -739,8 +739,8 @@ redeems:
     points: 350
     backgroundColor: '#8c8c8c'
     cooldown: 180
-    globalKeyAdd: defeated_bonemass
-    globalKeyRemove: defeated_dragon
+    unlockCondition: defeated_bonemass
+    lockCondition: defeated_dragon
     ignoreWard: true
     type: SurpriseChest
     chestData:
@@ -788,8 +788,8 @@ redeems:
     points: 350
     backgroundColor: '#ffb300'
     cooldown: 180
-    globalKeyAdd: defeated_dragon
-    globalKeyRemove: defeated_goblinking
+    unlockCondition: defeated_dragon
+    lockCondition: defeated_goblinking
     ignoreWard: true
     type: SurpriseChest
     chestData:
@@ -838,8 +838,8 @@ redeems:
     points: 350
     backgroundColor: '#8c8c8c'
     cooldown: 180
-    globalKeyAdd: defeated_gdking
-    globalKeyRemove: defeated_bonemass
+    unlockCondition: defeated_gdking
+    lockCondition: defeated_bonemass
     ignoreWard: true
     type: SurpriseChest
     chestData:

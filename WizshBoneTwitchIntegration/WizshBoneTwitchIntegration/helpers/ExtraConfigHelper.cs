@@ -91,11 +91,12 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (existing == null)
                 return;
 
-            ModData stock = DeserializeYaml<ModData>(path);
+            string stockYaml = File.ReadAllText(path);
+            ModData stock = DeserializeYamlText<ModData>(stockYaml, path);
             if (stock == null)
                 return;
 
-            ProfileMigrationHelper.Migrate(stock, path);
+            ProfileMigrationHelper.Migrate(stock, stockYaml, path);
 
             if (existing.settings != null)
             {
@@ -105,6 +106,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             if (stock.redeems != null && existing.redeems != null)
             {
+                // By title on purpose: both files are read raw here (no EnsureIds), and the stock file has no ids.
                 foreach (RedeemData redeem in stock.redeems)
                 {
                     RedeemData kept = existing.redeems.Find(r => r.title == redeem.title);
@@ -134,8 +136,28 @@ namespace WizshBoneTwitchIntegration.Helpers
                 RestoreLockedProfile(path, writeSeed);
 
             EnsureRedeemsFileExists(path);
-            ModData data = DeserializeYaml<ModData>(path);
-            migrated = ProfileMigrationHelper.Migrate(data, path);
+            return ParseProfile(ReadAllText(path), path, out migrated);
+        }
+
+        /// <summary>
+        /// Reads a whole profile.yaml given as text (a received sync, a backup) the same way
+        /// <see cref="ReadRedeemsConfig(string, out bool)"/> reads a file: migrated, with non-null lists and redeem ids.
+        /// Null when the text is empty.
+        /// </summary>
+        public static ModData ReadRedeemsConfigFromText(string yaml)
+        {
+            if (string.IsNullOrEmpty(yaml))
+                return null;
+
+            return ParseProfile(yaml, "profile text (sync or backup)", out _);
+        }
+
+        // Turns profile text into a profile: the one place both a file and text go through.
+        // source (the file path, or what the text is) is only for the log.
+        private static ModData ParseProfile(string yaml, string source, out bool migrated)
+        {
+            ModData data = DeserializeYamlText<ModData>(yaml, source);
+            migrated = ProfileMigrationHelper.Migrate(data, yaml, source);
 
             // A profile with zero redeems/creatureGroups serializes as a bare "redeems:"/
             // "creatureGroups:" key (see WriteRedeemsConfig), which YamlDotNet deserializes back as
@@ -145,11 +167,15 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 data.redeems = data.redeems ?? new List<RedeemData>();
                 data.creatureGroups = data.creatureGroups ?? new List<CreatureGroupData>();
+
+                // Every redeem has an id from here on; it is written to the file with the next save.
+                RedeemIdHelper.EnsureIds(data.redeems);
             }
 
             return data;
         }
 
+        // MIGRATION(1.0.0): settings.yaml into profile.yaml (also WriteSettingsConfig and WriteDefaultSettingsTo below).
         public static ProfileSettingsData ReadSettingsConfig(string path = null)
         {
             path = path ?? ProfileManager.GetActiveSettingsPath();
@@ -164,6 +190,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             return DeserializeYaml<ProfileSettingsData>(path);
         }
 
+        // MIGRATION(1.0.0): settings.yaml into profile.yaml.
         public static void WriteSettingsConfig(string path, ProfileSettingsData settings)
         {
             ISerializer serializer = new SerializerBuilder()
@@ -174,6 +201,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             File.WriteAllText(path, serializer.Serialize(settings));
         }
 
+        // MIGRATION(1.0.0): settings.yaml into profile.yaml.
         public static void WriteDefaultSettingsTo(string path)
         {
             WriteSettingsConfig(path, new ProfileSettingsData());
@@ -185,6 +213,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             ViewerData data = DeserializeYaml<ViewerData>(WizshBoneTwitchIntegration.viewersPath);
             List<ViewerEntry> viewers = data?.viewers ?? new List<ViewerEntry>();
 
+            // MIGRATION(1.0.2): viewers "color1" -> "color".
             foreach (ViewerEntry viewer in viewers)
                 viewer.MigrateLegacyFields();
 
@@ -212,7 +241,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// whole entry was deleted (hand-edited yaml, older save) or it merely predates a newer
         /// ViewerEntry field. Case-insensitive on name. Never overwrites a field the user has
         /// already set to something other than that field's default - only blank/default fields
-        /// are backfilled. Shared by ReadViewersConfig (every read) and ViewersTab.Save (every
+        /// are backfilled. Shared by ReadViewersConfig (every read) and WriteViewersConfig (every
         /// write) so there is one source of truth for this guarantee.
         /// </summary>
         public static void EnsureRequiredViewers(List<ViewerEntry> viewers)
@@ -240,12 +269,10 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Serializes viewers straight to WizshBoneTwitchIntegration.viewersPath, same shape as
-        /// ViewersTab.Save()'s write. Used by RecolorHelper.ReloadViewersConfig() to restore the
-        /// file from the currently loaded viewers if it went missing after already being loaded
-        /// once, instead of silently resetting to the embedded stock template.
+        /// Serializes viewers to <paramref name="path"/>. Only ViewerStore calls this, through
+        /// FileReplaceHelper.WriteThenSwap: its Save, and writing the file back from the loaded viewers when it went missing.
         /// </summary>
-        public static void WriteViewersConfig(List<ViewerEntry> viewers)
+        public static void WriteViewersConfig(List<ViewerEntry> viewers, string path)
         {
             viewers = viewers ?? new List<ViewerEntry>();
             EnsureRequiredViewers(viewers);
@@ -257,8 +284,8 @@ namespace WizshBoneTwitchIntegration.Helpers
                 .WithNamingConvention(CamelCaseNamingConvention.Instance)
                 .Build();
 
-            Directory.CreateDirectory(Path.GetDirectoryName(WizshBoneTwitchIntegration.viewersPath));
-            File.WriteAllText(WizshBoneTwitchIntegration.viewersPath, serializer.Serialize(output));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, serializer.Serialize(output));
         }
 
         public static List<string> ReadBannedUsersFromFile()
@@ -282,6 +309,9 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return;
 
             customRewards.m_bannedUsers.Add(userToLower);
+
+            // Saved at once: a lost game connection skips the logout paths that save the list too.
+            WriteBannedUsersToFile(customRewards.m_bannedUsers);
         }
 
         public static void UnbanTwitchUser(string user)
@@ -291,7 +321,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (customRewards == null)
                 return;
 
-            customRewards.m_bannedUsers.Remove(user);
+            if (customRewards.m_bannedUsers.RemoveAll(banned => string.Equals(banned, user, System.StringComparison.OrdinalIgnoreCase)) > 0)
+                WriteBannedUsersToFile(customRewards.m_bannedUsers);
         }
 
         public static void WriteDefaultRedeemsTo(string path)
@@ -331,8 +362,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             var sb = new StringBuilder();
 
             // Stamped on every save so a rewritten file is never mistaken for legacy again (and
-            // re-migrated) - see ProfileMigrationHelper.
-            sb.AppendLine($"version: {ProfileMigrationHelper.CurrentVersion}");
+            // re-migrated). Before the first player spawn it stays below the steps at spawn that
+            // haven't run yet - see ProfileMigrationHelper.VersionToSave.
+            sb.AppendLine($"version: {ProfileMigrationHelper.VersionToSave(path)}");
 
             if (settings != null)
             {
@@ -385,14 +417,21 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         private static T DeserializeYaml<T>(string path) where T : class
         {
-            string fileContent;
+            return DeserializeYamlText<T>(ReadAllText(path), path);
+        }
 
+        private static string ReadAllText(string path)
+        {
             using (StreamReader reader = new StreamReader(path))
-                fileContent = reader.ReadToEnd();
+                return reader.ReadToEnd();
+        }
 
+        // source (the file path, or what the text is) is only for the log.
+        private static T DeserializeYamlText<T>(string fileContent, string source) where T : class
+        {
             if (string.IsNullOrEmpty(fileContent))
             {
-                Jotunn.Logger.LogError($"Could not read yaml file or it is empty: {path}");
+                Jotunn.Logger.LogError($"[WBTI] Could not read yaml or it is empty: {source}");
                 return null;
             }
 

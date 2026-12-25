@@ -15,10 +15,8 @@ namespace WizshBoneTwitchIntegration.Gui
     /// by its own <see cref="IShellTabView"/> under GUI/tabs/ (currently just a stub label each -
     /// real per-tab content is future rounds' scope).
     ///
-    /// Panel lifecycle (lazy-build-once, SetActive to show/hide, InputBlockGate push/pop) and the
-    /// "keep all tab roots alive, SetActive to switch" idea are ported from
-    /// GUI_OLD/WizshBoneSettingsGUI.cs, restructured to loop over <see cref="ShellTab"/> instead of
-    /// one hand-duplicated block per tab.
+    /// Panel lifecycle: lazy-build-once, SetActive to show/hide, InputBlockGate push/pop; all tab
+    /// roots are kept alive and SetActive switches between them (looping over <see cref="ShellTab"/>).
     /// </summary>
     internal class WizshBoneShellGUI
     {
@@ -32,6 +30,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private readonly ShellTopBar m_topBar = new ShellTopBar();
         private readonly NewsDialog m_newsDialog = new NewsDialog();
         private readonly LeaderboardsDialog m_leaderboardsDialog = new LeaderboardsDialog();
+        private readonly MessagesPanel m_messagesPanel = new MessagesPanel();
 
         private readonly Dictionary<ShellTab, IShellTabView> m_tabViews = new Dictionary<ShellTab, IShellTabView>
         {
@@ -122,13 +121,34 @@ namespace WizshBoneTwitchIntegration.Gui
         }
 
         /// <summary>
+        /// Unsubscribes from the static events BuildGUI subscribed to. Called when the owning
+        /// <see cref="WizshBoneGUI"/> is destroyed (end of session): the events outlive the shell, so its handlers
+        /// would otherwise keep running against destroyed GUI objects in every later session.
+        /// </summary>
+        public void Dispose()
+        {
+            ProfileSyncHelper.ProfileReceived -= OnProfileSynced;
+            ProfileManager.ActiveProfileDataReplaced -= OnActiveProfileDataReplaced;
+            m_messagesPanel.Dispose();
+
+            if (m_tabViews[ShellTab.Redeems] is RedeemsTab redeemsTab)
+                redeemsTab.Dispose();
+
+            if (m_tabViews[ShellTab.Viewers] is ViewersTab viewersTab)
+                viewersTab.Dispose();
+        }
+
+        /// <summary>
         /// Re-reads Twitch auth state into the top bar. Called by <see cref="WizshBoneGUI"/> every
         /// frame while the shell is visible.
         /// </summary>
         public void RefreshTopBar()
         {
             if (m_panel != null)
+            {
                 m_topBar.Refresh();
+                m_messagesPanel.Refresh();
+            }
         }
 
         /// <summary>
@@ -219,6 +239,10 @@ namespace WizshBoneTwitchIntegration.Gui
             foreach (ShellTab tab in ShellTabExtensions.All)
                 m_tabRoots[tab] = m_tabViews[tab].Create(content);
 
+            // Over the content, under the toasts (ToastNotifications puts its container last on every toast).
+            m_messagesPanel.Create(m_panel, syncId => Game.instance?.gameObject.GetComponent<WizshBoneGUI>()?.ShowSyncStatus(syncId));
+            m_topBar.OnMessagesRequested = m_messagesPanel.Toggle;
+
             // Resolved before HomeTab's callback wiring below, since HomeTab's "Create a new redeem"
             // button needs to call RedeemsTab.OpenCreate() after switching tabs - wired here rather
             // than threaded through IShellTabView.Create, since no other tab needs cross-tab
@@ -293,7 +317,7 @@ namespace WizshBoneTwitchIntegration.Gui
             m_newsDialog.Init();
             m_leaderboardsDialog.Init();
 
-            // BuildGUI runs once per shell, so these subscribe once.
+            // BuildGUI runs once per shell, so these subscribe once; Dispose unsubscribes at the end of the session.
             ProfileSyncHelper.ProfileReceived += OnProfileSynced;
             ProfileManager.ActiveProfileDataReplaced += OnActiveProfileDataReplaced;
 
@@ -301,7 +325,7 @@ namespace WizshBoneTwitchIntegration.Gui
         }
 
         /// <summary>
-        /// A synced profile just landed on disk. Re-reads whatever tab is showing (the others
+        /// An accepted sync just landed on disk. Re-reads whatever tab is showing (the others
         /// refresh themselves when selected). If it replaced the active profile, the open editor
         /// was already closed by <see cref="OnActiveProfileDataReplaced"/>.
         /// </summary>

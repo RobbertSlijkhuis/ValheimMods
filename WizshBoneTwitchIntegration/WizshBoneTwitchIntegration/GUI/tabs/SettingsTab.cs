@@ -12,15 +12,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 {
     /// <summary>
     /// Settings tab content - built directly against RedesignUI.dc.html's structure: a title +
-    /// one scrollable body (mirrors GUI_OLD/tabs/RulesTab.cs's shape) holding 6 sections in a
+    /// one scrollable body holding 6 sections in a
     /// fixed order (Redeems, Chatting, Creatures, Indestructible, Safezones, Status HUD), each a header
     /// followed by 1- or 2-column field cards. Every field writes straight through
     /// ProfileSettingsHelper.Current + <see cref="ProfileSettingsPersistHelper.Persist"/> on
-    /// change, same as GUI_OLD's per-field RulesSettingsViewHelper.Persist() calls - no Save
-    /// button. Hand-wired per field via <see cref="GuiFieldBuilder"/>'s generic widgets rather
-    /// than GUI_OLD/editors/ObjectEditor's reflection dispatcher, which stays deferred to
-    /// whichever round edits RedeemData/CreatureData (see the round-2 "field widget factory"
-    /// decision). Fields the mockup doesn't show (chattingCullingRange, wardPushForce, the
+    /// change - no Save button. Hand-wired per field via <see cref="GuiFieldBuilder"/>'s generic
+    /// widgets (no reflection over the settings object). Fields the mockup doesn't show (chattingCullingRange, wardPushForce, the
     /// allowRedeemsOnBoats) are intentionally omitted, matching the mockup. The Status HUD section
     /// is not in the mockup - it was dropped by mistake and re-added so the HUD position stays
     /// configurable.
@@ -31,22 +28,23 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private GameObject m_scrollContent;
         private float m_cursorY;
 
-        // On a synced profile, the settings that affect redeems and game mechanics (redeem prefix,
-        // rejections, creatures, indestructible, safezones) are view-only: CreateRow puts a CanvasGroup with
-        // `interactable` off on each such row, which disables every input/toggle/reset button in it
-        // while keeping the values visible. Which rows get it is decided per section (see
-        // m_lockNewRows) - the chatting settings and the login/auto-resolve toggles don't affect
-        // any of that, so they stay editable for everyone.
-        // A locked built-in profile is treated like a synced one here (m_isSynced is true for both);
-        // m_isLocked only picks the description text.
-        private bool m_isSynced;
+        // On a locked built-in profile, the settings that aren't the player's own (creatures,
+        // indestructible, safezones) are view-only: CreateRow puts a CanvasGroup with `interactable`
+        // off on each such row, which disables every input/toggle/reset button in it while keeping
+        // the values visible. Which rows get it is decided per section (see m_lockNewRows). The
+        // player's own settings stay editable: exactly the ones
+        // ProfileSettingsData.CopyPersonalSettingsFrom keeps (Redeems, Chatting, Deaths, Status HUD
+        // and "Show safe zone message").
         private bool m_isLocked;
         private bool m_lockNewRows;
         private Text m_descriptionText;
 
+        // The "sounds loaded" label of the newest rebuild, kept up to date by DeathSoundHelper.OnReloaded.
+        private static Text s_deathSoundStatus;
+        private static bool s_deathSoundSubscribed;
+
         private const string DescriptionNormal = "Settings are specific to each profile.";
-        private const string DescriptionSynced = "This profile is synced - settings that affect redeems and gameplay are view only, only the owner can change them.";
-        private const string DescriptionLocked = "This is a built-in profile - its settings are view only.";
+        private const string DescriptionLocked = "This is a built-in profile - only your own settings (Redeems, Chatting, Deaths, Status HUD) can be changed.";
 
         // Fresh, never-persisted instance used only to read each field's original default (for
         // the reset button next to text fields) without duplicating the literals from
@@ -110,19 +108,16 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             GuiHelper.ClearContainer(m_scrollContent);
             m_cursorY = -ListTopPadding;
 
-            m_isLocked = ProfileManager.IsLockedProfile(ProfileManager.ActiveProfile);
-            m_isSynced = ProfileManager.IsReadOnlyProfile(ProfileManager.ActiveProfile);
-            m_descriptionText.text = m_isLocked ? DescriptionLocked
-                : m_isSynced ? DescriptionSynced
-                : DescriptionNormal;
+            m_isLocked = ProfileManager.IsReadOnlyProfile(ProfileManager.ActiveProfile);
+            m_descriptionText.text = m_isLocked ? DescriptionLocked : DescriptionNormal;
 
             BuildRedeemsSection();
             BuildChattingSection();
             BuildCreaturesSection();
             BuildIndestructibleSection();
             BuildSafezonesSection();
+            BuildDeathsSection();
             BuildHudSection();
-            BuildDeathCounterSection();
 
             ScrollableList.SetContentHeight(m_scrollContent, Mathf.Abs(m_cursorY));
         }
@@ -133,8 +128,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         {
             SectionHeader("Redeems");
 
-            // Login and auto-resolve are personal preferences - they stay editable when synced
-            // or locked.
+            // The whole Redeems section is the player's own (see m_isLocked) - editable on a locked
+            // profile too.
             m_lockNewRows = false;
             BoolFieldRow(
                 ("Enable redeems on login", "Automatically turns redeems on when you connect",
@@ -146,20 +141,20 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     v => ProfileSettingsHelper.Current.autoResolveRedeems = v,
                     Defaults.autoResolveRedeems));
 
-            // The prefix is part of every redeem's Twitch title, so it belongs to the synced data -
-            // and so do the rejections, which decide whether a redeem is carried out at all.
-            m_lockNewRows = m_isSynced;
-
             GameObject prefixRow = CreateRow();
             float cellWidth = (ScrollContentWidth - ColGap) / 2f;
             BuildStringCell(prefixRow, -cellWidth / 2f - ColGap / 2f, cellWidth,
                 "Redeem prefix", "Added in front of every redeem title. No trailing space needed, it's added automatically. Max 6 characters.",
                 () => ProfileSettingsHelper.Current.redeemTitlePrefix,
-                v => ProfileSettingsHelper.Current.redeemTitlePrefix = v,
+                v =>
+                {
+                    RedeemManager.OnPrefixChanged(ProfileSettingsHelper.Current.redeemTitlePrefix, v);
+                    ProfileSettingsHelper.Current.redeemTitlePrefix = v;
+                },
                 Defaults.redeemTitlePrefix,
-                maxLength: 6);
+                maxLength: ProfileSettingsHelper.MaxPrefixLength);
             BuildBoolCell(prefixRow, cellWidth / 2f + ColGap / 2f, cellWidth,
-                ("Reject when paused", "Auto reject and refund redeems while the game is paused or the menu is open",
+                ("Reject when in menus", "Auto reject and refund redeems while the game is paused or a menu is open, including the WizshBone window",
                     () => ProfileSettingsHelper.Current.rejectWhenPaused,
                     v => ProfileSettingsHelper.Current.rejectWhenPaused = v,
                     Defaults.rejectWhenPaused));
@@ -173,13 +168,20 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     () => ProfileSettingsHelper.Current.rejectWhenTeleporting,
                     v => ProfileSettingsHelper.Current.rejectWhenTeleporting = v,
                     Defaults.rejectWhenTeleporting));
+
+            // Persist runs ApplyToLiveComponents, which re-syncs the redeems on Twitch when this changes.
+            BoolFieldRow(
+                ("Per-player boss kills", "Boss and creature kill conditions count your own kills. Off: the world's kills, shared with every player in it",
+                    () => ProfileSettingsHelper.Current.progressionPerPlayer,
+                    v => ProfileSettingsHelper.Current.progressionPerPlayer = v,
+                    Defaults.progressionPerPlayer));
         }
 
         private void BuildHudSection()
         {
             SectionHeader("Status HUD");
 
-            // The HUD is a purely local display preference - editable on a synced or locked profile.
+            // The HUD is a purely local display preference - editable on a locked profile, kept on a sync.
             // Persist runs ApplyToLiveComponents, which repositions the live HUD immediately.
             m_lockNewRows = false;
 
@@ -209,11 +211,11 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     Defaults.hudOffsetY));
         }
 
-        private void BuildDeathCounterSection()
+        private void BuildDeathsSection()
         {
-            SectionHeader("Death counter");
+            SectionHeader("Deaths");
 
-            // Like the HUD, a purely local display preference - editable on a synced or locked profile.
+            // Like the HUD, purely local display and audio preferences - editable on a locked profile, kept on a sync.
             m_lockNewRows = false;
 
             BoolFieldRow(
@@ -227,10 +229,54 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     Defaults.showTopDeathCausers));
 
             BoolFieldRow(
-                ("Show total death count", "On shows all deaths of this character, in every world. Off shows only the deaths in the current world (for worlds played before this option was added, counting starts from the deaths viewers caused).",
+                ("Show total death count", "On counts this character's deaths in every world. Off counts only the current world.",
                     () => ProfileSettingsHelper.Current.showTotalDeathCount,
                     v => ProfileSettingsHelper.Current.showTotalDeathCount = v,
-                    Defaults.showTotalDeathCount));
+                    Defaults.showTotalDeathCount),
+                ("Enable death sounds", "Plays a random sound from the deathsounds folder when you die.",
+                    () => ProfileSettingsHelper.Current.deathSoundsEnabled,
+                    v => ProfileSettingsHelper.Current.deathSoundsEnabled = v,
+                    Defaults.deathSoundsEnabled));
+
+            GameObject soundRow = CreateRow();
+            ForEachCell(2, (x, width, i) =>
+            {
+                if (i == 0)
+                    BuildFloatCell(soundRow, x, width,
+                        ("Death sound volume", "From 0.0 (silent) to 1.0. Applied on top of Valheim's master and sound effect volume.",
+                            () => ProfileSettingsHelper.Current.deathSoundVolume,
+                            v => ProfileSettingsHelper.Current.deathSoundVolume = Mathf.Clamp01(v),
+                            Defaults.deathSoundVolume));
+                else
+                    BuildReloadDeathSoundsCell(soundRow, x, width);
+            });
+        }
+
+        private static void BuildReloadDeathSoundsCell(GameObject row, float x, float width)
+        {
+            GameObject cell = CreateCell(row, x, width);
+            GuiHelper.CreateCardTitle(cell, "Reload death sounds", width - 24f);
+            GuiHelper.CreateCardButton(cell, "Reload", width, DeathSoundHelper.Reload);
+            s_deathSoundStatus = GuiHelper.CreateCardDescription(cell, DeathSoundStatusText(), width - 24f, height: 38f);
+
+            // One subscription for all rebuilds: it updates the label of the newest one.
+            if (!s_deathSoundSubscribed)
+            {
+                DeathSoundHelper.OnReloaded += UpdateDeathSoundStatus;
+                s_deathSoundSubscribed = true;
+            }
+        }
+
+        private static void UpdateDeathSoundStatus()
+        {
+            // The label is destroyed with the cells of the rebuild it belongs to.
+            if (s_deathSoundStatus != null)
+                s_deathSoundStatus.text = DeathSoundStatusText();
+        }
+
+        private static string DeathSoundStatusText()
+        {
+            return $"{DeathSoundHelper.LoadedCount} sound(s) loaded (.wav, .ogg, .mp3), played for at most {DeathSoundHelper.MaxPlaySeconds:0} seconds. Files over {DeathSoundHelper.MaxClipSeconds:0} seconds are skipped.";
         }
 
         private static string HudPositionLabel(HudPosition position)
@@ -249,7 +295,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         {
             SectionHeader("Chatting");
 
-            // Chatting doesn't affect redeems or game mechanics - editable on a synced or locked profile.
+            // Chatting doesn't affect redeems or game mechanics - editable on a locked profile, kept on a sync.
             m_lockNewRows = false;
             BoolFieldRow(
                 ("Enable in-game chatting feature", "Whether viewer chat messages are shown above creatures in-game",
@@ -291,7 +337,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private void BuildCreaturesSection()
         {
             SectionHeader("Creatures");
-            m_lockNewRows = m_isSynced;
+            m_lockNewRows = m_isLocked;
 
             BoolFieldRow(
                 ("Same faction", "Spawned creatures won't attack each other",
@@ -333,24 +379,24 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private void BuildIndestructibleSection()
         {
             SectionHeader("Indestructible");
-            m_lockNewRows = m_isSynced;
+            m_lockNewRows = m_isLocked;
 
             BoolFieldRow(
-                ("Boats", "Makes boats indestructible",
+                ("Boats", "Makes boats you build from now on indestructible. Saved on each boat, so already built boats keep what they got",
                     () => ProfileSettingsHelper.Current.indestructibleBoats,
                     v => ProfileSettingsHelper.Current.indestructibleBoats = v,
                     Defaults.indestructibleBoats),
-                ("Chests", "Makes chests indestructible",
+                ("Chests", "Makes chests you build from now on indestructible. Saved on each chest, so already built chests keep what they got",
                     () => ProfileSettingsHelper.Current.indestructibleChests,
                     v => ProfileSettingsHelper.Current.indestructibleChests = v,
                     Defaults.indestructibleChests));
 
             BoolFieldRow(
-                ("Portals", "Makes portals indestructible",
+                ("Portals", "Makes portals you build from now on indestructible. Saved on each portal, so already built portals keep what they got",
                     () => ProfileSettingsHelper.Current.indestructiblePortals,
                     v => ProfileSettingsHelper.Current.indestructiblePortals = v,
                     Defaults.indestructiblePortals),
-                ("Crops", "Makes crops indestructible",
+                ("Crops", "Makes crops you plant from now on indestructible. Saved on each crop, so already planted crops keep what they got",
                     () => ProfileSettingsHelper.Current.indestructibleVegetables,
                     v => ProfileSettingsHelper.Current.indestructibleVegetables = v,
                     Defaults.indestructibleVegetables));
@@ -359,7 +405,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private void BuildSafezonesSection()
         {
             SectionHeader("Safezones");
-            m_lockNewRows = m_isSynced;
+            m_lockNewRows = m_isLocked;
 
             GameObject buildableRow = CreateRow();
             ForEachCell(2, (x, width, i) =>
@@ -378,7 +424,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                             Defaults.wardMaxCount));
             });
 
-            // Show safe zone message is a personal preference that stays editable on a synced
+            // Show safe zone message is a personal preference that stays editable on a locked
             // profile (unlike the recipe next to it), so the row itself is unlocked and only the
             // recipe cell is locked.
             GameObject recipeRow = CreateRow(lockRow: false);
@@ -392,7 +438,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                         v => ProfileSettingsHelper.Current.wardRecipe = v,
                         Defaults.wardRecipe,
                         isValid: v => RecipeHelper.GetAsPieceRequirementArray(v, null, null) != null,
-                        locked: m_isSynced);
+                        locked: m_isLocked);
                 }
                 else
                 {
@@ -405,11 +451,11 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             });
 
             BoolFieldRow(
-                ("Ward burns spawned creatures", "Damages mod-spawned creatures that enter the ward",
+                ("Ward burns spawned creatures", "Damages mod-spawned creatures that enter the ward. For wards and boats you build from now on; change a built ward on the ward itself",
                     () => ProfileSettingsHelper.Current.wardBurnCreatures,
                     v => ProfileSettingsHelper.Current.wardBurnCreatures = v,
                     Defaults.wardBurnCreatures),
-                ("Ward pushes out spawned creatures", "Knocks mod-spawned creatures back outside the ward",
+                ("Ward pushes out spawned creatures", "Knocks mod-spawned creatures back outside the ward. For wards and boats you build from now on; change a built ward on the ward itself",
                     () => ProfileSettingsHelper.Current.wardPushCreatures,
                     v => ProfileSettingsHelper.Current.wardPushCreatures = v,
                     Defaults.wardPushCreatures));
@@ -419,7 +465,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     () => ProfileSettingsHelper.Current.safezoneTraders,
                     v => ProfileSettingsHelper.Current.safezoneTraders = v,
                     Defaults.safezoneTraders),
-                ("Add safezone to boats", "Only for player-built boats",
+                ("Add safezone to boats", "For boats you build from now on. Saved on each boat, so already built boats keep what they got",
                     () => ProfileSettingsHelper.Current.safezoneBoats,
                     v => ProfileSettingsHelper.Current.safezoneBoats = v,
                     Defaults.safezoneBoats));
@@ -478,16 +524,17 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private void FloatFieldRow(params (string Title, string Description, Func<float> Get, Action<float> Set, float Default)[] fields)
         {
             GameObject row = CreateRow();
-            ForEachCell(fields.Length, (x, width, i) =>
-            {
-                var f = fields[i];
-                GameObject cell = CreateCell(row, x, width);
-                GuiHelper.CreateCardTitle(cell, f.Title, width - 24f);
-                (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(width);
-                InputField input = GuiFieldBuilder.CreateFloatField(cell, new Vector2(fieldCenterX, -58f), fieldWidth, f.Get(), v => { f.Set(v); ProfileSettingsPersistHelper.Persist(); });
-                GuiHelper.CreateResetButton(cell, resetCenterX, -58f, () => input.text = f.Default.ToString("G"));
-                GuiHelper.CreateCardDescription(cell, f.Description, width - 24f);
-            });
+            ForEachCell(fields.Length, (x, width, i) => BuildFloatCell(row, x, width, fields[i]));
+        }
+
+        private static void BuildFloatCell(GameObject row, float x, float width, (string Title, string Description, Func<float> Get, Action<float> Set, float Default) f, bool locked = false)
+        {
+            GameObject cell = CreateCell(row, x, width, locked);
+            GuiHelper.CreateCardTitle(cell, f.Title, width - 24f);
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(width);
+            InputField input = GuiFieldBuilder.CreateFloatField(cell, new Vector2(fieldCenterX, -58f), fieldWidth, f.Get(), v => { f.Set(v); ProfileSettingsPersistHelper.Persist(); });
+            GuiHelper.CreateResetButton(cell, resetCenterX, -58f, () => input.text = f.Default.ToString("G"));
+            GuiHelper.CreateCardDescription(cell, f.Description, width - 24f);
         }
 
         private void EnumFieldRow(string title, string description, List<DropdownOption> options, Func<string> get, Action<string> set, string defaultValue)

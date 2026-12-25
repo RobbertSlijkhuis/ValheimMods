@@ -8,10 +8,8 @@ namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
     /// Top bar: Twitch login status dot+label, login/logout button, and "Created by DeathWizsh"
-    /// + the plugin version on the far right. Login state text/logic ported verbatim from
-    /// GUI_OLD/tabs/HomeTab.cs (GetLoginButtonText/GetLoginStatusMessage/Login), including the
-    /// unresolved-redeems logout guard's Cancel button routing to <see cref="RedeemHistorySection"/>
-    /// via <see cref="OnOpenHistoryRequested"/> (GUI_OLD's <c>onCancel: () => m_onOpenHistory?.Invoke()</c>).
+    /// + the plugin version on the far right. Includes the unresolved-redeems logout guard, whose
+    /// Cancel button routes to <see cref="RedeemHistorySection"/> via <see cref="OnOpenHistoryRequested"/>.
     /// </summary>
     internal class ShellTopBar
     {
@@ -48,6 +46,12 @@ namespace WizshBoneTwitchIntegration.Gui
         /// (the area right of the sidebar). Tabs use it to center things under the button.
         /// </summary>
         public const float LoginButtonCenterX = 460f;
+
+        // Between the Login button (ends at 530) and the credit text (starts at 680).
+        private const float MessagesButtonCenterX = 605f;
+
+        /// <summary>Wired up by <see cref="WizshBoneShellGUI"/>: opens/closes the Messages list (<see cref="MessagesPanel"/>).</summary>
+        public Action OnMessagesRequested;
 
         private TwitchAuth m_auth;
         private TwitchCustomRewards m_customRewards;
@@ -117,6 +121,18 @@ namespace WizshBoneTwitchIntegration.Gui
             loginBtnObj.GetComponent<Button>().onClick.AddListener(Login);
             m_loginButtonText = loginBtnObj.GetComponentInChildren<Text>();
 
+            GameObject messagesBtnObj = GuiHelper.CreateButton(
+                text:      "Messages",
+                parent:    root.transform,
+                anchorMin: new Vector2(0f, 0.5f),
+                anchorMax: new Vector2(0f, 0.5f),
+                position:  new Vector2(MessagesButtonCenterX, 0f),
+                width:     120f,
+                height:    36f
+            );
+            messagesBtnObj.SetActive(true);
+            messagesBtnObj.GetComponent<Button>().onClick.AddListener(() => OnMessagesRequested?.Invoke());
+
             Text credit = GUIManager.Instance.CreateText(
                 text:                $"Created by {Emphasis.Of("DeathWizsh")}",
                 parent:              root.transform,
@@ -183,7 +199,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 {
                     m_confirmDialog.Show(
                         title:       "Logout",
-                        description: "Auto-resolve is off. Pending redeems won't be refunded automatically. Log out anyway?",
+                        description: "Pending redeems can no longer be completed or refunded. Log out anyway?",
                         onConfirm:   () =>
                         {
                             m_auth.Logout();

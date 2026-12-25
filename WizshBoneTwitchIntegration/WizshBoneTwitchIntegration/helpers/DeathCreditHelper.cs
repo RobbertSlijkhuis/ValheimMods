@@ -3,9 +3,10 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
-using TwitchSDK.Interop;
+using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
+using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Helpers
 {
@@ -512,7 +513,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// <summary>
         /// A terrain edit was applied. A fall right after is credited to it unless the redeem gave
         /// no-fall-damage; a dip into water right after is a swim cause either way. Any newer edit
-        /// replaces the previous one (including the streamer's own, which can't credit anyone).
+        /// replaces the previous one (including a test redeem while logged out, which can't credit anyone).
         /// </summary>
         public static void NoteTerrainEdit(CustomRewardEvent customRewardEvent, bool noFallDamage)
         {
@@ -714,11 +715,19 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
 
             Credit credit = s_committed.Value;
-            Jotunn.Logger.LogWarning($"[WBTI] Death credit: {credit} via {s_committedSource}.");
 
             s_committedHit = null;
             s_committed = null;
 
+            // Only while logged in to Twitch: no redeems come in otherwise, so nothing to credit (decided 2026-12-16).
+            // The streamer's own redeems are credited like a viewer's.
+            if (TwitchAuth.GetLoggedInUser() == null)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Death credit: nobody credited for this death, not logged in to Twitch ({credit} via {s_committedSource}).");
+                return;
+            }
+
+            Jotunn.Logger.LogWarning($"[WBTI] Death credit: {credit} via {s_committedSource}.");
             s_killerName = LeaderboardHelper.RecordDeath(credit.Id, credit.Title);
         }
 

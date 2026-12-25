@@ -10,10 +10,9 @@ namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
     /// Every live-scanned option list the redeem wizard's step-2 forms need, built eagerly once at
-    /// a safe lifecycle moment instead of lazily on first GUI access - GUI_OLD/editors/
-    /// FieldUIBuilder.cs's per-call-site lazy-cache pattern (scan on first access, guarded only by
-    /// a null check) is deliberately not reused here, since opening the GUI before the scene/world
-    /// is fully populated could permanently cache an incomplete or empty result.
+    /// a safe lifecycle moment instead of lazily on first GUI access (a lazy cache guarded only by
+    /// a null check is deliberately not used here, since opening the GUI before the scene/world
+    /// is fully populated could permanently cache an incomplete or empty result).
     ///
     /// Prefab-registry scans (<see cref="CreaturePrefabs"/>/<see cref="DoorPrefabs"/>/
     /// <see cref="PlaceablePieces"/>/<see cref="LogPrefabs"/>/<see cref="StatusEffects"/>) populate
@@ -73,11 +72,23 @@ namespace WizshBoneTwitchIntegration.Gui
         // entry-list rows.
         private static Dictionary<string, string> s_creatureNames = new Dictionary<string, string>();
 
-        // Same, for item prefabs.
+        // The creature prefabs that the base game lets you command once tamed.
+        private static HashSet<string> s_commandableCreatures = new HashSet<string>();
+
+        // Same as s_creatureNames, for item prefabs.
         private static Dictionary<string, string> s_itemNames = new Dictionary<string, string>();
 
         // Same, for each item prefab's max stack size (ItemDrop.ItemData.SharedData.m_maxStackSize).
         private static Dictionary<string, int> s_itemMaxStacks = new Dictionary<string, int>();
+
+        // Creature prefab name -> its prefab's VisEquipment, or null when it has none.
+        private static Dictionary<string, VisEquipment> s_creatureVisEquipment = new Dictionary<string, VisEquipment>();
+
+        // Item prefab name -> ItemDrop, for every item in EquippableItemPrefabs.
+        private static Dictionary<string, ItemDrop> s_equippableItemDrops = new Dictionary<string, ItemDrop>();
+
+        // Creature prefab name -> the EquippableItemPrefabs it can use, filled on first use.
+        private static readonly Dictionary<string, List<DropdownOption>> s_equippableItemsByCreature = new Dictionary<string, List<DropdownOption>>();
 
         /// <summary>
         /// Built eagerly in <see cref="BuildPrefabCatalogs"/>, but <c>ObjectDB.instance</c> isn't
@@ -102,8 +113,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private static bool s_weatherBuilt;
 
         // Log prefabs have no shared identifying component to scan for (unlike Door/Humanoid+
-        // MonsterAI), so this is a curated candidate list - ported as-is from GUI_OLD/editors/
-        // FieldUIBuilder.cs's own LogPrefabCandidates - filtered to prefabs that actually resolve.
+        // MonsterAI), so this is a curated candidate list, filtered to prefabs that actually resolve.
         private static readonly string[] LogPrefabCandidates =
         {
             "beech_log_half", "PineTree_log_half", "SwampTree1_log", "FirTree_log_half",
@@ -112,8 +122,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         /// <summary>
         /// Selected value in a log-prefab checklist meaning "replace the selection with the 8
-        /// default per-biome logs and switch to biome-based selection" - ported from GUI_OLD's
-        /// FieldUIBuilder.BiomeSpecificSentinel, used by LogRainForm.
+        /// default per-biome logs and switch to biome-based selection", used by LogRainForm.
         /// </summary>
         public const string BiomeSpecificSentinel = "Biome specific (sets 8 default per-biome logs)";
 
@@ -153,12 +162,16 @@ namespace WizshBoneTwitchIntegration.Gui
 
             var creatures = new List<DropdownOption>();
             var creatureNames = new Dictionary<string, string>();
+            var commandableCreatures = new HashSet<string>();
             var doors = new List<DropdownOption>();
             var pieces = new List<DropdownOption>();
             var items = new List<DropdownOption>();
             var equippableItems = new List<DropdownOption>();
             var itemNames = new Dictionary<string, string>();
             var itemMaxStacks = new Dictionary<string, int>();
+            var creatureVisEquipment = new Dictionary<string, VisEquipment>();
+            var equippableItemDrops = new Dictionary<string, ItemDrop>();
+            string[] playerBoneNames = GetPlayerBoneNames(); // TEMP: remove after in-game check
 
             foreach (string name in ZNetScene.instance.GetPrefabNames())
             {
@@ -184,7 +197,10 @@ namespace WizshBoneTwitchIntegration.Gui
                         items.Add(itemOption);
 
                         if (EquippableItemTypes.Contains(shared.m_itemType))
+                        {
                             equippableItems.Add(itemOption);
+                            equippableItemDrops[name] = itemDrop;
+                        }
                     }
                 }
 
@@ -201,10 +217,24 @@ namespace WizshBoneTwitchIntegration.Gui
                         creatureLabel = name;
                     creatureNames[name] = creatureLabel;
 
-                    // Several creatures share a localized name, so the dropdown also shows the
-                    // prefab name (skipped when the label already fell back to it).
-                    string dropdownLabel = creatureLabel == name ? name : $"{creatureLabel} ({name})";
-                    creatures.Add(new DropdownOption(name, dropdownLabel));
+                    Tameable tameable = prefab.GetComponent<Tameable>();
+                    if (tameable != null && tameable.m_commandable)
+                        commandableCreatures.Add(name);
+
+                    VisEquipment visEquipment = prefab.GetComponent<VisEquipment>();
+                    creatureVisEquipment[name] = visEquipment;
+                    LogCreatureGear(name, humanoid, visEquipment, playerBoneNames); // TEMP: remove after in-game check
+
+                    // The "_sleeping" variants (Troll_sleeping, Draugr_sleeping, ...) lie asleep where a location
+                    // places them, so they aren't offered. A redeem that already uses one still shows it
+                    // (EnsureIncludesCurrentValue).
+                    if (!name.EndsWith("_sleeping", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Several creatures share a localized name, so the dropdown also shows the
+                        // prefab name (skipped when the label already fell back to it).
+                        string dropdownLabel = creatureLabel == name ? name : $"{creatureLabel} ({name})";
+                        creatures.Add(new DropdownOption(name, dropdownLabel));
+                    }
                 }
 
                 if (placeableNames.Contains(name))
@@ -228,10 +258,14 @@ namespace WizshBoneTwitchIntegration.Gui
 
             CreaturePrefabs = creatures;
             s_creatureNames = creatureNames;
+            s_commandableCreatures = commandableCreatures;
             DoorPrefabs = doors;
             PlaceablePieces = pieces;
             ItemPrefabs = items;
             EquippableItemPrefabs = equippableItems;
+            s_creatureVisEquipment = creatureVisEquipment;
+            s_equippableItemDrops = equippableItemDrops;
+            s_equippableItemsByCreature.Clear();
             s_itemNames = itemNames;
             s_itemMaxStacks = itemMaxStacks;
             LogPrefabs = LogPrefabCandidates.Where(name => PrefabManager.Instance.GetPrefab(name) != null).ToList();
@@ -277,7 +311,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         /// <summary>
         /// Every prefab reachable from a build tool's piece list (Hammer, Cultivator, Hoe, artisan
-        /// tables, ...) - ported from GUI_OLD/editors/FieldUIBuilder.cs's GetPlaceablePrefabNames.
+        /// tables, ...).
         /// </summary>
         private static HashSet<string> GetPlaceablePrefabNames()
         {
@@ -348,6 +382,128 @@ namespace WizshBoneTwitchIntegration.Gui
             return s_creatureNames.TryGetValue(prefabName, out string label) ? label : prefabName;
         }
 
+        /// <summary>Whether the base game lets you command this creature once it is tamed (e.g. the wolf).</summary>
+        public static bool IsCommandableCreature(string prefabName)
+        {
+            return !string.IsNullOrEmpty(prefabName) && s_commandableCreatures.Contains(prefabName);
+        }
+
+        /// <summary>
+        /// Whether the creature can use the item (<see cref="CreatureGearHelper.CanEquip"/>). False for a
+        /// creature that isn't supported. True for an item that isn't in the catalog (e.g. from an
+        /// uninstalled mod): nothing is known about it, so it isn't removed.
+        /// </summary>
+        public static bool CanEquip(string creaturePrefab, string itemPrefab)
+        {
+            if (!CreatureGearHelper.IsGearSupported(creaturePrefab))
+                return false;
+
+            if (string.IsNullOrEmpty(itemPrefab) || !s_equippableItemDrops.TryGetValue(itemPrefab, out ItemDrop item))
+                return true;
+
+            s_creatureVisEquipment.TryGetValue(creaturePrefab, out VisEquipment vis);
+            return CreatureGearHelper.CanEquip(creaturePrefab, vis, item);
+        }
+
+        /// <summary>
+        /// The <see cref="EquippableItemPrefabs"/> this creature can use; empty for a creature that isn't
+        /// supported. Shared per creature: don't modify the returned list.
+        /// </summary>
+        public static List<DropdownOption> GetEquippableItemsFor(string creaturePrefab)
+        {
+            if (!CreatureGearHelper.IsGearSupported(creaturePrefab))
+                return new List<DropdownOption>();
+
+            if (!s_equippableItemsByCreature.TryGetValue(creaturePrefab, out List<DropdownOption> options))
+            {
+                s_creatureVisEquipment.TryGetValue(creaturePrefab, out VisEquipment vis);
+                options = EquippableItemPrefabs
+                    .Where(o => s_equippableItemDrops.TryGetValue(o.Value, out ItemDrop item) && CreatureGearHelper.CanEquip(creaturePrefab, vis, item))
+                    .ToList();
+                s_equippableItemsByCreature[creaturePrefab] = options;
+            }
+
+            return options;
+        }
+
+        // TEMP: remove after in-game check. The Player's body bone names, to compare creature skeletons with.
+        private static string[] GetPlayerBoneNames()
+        {
+            GameObject player = PrefabManager.Instance.GetPrefab("Player");
+            VisEquipment vis = player != null ? player.GetComponent<VisEquipment>() : null;
+
+            if (vis == null || vis.m_bodyModel == null)
+                return null;
+
+            return vis.m_bodyModel.bones.Select(b => b != null ? b.name : "").ToArray();
+        }
+
+        // TEMP: remove after in-game check. Logs what decides which gear a creature can show and which
+        // attacks it can lend an equipped weapon (CreatureGearHelper.CanShowItem / AdaptAttackAnimation).
+        private static void LogCreatureGear(string name, Humanoid humanoid, VisEquipment vis, string[] playerBoneNames)
+        {
+            string attacks = string.Join(", ", GetOwnItems(humanoid)
+                .Where(item => item.m_itemData.m_shared.m_attack != null && !string.IsNullOrEmpty(item.m_itemData.m_shared.m_attack.m_attackAnimation))
+                .Select(item => $"{item.name}={item.m_itemData.m_shared.m_attack.m_attackAnimation}:{item.m_itemData.m_shared.m_attack.m_attackType}"));
+
+            if (vis == null)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Gear: {name} VisEquipment=no attacks=[{attacks}]");
+                return;
+            }
+
+            string skeleton;
+
+            if (vis.m_bodyModel == null || playerBoneNames == null)
+                skeleton = "n/a";
+            else
+                skeleton = vis.m_bodyModel.bones.Select(b => b != null ? b.name : "").SequenceEqual(playerBoneNames) ? "yes" : "no";
+
+            Jotunn.Logger.LogWarning($"[WBTI] Gear: {name} VisEquipment=yes rightHand={SetOrNull(vis.m_rightHand)} leftHand={SetOrNull(vis.m_leftHand)} helmet={SetOrNull(vis.m_helmet)} bodyModel={SetOrNull(vis.m_bodyModel)} skeletonMatchesPlayer={skeleton} attacks=[{attacks}]");
+        }
+
+        // TEMP: remove after in-game check.
+        private static string SetOrNull(UnityEngine.Object obj) => obj != null ? "set" : "null";
+
+        // TEMP: remove after in-game check. Every item the creature's prefab can give it
+        // (Humanoid.GiveDefaultItems picks from these): m_defaultItems, m_randomWeapon, m_randomSets, m_randomItems.
+        private static IEnumerable<ItemDrop> GetOwnItems(Humanoid humanoid)
+        {
+            var prefabs = new List<GameObject>();
+
+            if (humanoid.m_defaultItems != null)
+                prefabs.AddRange(humanoid.m_defaultItems);
+
+            if (humanoid.m_randomWeapon != null)
+                prefabs.AddRange(humanoid.m_randomWeapon);
+
+            if (humanoid.m_randomSets != null)
+            {
+                foreach (Humanoid.ItemSet set in humanoid.m_randomSets)
+                {
+                    if (set?.m_items != null)
+                        prefabs.AddRange(set.m_items);
+                }
+            }
+
+            if (humanoid.m_randomItems != null)
+            {
+                foreach (Humanoid.RandomItem randomItem in humanoid.m_randomItems)
+                {
+                    if (randomItem != null)
+                        prefabs.Add(randomItem.m_prefab);
+                }
+            }
+
+            foreach (GameObject prefab in prefabs)
+            {
+                ItemDrop itemDrop = prefab != null ? prefab.GetComponent<ItemDrop>() : null;
+
+                if (itemDrop != null && itemDrop.m_itemData?.m_shared != null)
+                    yield return itemDrop;
+            }
+        }
+
         /// <summary>
         /// Resolves an item prefab's plain localized name (no "(prefab)" suffix) from
         /// <see cref="ItemPrefabs"/>, falling back to the raw prefab name - used by
@@ -412,7 +568,7 @@ namespace WizshBoneTwitchIntegration.Gui
         /// Returns <paramref name="options"/> with <paramref name="currentValue"/> added in
         /// (sorted) if it's missing, so a saved value the live scan doesn't currently produce (a
         /// renamed/removed prefab, or a value from another mod) still displays instead of silently
-        /// disappearing. Ported from GUI_OLD/editors/FieldUIBuilder.cs's method of the same name.
+        /// disappearing.
         /// </summary>
         public static List<DropdownOption> EnsureIncludesCurrentValue(List<DropdownOption> options, string currentValue)
         {

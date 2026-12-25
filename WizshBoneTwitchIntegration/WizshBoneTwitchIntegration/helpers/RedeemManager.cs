@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.TwitchApi;
 using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Helpers
@@ -22,6 +23,16 @@ namespace WizshBoneTwitchIntegration.Helpers
     internal static class RedeemManager
     {
         /// <summary>
+        /// Longest <see cref="RedeemData.title"/> the wizard accepts: Twitch's title limit minus the longest
+        /// possible prefix and its space, whatever prefix is set. A title that fits with a short prefix
+        /// then still fits when the prefix is made longer, so Twitch never cuts a title.
+        /// </summary>
+        public const int MaxTitleLength = TwitchRewardSync.MaxTitleLength - ProfileSettingsHelper.MaxPrefixLength - 1;
+
+        /// <summary>Longest <see cref="RedeemData.description"/> Twitch accepts as a reward's description.</summary>
+        public const int MaxDescriptionLength = TwitchRewardSync.MaxPromptLength;
+
+        /// <summary>
         /// The Twitch-facing title for <paramref name="redeem"/>: the active profile's
         /// <see cref="ProfileSettingsHelper.Current"/>.<c>redeemTitlePrefix</c> prepended to
         /// <see cref="RedeemData.title"/>. <see cref="RedeemData.title"/> itself is stored
@@ -32,8 +43,8 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// reading <see cref="RedeemData.title"/> directly.
         ///
         /// Idempotent against a title that already happens to start with the current prefix (e.g.
-        /// a redeem saved before this method existed, or one created via GUI_OLD, which always
-        /// bakes the prefix into the stored title) - it's stripped first, then re-added exactly
+        /// a redeem saved before this method existed, by an older version that baked the prefix
+        /// into the stored title) - it's stripped first, then re-added exactly
         /// once, so calling this repeatedly or on already-prefixed data never doubles it up.
         /// </summary>
         public static string GetFullTitle(RedeemData redeem)
@@ -85,6 +96,22 @@ namespace WizshBoneTwitchIntegration.Helpers
                    ?? new List<RedeemData>();
         }
 
+        /// <summary>
+        /// Whether two redeems would get the same title on Twitch. Ignores capitals, because the Twitch sync
+        /// treats "Rain" and "rain" as one title and would leave the second redeem out.
+        /// </summary>
+        internal static bool SameTitle(string a, string b)
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // A redeem added to a profile gets an id of its own, unless it already has one that no redeem there uses.
+        private static void EnsureOwnId(RedeemData redeem, List<RedeemData> redeems)
+        {
+            if (string.IsNullOrEmpty(redeem.id) || redeems.Exists(r => r.id == redeem.id))
+                redeem.id = RedeemIdHelper.NewId();
+        }
+
         public static bool AddRedeem(RedeemData redeem, out string error, string profileName = null)
         {
             error = null;
@@ -93,20 +120,22 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 return EditOnDisk(profileName, redeems =>
                 {
-                    if (redeems.Exists(r => r.title == redeem.title))
+                    if (redeems.Exists(r => SameTitle(r.title, redeem.title)))
                         return $"A redeem named '{redeem.title}' already exists.";
 
+                    EnsureOwnId(redeem, redeems);
                     redeems.Add(redeem);
                     return null;
                 }, out error);
             }
 
-            if (RedeemHelper.redeems.Exists(r => r.title == redeem.title))
+            if (RedeemHelper.redeems.Exists(r => SameTitle(r.title, redeem.title)))
             {
                 error = $"A redeem named '{redeem.title}' already exists.";
                 return false;
             }
 
+            EnsureOwnId(redeem, RedeemHelper.redeems);
             RedeemHelper.redeems.Add(redeem);
             return SaveActive(out error);
         }
@@ -125,13 +154,16 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 return EditOnDisk(profileName, redeems =>
                 {
-                    int diskIndex = redeems.FindIndex(r => r.title == original.title);
+                    int diskIndex = redeems.FindIndex(r => r.id == original.id);
                     if (diskIndex < 0)
                         return "Redeem not found.";
 
-                    if (titleChanged && redeems.Exists(r => r.title == updated.title))
+                    // A change of capitals only ("Rain" -> "rain") matches the redeem itself, which is fine.
+                    int clash = redeems.FindIndex(r => SameTitle(r.title, updated.title));
+                    if (titleChanged && clash >= 0 && clash != diskIndex)
                         return $"A redeem named '{updated.title}' already exists.";
 
+                    updated.id = redeems[diskIndex].id;
                     redeems[diskIndex] = updated;
                     return null;
                 }, out error);
@@ -144,14 +176,30 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return false;
             }
 
-            if (titleChanged && RedeemHelper.redeems.Exists(r => r != original && r.title == updated.title))
+            if (titleChanged && RedeemHelper.redeems.Exists(r => r != original && SameTitle(r.title, updated.title)))
             {
                 error = $"A redeem named '{updated.title}' already exists.";
                 return false;
             }
 
+            // The edit keeps the redeem's identity, so its reward on Twitch is edited (keeping its Twitch id)
+            // and not replaced, whatever the new title is.
+            updated.id = original.id;
+
             RedeemHelper.redeems[index] = updated;
             return SaveActive(out error);
+        }
+
+        /// <summary>
+        /// Changing the title prefix renames every redeem on Twitch. The prefix field calls this for every letter
+        /// typed, so the update of the rewards waits until typing has stopped.
+        /// </summary>
+        public static void OnPrefixChanged(string previousPrefix, string newPrefix)
+        {
+            if (previousPrefix == newPrefix || Game.instance == null)
+                return;
+
+            Game.instance.gameObject.GetComponent<TwitchCustomRewards>()?.SetRewardsSoon();
         }
 
         public static bool DeleteRedeem(RedeemData redeem, out string error, string profileName = null)
@@ -159,7 +207,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (!IsActive(profileName))
             {
                 return EditOnDisk(profileName, redeems =>
-                    redeems.RemoveAll(r => r.title == redeem.title) > 0 ? null : "Redeem not found.", out error);
+                    redeems.RemoveAll(r => r.id == redeem.id) > 0 ? null : "Redeem not found.", out error);
             }
 
             RedeemHelper.redeems.Remove(redeem);
@@ -172,7 +220,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 bool saved = EditOnDisk(profileName, redeems =>
                 {
-                    RedeemData target = redeems.Find(r => r.title == redeem.title);
+                    RedeemData target = redeems.Find(r => r.id == redeem.id);
                     if (target == null)
                         return "Redeem not found.";
 
@@ -211,17 +259,18 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 return EditOnDisk(profileName, redeems =>
                 {
-                    if (redeems.Exists(r => r.title == newTitle))
+                    if (redeems.Exists(r => SameTitle(r.title, newTitle)))
                         return $"A redeem named '{newTitle}' already exists.";
 
                     RedeemData diskCopy = redeem.DeepClone<RedeemData>();
                     diskCopy.title = newTitle;
+                    diskCopy.id = RedeemIdHelper.NewId();
                     redeems.Add(diskCopy);
                     return null;
                 }, out error);
             }
 
-            if (RedeemHelper.redeems.Exists(r => r.title == newTitle))
+            if (RedeemHelper.redeems.Exists(r => SameTitle(r.title, newTitle)))
             {
                 error = $"A redeem named '{newTitle}' already exists.";
                 return false;
@@ -229,6 +278,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             RedeemData copy = redeem.DeepClone<RedeemData>();
             copy.title = newTitle;
+            copy.id = RedeemIdHelper.NewId();
 
             RedeemHelper.redeems.Add(copy);
             return SaveActive(out error);

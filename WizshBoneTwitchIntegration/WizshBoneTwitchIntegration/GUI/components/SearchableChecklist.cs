@@ -11,9 +11,7 @@ namespace WizshBoneTwitchIntegration.Gui
     /// Multi-select sibling of <see cref="SearchableDropdown"/>: same toggle-button + floating
     /// search panel shell, but every row carries a checkbox instead of selecting-and-closing, and
     /// the toggle button shows a "N selected" summary instead of one value's label. Copy-adapted
-    /// from <see cref="SearchableDropdown"/> rather than subclassing it (its fields are private,
-    /// and this mirrors how <see cref="SearchableDropdown"/> itself was copy-adapted from
-    /// GUI_OLD/editors/SearchableDropdown.cs instead of reusing it directly). Reuses
+    /// from <see cref="SearchableDropdown"/> rather than subclassing it (its fields are private). Reuses
     /// <see cref="SearchableDropdownHandle"/> for the same "close the floating panel if the owning
     /// toggle is disabled/destroyed out from under it" lifecycle guard.
     /// </summary>
@@ -252,7 +250,7 @@ namespace WizshBoneTwitchIntegration.Gui
             float listY = -(searchBlockHeight + PanelPadding);
             m_listContent = ScrollableList.CreateFixed(m_panelObj, "SearchableChecklist", new Vector2(0f, listY), innerWidth, listHeight);
 
-            m_filteredOptions = new List<DropdownOption>(m_options);
+            m_filteredOptions = SelectedFirst(m_options);
             RefreshOptionRows();
 
             m_searchInput?.ActivateInputField();
@@ -273,11 +271,22 @@ namespace WizshBoneTwitchIntegration.Gui
 
         private void OnFilterChanged(string text)
         {
-            m_filteredOptions = string.IsNullOrEmpty(text)
-                ? new List<DropdownOption>(m_options)
-                : m_options.Where(o => o.Label.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            m_filteredOptions = SelectedFirst(string.IsNullOrEmpty(text)
+                ? m_options
+                : m_options.Where(o => o.Label.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0));
 
             RefreshOptionRows();
+        }
+
+        // Checked options first, then the rest, each keeping the given order. Only the shown order:
+        // applied when the panel opens and when the search changes, not on each click, so rows don't
+        // move under the cursor. m_options and the selection keep their own order.
+        private List<DropdownOption> SelectedFirst(IEnumerable<DropdownOption> options)
+        {
+            List<DropdownOption> list = options.ToList();
+            List<DropdownOption> ordered = list.Where(o => m_selected.Contains(o.Value)).ToList();
+            ordered.AddRange(list.Where(o => !m_selected.Contains(o.Value)));
+            return ordered;
         }
 
         private void RefreshOptionRows()

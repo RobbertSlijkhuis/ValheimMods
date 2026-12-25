@@ -1,268 +1,281 @@
 ﻿using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Net.Sockets;
+using System.Net.Http;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Gui;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.TwitchApi;
 
 namespace WizshBoneTwitchIntegration.TwitchIntegration
 {
+    /// <summary>
+    /// The chat of the logged-in channel. Reads the messages TwitchAuth's EventSub connection received
+    /// (<see cref="TwitchEventSubClient.TryDequeueChat"/>), keeps the recent ones, and sends messages to chat through
+    /// Helix ("Send Chat Message"), in order, one at a time.
+    /// </summary>
     internal class TwitchChat : MonoBehaviour
     {
+        // Starts every message the mod sends. Also how a message of the mod's own is told apart from one the streamer
+        // typed, if Twitch sends it back over EventSub.
+        private const string OwnMessagePrefix = "WBTI:";
+        private const int MaxMessagesPerFrame = 100;
+
         private TwitchAuth m_auth;
         private TwitchChatting m_chatting;
-        private TcpClient tcpClient;
-        private StreamReader reader;
-        private StreamWriter writer;
 
-        private List<TwitchChatMessage> m_chatHistory = new List<TwitchChatMessage>();
+        // TwitchAuth's EventSub connection, set in Start (TwitchAuth is added after this component).
+        private TwitchEventSubClient m_eventSub;
+
+        private readonly List<TwitchChatMessage> m_chatHistory = new List<TwitchChatMessage>();
         private int m_historyLength = 30;
         private int m_messageRelevanceTimer = 120;
 
-        private Coroutine m_connectRoutine;
-        private string m_channel;
+        // The channel of the current login: who messages are sent to and as, and whose own messages are skipped.
+        // "" while logged out.
+        private string m_channelId = "";
+
+        // Messages waiting to be sent. One request is out at a time, so they arrive in the order they were sent.
+        private readonly Queue<string> m_outgoing = new Queue<string>();
+        private bool m_sending;
+
+        // Counts the logins: a send that comes back after its login ended is not followed by the next one.
+        private int m_loginGeneration;
+
+        public void Start()
+        {
+            try
+            {
+                m_auth = gameObject.GetComponent<TwitchAuth>();
+                m_eventSub = m_auth.EventSub;
+                m_eventSub.ChatStopped += OnChatStopped;
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("TwitchChat.Start failed: " + e);
+            }
+        }
+
+        public void OnDestroy()
+        {
+            if (m_eventSub != null)
+                m_eventSub.ChatStopped -= OnChatStopped;
+
+            OnLoginEnded();
+        }
 
         public void Update()
         {
             try
             {
-                Read();
-            }
-            catch (Exception e)
-            {
-                // Drop the connection so a dead socket doesn't log this every frame.
-                Jotunn.Logger.LogError("TwitchChat.Update failed, closing chat connection: " + e);
-                Disconnect();
-            }
-        }
-
-        public void Connect()
-        {
-            try
-            {
-                if (m_connectRoutine != null)
-                    StopCoroutine(m_connectRoutine);
-
-                m_connectRoutine = StartCoroutine(ConnectWhenTokenCaptured());
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("TwitchChat.Connect failed: " + e);
-            }
-        }
-
-        public void LogIn()
-        {
-            try
-            {
-                m_auth = Game.instance.gameObject.GetComponent<TwitchAuth>();
-
-                string accessToken = TwitchTokenCapture.AccessToken;
-
-                if (string.IsNullOrEmpty(accessToken))
+                if (m_eventSub == null)
                     return;
 
-                // Re-logins land here too - close the previous connection instead of leaking it.
-                CloseConnection();
-
-                string userName = "WizshBoneBot".ToLower();
-                string password = "oauth:" + accessToken;
-                m_channel = (string.IsNullOrEmpty(m_auth.m_userInfo.loginName) ? m_auth.m_userInfo.displayName : m_auth.m_userInfo.loginName).ToLower();
-
-                tcpClient = new TcpClient("irc.chat.twitch.tv", 6667);
-                reader = new StreamReader(tcpClient.GetStream());
-                writer = new StreamWriter(tcpClient.GetStream());
-
-                writer.WriteLine("PASS " + password);
-                writer.WriteLine("NICK " + userName);
-                writer.WriteLine("USER " + userName + " 8 * :" + userName);
-                writer.WriteLine("JOIN #" + m_channel);
-                writer.Flush();
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("TwitchChat.LogIn failed: " + e);
-            }
-        }
-
-        /// <summary>Stops any pending connect and closes the chat connection (logout, expiry).</summary>
-        public void Disconnect()
-        {
-            if (m_connectRoutine != null)
-            {
-                StopCoroutine(m_connectRoutine);
-                m_connectRoutine = null;
-            }
-
-            CloseConnection();
-        }
-
-        private void CloseConnection()
-        {
-            // Closing the client closes its stream, so the reader/writer only need nulling out.
-            try { tcpClient?.Close(); } catch (Exception) { }
-
-            tcpClient = null;
-            reader = null;
-            writer = null;
-        }
-
-        // Chat reuses the access token of the Twitch SDK login (see TwitchTokenCapture) rather than
-        // running its own authorization. The SDK has normally already made an authenticated call by
-        // the time Connect() runs, but give it a few seconds in case it hasn't.
-        private IEnumerator ConnectWhenTokenCaptured()
-        {
-            float deadline = Time.realtimeSinceStartup + 10f;
-
-            while (string.IsNullOrEmpty(TwitchTokenCapture.AccessToken) && Time.realtimeSinceStartup < deadline)
-                yield return new WaitForSecondsRealtime(0.5f);
-
-            m_connectRoutine = null;
-
-            if (string.IsNullOrEmpty(TwitchTokenCapture.AccessToken))
-            {
-                Jotunn.Logger.LogWarning("[WBTI] Chat not connected: no Twitch access token was captured from the SDK login.");
-                yield break;
-            }
-
-            LogIn();
-        }
-
-        public List<string> GetUsersInChatHistory()
-        {
-            List<string> users = new List<string>();
-
-            foreach (TwitchChatMessage message in m_chatHistory)
-            {
-                TimeSpan timeSpan = DateTime.Now.Subtract(message.timestamp);
-
-                if (message.hasBeenBroadcasted || timeSpan.TotalSeconds > m_messageRelevanceTimer)
-                    continue;
-
-                users.Add(message.userName);
-            }
-           
-            return users.Distinct().ToList();
-        }
-
-        public TwitchChatMessage GetFirstMessageOfUser(string userName)
-        {
-            return m_chatHistory.Find(item => item.userName == userName.ToLower());
-        }
-
-        public List<TwitchChatMessage> GetAllMessagesOfUser(string userName)
-        {
-            return m_chatHistory.FindAll(item => item.userName == userName.ToLower());
-        }
-
-        public TwitchChatMessage GetLastMessageOfUser(string userName)
-        {
-            return m_chatHistory.FindLast(item => item.userName == userName.ToLower());
-        }
-
-        public void Send(string message, string announce = "")
-        {
-            if (writer == null) return;
-
-            // Callers are redeem handlers - a dead socket must not throw into them.
-            try
-            {
-                writer.WriteLine($"PRIVMSG #{m_channel} :{announce} WBTI: {message}");
-                writer.Flush();
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogWarning($"[WBTI] Could not send chat message, closing chat connection: {e.Message}");
-                CloseConnection();
-            }
-        }
-
-        private void Read()
-        {
-            if (tcpClient == null || tcpClient.Available == 0)
-                return;
-
-            string message = reader.ReadLine();
-
-            if (message == null)
-            {
-                Jotunn.Logger.LogWarning("[WBTI] Chat connection was closed by Twitch.");
-                CloseConnection();
-                return;
-            }
-
-            if (message.Contains("PING"))
-            {
-                writer.WriteLine("PONG :tmi.twitch.tv\r\n");
-                writer.Flush();
-                return;
-            }
-
-            // Sent when the token is invalid or lacks the chat scopes (e.g. a login saved before chat reused it).
-            if (message.Contains("Login authentication failed"))
-            {
-                Jotunn.Logger.LogWarning("[WBTI] Twitch rejected the chat login. Log out and back in to Twitch to renew it.");
-                CloseConnection();
-                return;
-            }
-
-            if (!message.Contains("PRIVMSG"))
-                return;
-
-            if (message.Contains("WBTI:"))
-                return;
-
-            // Example message: :deathwizsh!deathwizsh@deathwizsh.tmi.twitch.tv PRIVMSG #azeriath :Another test :P
-            int splitPoint = message.IndexOf("!");
-            string userName = message.Substring(0, splitPoint);
-            userName = userName.Substring(1);
-
-            if (m_chatting == null)
-                m_chatting = Game.instance.GetComponent<TwitchChatting>();
-
-            if (m_chatting.GetUserBlacklist().Contains(userName))
-                return;
-
-            splitPoint = message.IndexOf(":", 1);
-            string chatMessage = message.Substring(splitPoint + 1);
-
-            if (chatMessage.Trim().Equals("!claim", StringComparison.OrdinalIgnoreCase))
-            {
-                bool freeForAll = ProfileSettingsHelper.Current.chattingClaimFreeForAll;
-                bool allowed = freeForAll
-                    ? m_chatting.HasOpenClaim()
-                    : string.Equals(m_chatting.GetChosenUser(), userName, StringComparison.OrdinalIgnoreCase);
-
-                if (allowed)
+                for (int i = 0; i < MaxMessagesPerFrame && m_eventSub.TryDequeueChat(out TwitchChatMessage message); i++)
                 {
-                    m_chatting.AcceptClaim(userName);
-                    return;
+                    // One odd message must not cost the ones queued behind it.
+                    try
+                    {
+                        Receive(message);
+                    }
+                    catch (Exception e)
+                    {
+                        Jotunn.Logger.LogWarning($"[WBTI] Skipped a chat message that could not be handled: {e.Message}");
+                    }
                 }
             }
-
-            // Resolved centrally here (once per message) rather than broadcast to every claimed
-            // creature's own listener - releasing one claim shifts the live index of the others,
-            // so letting each creature independently re-check itself mid-broadcast caused releasing
-            // claim N to also sweep up whichever claim shifted into slot N right before its turn.
-            if (chatMessage.StartsWith("!unclaim", StringComparison.OrdinalIgnoreCase))
+            catch (Exception e)
             {
-                string target = chatMessage.Length > "!unclaim".Length
-                    ? chatMessage.Substring("!unclaim".Length).Trim()
-                    : "";
+                Jotunn.Logger.LogError("TwitchChat.Update failed: " + e);
+            }
+        }
 
-                m_chatting.UnclaimForUser(userName, target);
-                return;
+        /// <summary>Called by TwitchAuth when a login completes, after it started the EventSub connection.</summary>
+        public void OnLoginStarted()
+        {
+            OnLoginEnded();
+
+            if (m_auth == null)
+                m_auth = gameObject.GetComponent<TwitchAuth>();
+
+            m_channelId = m_auth?.m_userInfo?.channelId ?? "";
+        }
+
+        /// <summary>
+        /// Called by TwitchAuth when the login's chat stops (logout, expiry). What was built for this login - the chat
+        /// history and the messages still waiting to be sent - is dropped, so a next login (maybe another channel) starts
+        /// without the chatters of this one.
+        /// </summary>
+        public void OnLoginEnded()
+        {
+            m_loginGeneration++;
+            m_channelId = "";
+            m_outgoing.Clear();
+            m_sending = false;
+            m_chatHistory.Clear();
+        }
+
+        // Twitch refused or ended the chat subscription: redemptions may still come in, but chat doesn't.
+        private void OnChatStopped(string reason)
+        {
+            string message = $"{reason} Chat is not received until you log in to Twitch again.";
+
+            ToastNotifications.Show(message, ToastType.Error);
+
+            if (Player.m_localPlayer != null)
+                Player.m_localPlayer.Message(MessageHud.MessageType.Center, message);
+        }
+
+        /// <summary>
+        /// The viewers who chatted lately, one per Twitch ID: each one's latest message, which carries their ID, login and
+        /// current display name.
+        /// </summary>
+        public List<TwitchChatMessage> GetViewersInChatHistory()
+        {
+            List<TwitchChatMessage> viewers = new List<TwitchChatMessage>();
+
+            for (int i = m_chatHistory.Count - 1; i >= 0; i--)
+            {
+                TwitchChatMessage message = m_chatHistory[i];
+
+                if (DateTime.Now.Subtract(message.timestamp).TotalSeconds > m_messageRelevanceTimer)
+                    continue;
+
+                if (message.userId == "" || viewers.Any(viewer => viewer.userId == message.userId))
+                    continue;
+
+                viewers.Add(message);
             }
 
-            m_chatHistory.Add(new TwitchChatMessage(userName, chatMessage));
+            return viewers;
+        }
+
+        /// <summary>
+        /// The viewer's last message in the history: by their Twitch ID when <paramref name="userId"/> is set, otherwise
+        /// by <paramref name="userName"/> (login or display name, any capitals) - a test redeem while the streamer is
+        /// logged out comes without an ID.
+        /// </summary>
+        public TwitchChatMessage GetLastMessageOfUser(string userId, string userName)
+        {
+            if (!string.IsNullOrEmpty(userId))
+                return m_chatHistory.FindLast(item => item.userId == userId);
+
+            if (string.IsNullOrEmpty(userName))
+                return null;
+
+            return m_chatHistory.FindLast(item =>
+                string.Equals(item.userName, userName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.displayName, userName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Sends a message to the channel's chat, after the ones still waiting. Never throws and never blocks: the
+        /// redeem handlers call this. Dropped while logged out.
+        /// </summary>
+        public void Send(string message)
+        {
+            if (string.IsNullOrEmpty(m_channelId))
+                return;
+
+            m_outgoing.Enqueue($"{OwnMessagePrefix} {message}");
+
+            if (!m_sending)
+                _ = SendQueuedAsync();
+        }
+
+        private void Receive(TwitchChatMessage message)
+        {
+            // From another channel of a Shared Chat session: only this channel's viewers count.
+            if (!string.IsNullOrEmpty(message.sourceBroadcasterId) && message.sourceBroadcasterId != m_channelId)
+                return;
+
+            // What this mod sent, if Twitch sends it back. Only with the prefix: what the streamer types by hand is
+            // chat like any other, and a viewer's message is never skipped for containing the prefix.
+            if (message.userId == m_channelId && message.message.StartsWith(OwnMessagePrefix, StringComparison.Ordinal))
+                return;
+
+            if (m_chatting == null)
+                m_chatting = gameObject.GetComponent<TwitchChatting>();
+
+            if (ChatCommandHelper.Handle(message, m_chatting, Send))
+                return;
+
+            m_chatHistory.Add(message);
 
             if (m_chatHistory.Count > m_historyLength)
                 m_chatHistory.RemoveAt(0);
 
-            m_chatting.onNewMessage.Invoke(m_chatHistory.Last());
+            m_chatting.onNewMessage.Invoke(message);
+        }
+
+        // Runs on the main thread: started from Send, it resumes there after every await. Never throws.
+        private async Task SendQueuedAsync()
+        {
+            int generation = m_loginGeneration;
+            m_sending = true;
+
+            try
+            {
+                while (generation == m_loginGeneration && m_outgoing.Count > 0)
+                {
+                    string text = m_outgoing.Dequeue();
+
+                    JObject body = new JObject
+                    {
+                        ["broadcaster_id"] = m_channelId,
+                        ["sender_id"] = m_channelId,
+                        ["message"] = text
+                    };
+
+                    TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Post, "chat/messages", null, body.ToString(Formatting.None));
+
+                    // The login ended while the request was out: what is left belongs to it.
+                    if (generation != m_loginGeneration)
+                        return;
+
+                    WarnIfNotSent(text, response);
+                }
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Could not send to Twitch chat: {e.Message}");
+            }
+            finally
+            {
+                if (generation == m_loginGeneration)
+                    m_sending = false;
+            }
+        }
+
+        // Twitch answers with is_sent false (and why) when it drops a message it accepted, e.g. one AutoMod holds back.
+        private static void WarnIfNotSent(string text, TwitchHelixClient.Response response)
+        {
+            if (!response.IsSuccess)
+            {
+                Jotunn.Logger.LogWarning($"[WBTI] Chat message not sent ({response}): {text}");
+                return;
+            }
+
+            JToken sent;
+
+            try
+            {
+                sent = JObject.Parse(response.Body)["data"]?.First;
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            if (sent == null || (bool?)sent["is_sent"] != false)
+                return;
+
+            JToken reason = sent["drop_reason"];
+            Jotunn.Logger.LogWarning($"[WBTI] Twitch dropped a chat message ({(string)reason?["code"]}: {(string)reason?["message"]}): {text}");
         }
     }
 }

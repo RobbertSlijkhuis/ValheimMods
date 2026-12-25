@@ -21,8 +21,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         // - The local player: PlayerScaleHelper.CurrentScale. Other players' attacks are never
         //   simulated on this client, so they're ignored.
         // - A Twitch-spawned creature: its current root localScale (set from CreatureData.size on
-        //   every client by TwitchCreaturePersistentData.ApplyVariables) relative to the prefab's
-        //   native root scale. The attack numbers are authored for the native scale (e.g. TrollFrost's
+        //   every client by TwitchCreaturePersistentData.ApplyVariables) relative to its native
+        //   scale: the prefab's root scale times the world settings' factor, which vanilla attacks
+        //   don't scale with either. The attack numbers are authored for the prefab scale (e.g. TrollFrost's
         //   prefab is 4x), so a creature resized to 0.3 needs 0.3 / 4, not 0.3. Attacks are only
         //   simulated by the creature's owner, which always has that scale applied. Restricted to
         //   Twitch creatures so vanilla prefabs that happen to have a non-1 root scale stay untouched.

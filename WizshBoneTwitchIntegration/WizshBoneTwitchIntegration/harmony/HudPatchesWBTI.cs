@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Helpers;
+using WizshBoneTwitchIntegration.Models;
 using static EnemyHud;
 
 namespace WizshBoneTwitchIntegration.Harmony
@@ -20,7 +21,10 @@ namespace WizshBoneTwitchIntegration.Harmony
             try
             {
                 if (__instance == Player.m_localPlayer)
+                {
                     HudHelper.MarkPlayerSpawned();
+                    ProfileMigrationHelper.OnLocalPlayerSpawned();
+                }
             }
             catch (Exception e)
             {
@@ -75,95 +79,95 @@ namespace WizshBoneTwitchIntegration.Harmony
                 // come first or it'd be misread as a claim for a garbled "un<name>" username.
                 if (text.Contains("unclaim:"))
                 {
-                    __instance.gameObject.GetComponent<TwitchCreatureClaim>()?.Release();
+                    // Releases whoever holds the claim in this game's copy of the ZDO; the owner turns it down if the
+                    // creature changed hands meanwhile. Does nothing on an object from a redeem (ClaimHelper.RequestRelease).
+                    ZNetView netView = __instance.gameObject.GetComponent<ZNetView>();
+                    ClaimData claim = netView != null && netView.IsValid() ? ClaimData.Read(netView.GetZDO()) : new ClaimData();
 
-                    // Skip the vanilla rename entirely - Release()'s own teardown already restores
-                    // the true original name/tamed-name, so there's nothing left to rename to.
+                    if (claim.IsClaimed)
+                        ClaimHelper.RequestRelease(__instance.gameObject, claim.userId, claim.userName);
+
+                    // Skip the vanilla rename entirely: the owner puts the earlier name back with the release.
                     return false;
                 }
 
+                // A plain rename goes to vanilla; on a creature claimed by hand the owner refuses it (RPC_SetName_Prefix).
                 if (!text.Contains("claim:"))
                     return true;
 
-                TwitchCreatureClaim creatureClaim = __instance.gameObject.GetComponent<TwitchCreatureClaim>();
+                bool isRedeemObject = ClaimHelper.IsRedeemCreature(__instance.gameObject);
 
-                if (creatureClaim == null)
-                    creatureClaim = __instance.gameObject.AddComponent<TwitchCreatureClaim>();
+                // A creature from a redeem stays its redeemer's: no claim, and no rename either.
+                if (isRedeemObject && __instance.gameObject.GetComponent<Character>() != null)
+                    return false;
 
-                text = text.Replace("claim:", "");
-                // A rename can be typed by any player, with or without chat - it never expires.
-                creatureClaim.Init(text, permanent: true);
-                return true;
+                // "claim: Alice" is typed with spaces around the name; the rename box passes the text as typed
+                // (TextInput.OnEnter).
+                string fullText = text;
+                text = text.Replace("claim:", "").Trim();
+
+                // No name: just the rename, without a claim. An object from a redeem that isn't a creature (no creature
+                // settings to keep) can't be claimed either: it only gets the rename, as before.
+                if (text == "" || isRedeemObject)
+                    return true;
+
+                // A claim when the name is a Twitch user, otherwise a plain rename to the text as typed: ClaimHelper does
+                // either once Twitch answered. Vanilla's rename is skipped: for a claim the owner writes the saved name
+                // with it (a second write could arrive after the numbered name and replace it).
+                ClaimHelper.RequestClaimByLogin(__instance, text, fullText);
+                return false;
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in SetText_Prefix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in SetText_Prefix: " + e);
+                return true;
+            }
+        }
+
+        // Vanilla's rename, on the creature's owner (the only game that writes it). Skipped while the creature is claimed by
+        // hand (ClaimHelper.RefusesRename). Checked here, on the owner's copy, which always has the claim, so a rename sent
+        // by a game that didn't see the claim yet can't overwrite the claim's name. Our own name writes don't come here
+        // (ClaimRequestHelper.SaveName writes the ZDO directly).
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Tameable), "RPC_SetName")]
+        public static bool RPC_SetName_Prefix(Tameable __instance)
+        {
+            try
+            {
+                return !ClaimHelper.RefusesRename(__instance.gameObject);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in RPC_SetName_Prefix: " + e);
                 return true;
             }
         }
 
         [HarmonyPostfix]
-        [HarmonyPatch(typeof(EnemyHud), "UpdateHuds")]
-        public static void UpdateHuds_Postfix(ref EnemyHud __instance, Player player, Sadle sadle, float dt)
+        [HarmonyPatch(typeof(EnemyHud), "Awake")]
+        public static void EnemyHudAwake_Postfix(EnemyHud __instance)
         {
             try
             {
-                RectTransform hudBase = __instance.transform.Find("HudRoot/HudBase") as RectTransform;
-                RectTransform level4Trans = hudBase.transform.Find("level_custom_4") as RectTransform;
-
-                if (level4Trans == null)
-                    HudHelper.GenerateLevels(hudBase);
-
-                foreach (KeyValuePair<Character, HudData> hud in __instance.m_huds)
-                {
-                    HudData value = hud.Value;
-
-                    if (value == null || value.m_level3 == null)
-                        continue;
-
-                    int level = value.m_character.GetLevel();
-
-                    RectTransform hudLevel2 = value.m_level3.parent.Find("level_custom_2") as RectTransform;
-                    RectTransform hudLevel3 = value.m_level3.parent.Find("level_custom_3") as RectTransform;
-                    RectTransform hudLevel4 = value.m_level3.parent.Find("level_custom_4") as RectTransform;
-                    RectTransform hudLevel5 = value.m_level3.parent.Find("level_custom_5") as RectTransform;
-                    RectTransform hudLevel6 = value.m_level3.parent.Find("level_custom_6") as RectTransform;
-                    RectTransform hudLevel7 = value.m_level3.parent.Find("level_custom_7") as RectTransform;
-                    RectTransform hudLevel8 = value.m_level3.parent.Find("level_custom_8") as RectTransform;
-                    RectTransform hudLevel9 = value.m_level3.parent.Find("level_custom_9") as RectTransform;
-                    RectTransform hudLevel10 = value.m_level3.parent.Find("level_custom_10") as RectTransform;
-
-                    if (hudLevel2 != null)
-                        hudLevel2.gameObject.SetActive(level >= 4);
-
-                    if (hudLevel3 != null)
-                        hudLevel3.gameObject.SetActive(level >= 4);
-
-                    if (hudLevel4 != null)
-                        hudLevel4.gameObject.SetActive(level >= 4);
-
-                    if (hudLevel5 != null)
-                        hudLevel5.gameObject.SetActive(level >= 5);
-
-                    if (hudLevel6 != null)
-                        hudLevel6.gameObject.SetActive(level >= 6);
-
-                    if (hudLevel7 != null)
-                        hudLevel7.gameObject.SetActive(level >= 7);
-
-                    if (hudLevel8 != null)
-                        hudLevel8.gameObject.SetActive(level >= 8);
-
-                    if (hudLevel9 != null)
-                        hudLevel9.gameObject.SetActive(level >= 9);
-
-                    if (hudLevel10 != null)
-                        hudLevel10.gameObject.SetActive(level == 10);
-                }
+                HudHelper.GenerateLevels(__instance);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in UpdateHuds_Postfix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in EnemyHudAwake_Postfix: " + e);
+            }
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(EnemyHud), "UpdateHuds")]
+        public static void UpdateHuds_Postfix(EnemyHud __instance)
+        {
+            try
+            {
+                HudHelper.UpdateLevels(__instance);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in UpdateHuds_Postfix: " + e);
             }
         }
     }

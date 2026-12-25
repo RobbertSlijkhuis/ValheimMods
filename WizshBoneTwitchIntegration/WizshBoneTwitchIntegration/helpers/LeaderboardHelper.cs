@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using TwitchSDK.Interop;
+using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Models;
 using YamlDotNet.Serialization;
@@ -135,9 +135,10 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// </summary>
         public static int GetTotalDeaths(LeaderboardFile file)
         {
-            return file.streamerDeaths ?? CreditedDeaths(file);
+            return file.streamerDeaths ?? CreditedDeaths(file); // MIGRATION(1.0.3): the CreditedDeaths part, for 1.0.2 worlds.
         }
 
+        // MIGRATION(1.0.3): leaderboards of 1.0.2 worlds, which have no streamerDeaths.
         // Seeded test viewers (see Seed) never count towards the total, so test data can't end up in it.
         private static int CreditedDeaths(LeaderboardFile file)
         {
@@ -171,9 +172,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Counts a redeem that was actually carried out. Skips events without a RedeemerId (test
-        /// events from the console command / Redeems tab) and the streamer's own redeems
-        /// (RedeemerId == BroadcasterId, which also covers the streamer using the alias).
+        /// Counts a redeem that was actually carried out. The streamer counts as a viewer, also for a
+        /// test redeem (console command / Redeems tab) while logged in, which costs 0 points
+        /// (TestRedeemEventHelper). Skips events without a RedeemerId: a test redeem while logged out.
         /// </summary>
         public static void RecordRedeem(CustomRewardEvent customRewardEvent, RedeemData redeem)
         {
@@ -183,9 +184,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                     return;
 
                 if (string.IsNullOrEmpty(customRewardEvent.RedeemerId))
-                    return;
-
-                if (customRewardEvent.RedeemerId == customRewardEvent.BroadcasterId)
                     return;
 
                 if (!EnsureLoaded())
@@ -351,16 +349,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         {
             data.version = FormatVersion;
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-
-            // Temp file + replace, so a crash mid-write can't leave a truncated stats file.
-            string tempPath = path + ".tmp";
-            File.WriteAllText(tempPath, s_serializer.Serialize(data));
-
-            if (File.Exists(path))
-                File.Replace(tempPath, path, null);
-            else
-                File.Move(tempPath, path);
+            // Written next to the file and swapped in, so a crash mid-write can't leave a truncated stats file.
+            string text = s_serializer.Serialize(data);
+            FileReplaceHelper.WriteThenSwap(path, p => File.WriteAllText(p, text));
         }
 
         private static LeaderboardFile ReadFile(string path)

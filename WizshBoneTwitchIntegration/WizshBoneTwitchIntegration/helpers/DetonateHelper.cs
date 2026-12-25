@@ -1,7 +1,7 @@
-﻿using Jotunn.Managers;
+using Jotunn.Managers;
 using System.Collections;
 using System.Collections.Generic;
-using TwitchSDK.Interop;
+using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Models;
@@ -103,7 +103,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                     if (monsterAI == null || humanoid == null)
                         continue;
 
-                    if (detonateData.type == DetonateType.CreatureSpawned && rootObject.GetComponent<TwitchCreatureClaim>() == null)
+                    if (detonateData.type == DetonateType.CreatureSpawned && !ClaimHelper.CountsAsRedeemCreature(rootObject))
                         continue;
 
                     if (detonateData.values.Contains(rootObject.name.Replace("(Clone)", "")))

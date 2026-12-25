@@ -3,14 +3,14 @@ using System.Collections.Generic;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
     /// Bottom-right stack of auto-dismissing feedback messages, matching RedesignUI.dc.html's
-    /// toast pattern. Nothing like this exists in GUI_OLD (its tabs just overwrite a static
-    /// feedback <see cref="Text"/>), so this is new infrastructure, not a port - built as shared
-    /// GUI/ infra since every planned tab's mockup leans on the same pattern, not just Profiles.
+    /// toast pattern. Built as shared GUI/ infra since every tab's mockup leans on the same pattern,
+    /// not just Profiles.
     /// </summary>
     internal enum ToastType
     {
@@ -82,6 +82,9 @@ namespace WizshBoneTwitchIntegration.Gui
         /// </summary>
         public static void Show(string message, ToastType type)
         {
+            // Logged first, so a toast that can't show (the window was never opened yet) can still be read under Messages.
+            MessageLog.AddToast(message, type);
+
             if (s_container == null)
             {
                 Jotunn.Logger.LogWarning("[WBTI] ToastNotifications.Show called before Init().");

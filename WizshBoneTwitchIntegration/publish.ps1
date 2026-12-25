@@ -52,11 +52,6 @@ if ($Target.Equals("Debug")) {
     Copy-Item -Path "$TargetPath\$name.dll" -Destination "$plug" -Force
     Copy-Item -Path "$TargetPath\$name.pdb" -Destination "$plug" -Force
     Copy-Item -Path "$TargetPath\$name.dll.mdb" -Destination "$plug" -Force
-
-    # The Twitch SDK's native library isn't part of the .csproj build output, so it never lands
-    # in TargetPath on its own - copy it straight from the vendored TwitchSDK folder instead, or
-    # the plugin throws DllNotFoundException: R66_core the first time it touches Twitch.API.
-    Copy-Item -Path "$ProjectPath\TwitchSDK\x86_64\R66_core.dll" -Destination "$plug" -Force
 }
 
 if($Target.Equals("Release")) {
@@ -108,10 +103,12 @@ if($Target.Equals("Release")) {
     New-Item -Type Directory -Path "$PackagePath\plugins" -Force | Out-Null
     Copy-Item -Path "$TargetPath\$TargetAssembly" -Destination "$PackagePath\plugins\$TargetAssembly" -Force
 
-    # The Twitch SDK's native library isn't part of the .csproj build output (see the Debug
-    # branch above) - the Release package needs it too, or the plugin throws
-    # DllNotFoundException: R66_core the first time it touches Twitch.API.
-    Copy-Item -Path "$ProjectPath\TwitchSDK\x86_64\R66_core.dll" -Destination "$PackagePath\plugins" -Force
+    # The debug symbols ship with the plugin, so stack traces in bug reports show source lines. They are the plugin's
+    # own: nothing is merged into the dll anymore, so the pdb describes all of it.
+    if (-not (Test-Path "$TargetPath\$name.pdb")) {
+        Write-Error -ErrorAction Stop -Message "$TargetPath\$name.pdb is missing - the Release build has to produce it."
+    }
+    Copy-Item -Path "$TargetPath\$name.pdb" -Destination "$PackagePath\plugins" -Force
 
     $itemsToPackage = @(
         "$PackagePath\manifest.json",
@@ -125,7 +122,24 @@ if($Target.Equals("Release")) {
     Get-ChildItem -Path "$PackagePath" -Filter "*.zip" | Remove-Item -Force
 
     $zipName = "${name}_$pluginVersion.zip"
-    Compress-Archive -Path $itemsToPackage -DestinationPath "$PackagePath\$zipName" -CompressionLevel Optimal -Force
+
+    # Not Compress-Archive: in Windows PowerShell 5.1 it stores files in subfolders with a backslash
+    # ("plugins\Mod.dll"), which upload sites reject as an unsafe ZIP entry path. Entry names need forward slashes.
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $packageRoot = (Resolve-Path -Path $PackagePath).Path.TrimEnd('\')
+    $zip = [System.IO.Compression.ZipFile]::Open("$PackagePath\$zipName", [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($item in $itemsToPackage) {
+            foreach ($file in Get-ChildItem -Path $item -Recurse -File) {
+                $entryName = $file.FullName.Substring($packageRoot.Length + 1).Replace('\', '/')
+                [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+            }
+        }
+    }
+    finally {
+        $zip.Dispose()
+    }
 }
 
 # Pop Location

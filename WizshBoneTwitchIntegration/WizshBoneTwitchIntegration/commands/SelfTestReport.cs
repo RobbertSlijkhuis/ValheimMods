@@ -40,6 +40,20 @@ namespace WizshBoneTwitchIntegration.Commands
             Jotunn.Logger.LogWarning($"[{m_tag}] ================ {subject} self-test: START ================");
         }
 
+        /// <summary>
+        /// True (and logs why) when redeems are live, so the self-test must not run: it switches to and imports over
+        /// test profiles directly, and with redeems live every switch sends that profile's rewards to Twitch
+        /// (ProfileManager.ReloadActiveProfile), and a viewer's redemption could land on a test profile.
+        /// </summary>
+        public bool RefuseWhileRedeemsLive(string subject)
+        {
+            if (!Helpers.LiveRedeemsHelper.AreRedeemsLive())
+                return false;
+
+            Jotunn.Logger.LogError($"[{m_tag}] {subject} self-test not run: redeems are live. Turn redeems off first.");
+            return true;
+        }
+
         public void LogSummary(string subject)
         {
             Jotunn.Logger.LogWarning($"[{m_tag}] {subject} self-test complete: {Passed} passed, {Failed} failed.");

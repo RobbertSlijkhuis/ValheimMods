@@ -1,14 +1,19 @@
 using System;
 using System.Collections.Generic;
-using TwitchSDK.Interop;
+using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
-using WizshBoneTwitchIntegration.Extensions;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Components
 {
+    /// <summary>
+    /// Links a creature to a viewer on this game: the assignment (chat bubbles, "!unclaim", the "[n]" numbering) and its
+    /// talk. Two kinds: a creature from a redeem (m_isSpawn, set up by Init or ReInit), and a manual claim, set up, changed
+    /// and taken down only by ClaimHelper.Apply from what the ZDO holds. A manual claim never changes the ZDO from here:
+    /// expiry, numbering and "!unclaim" send a request (ClaimHelper, ClaimRequestHelper), and the change shows once the ZDO has it.
+    /// </summary>
     internal class TwitchCreatureClaim : MonoBehaviour
     {
         private TwitchChatting m_chatting;
@@ -16,24 +21,28 @@ namespace WizshBoneTwitchIntegration.Components
         private TwitchCreatureInteract m_creatureInteract;
         private TwitchCreatureAssignment m_assignment;
         private ZNetView m_netView;
-        private NpcTalk m_npcTalk;
         private Character m_character;
 
         public bool m_isSpawn = false;
         private string m_originalName;
-        private string m_originalTamedName;
         private DateTime m_lastMessageTime;
-        private bool m_isUnclaimDestroy = false;
 
-        // Set when the release came from the ZDO (another client released or expired the claim) rather
-        // than from this client - the ZDO and Tameable name were already cleaned up by that client.
-        private bool m_isRemoteRelease = false;
+        // Expiry sent its release request for this claim; it is never sent again (see CheckExpiry).
+        private bool m_expiryRequested;
 
+        // The viewer ID and display name ("id|name") a Viewer request was last sent for (see RequestViewerUpdate): sent
+        // once per new name, the server's queue doesn't lose it.
+        private string m_viewerRequested;
+
+        public string ClaimedUserId => m_assignment?.userId;
         public string ClaimedUserName => m_assignment?.userName;
 
-        // Fallback talk used for non-creature prefabs that have no MonsterAI -
-        // NpcTalk.SayForce() calls m_animator.SetTrigger(), which NREs without one.
-        private List<string> m_simpleTalkMessages;
+        // The name the creature had before it was linked to a viewer: Character.m_name, or the Piece name of a
+        // non-creature (e.g. a Rocky).
+        public string SpeciesName => m_originalName;
+
+        // A redeem creature's talk lines (CreatureData.talkMessage), each with {{user}} filled in.
+        private List<string> m_talkMessages;
 
         public void Awake()
         {
@@ -50,7 +59,7 @@ namespace WizshBoneTwitchIntegration.Components
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchCreatureClaim.Awake failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchCreatureClaim.Awake failed: " + e);
             }
         }
 
@@ -58,137 +67,27 @@ namespace WizshBoneTwitchIntegration.Components
         {
             if (creatureData == null || customRewardEvent == null)
             {
-                Jotunn.Logger.LogWarning("Cannot assign a user to this creature claim, options is null");
+                Jotunn.Logger.LogWarning("[WBTI] Cannot assign a user to this creature claim, options is null");
                 return;
             }
 
             m_isSpawn = true;
-            m_assignment = new TwitchCreatureAssignment(customRewardEvent.RedeemerName, gameObject, ProfileSettingsHelper.Current.chattingClaimDuration);
+            m_assignment = new TwitchCreatureAssignment(customRewardEvent.RedeemerId, customRewardEvent.RedeemerName, gameObject, ProfileSettingsHelper.Current.chattingClaimDuration);
             m_originalName = m_character?.m_name;
 
             m_chatting.AddCreatureAssignment(m_assignment);
-            SetupNpcTalk(creatureData);
+            SetupTalk(creatureData);
             m_chatting.onNewMessage.AddListener(CheckChatForMessage);
         }
 
-        // permanent is set for a "claim:" rename (made by any player, never expires); a claim accepted
-        // from chat ("!claim", the scan commands) is timed by chattingClaimDuration and gets stamped with
-        // this streamer's channel so that only this streamer's client runs its expiry and numbering.
-        public void Init(string userName, bool permanent = false)
-        {
-            if (userName == null || userName == "")
-            {
-                Jotunn.Logger.LogWarning("Cannot assign a user to this creature claim, user name is null");
-                return;
-            }
-
-            // This creature already existed before being claimed (wild tame renamed, or an
-            // auto-scanned offer accepted via !claim) so the local client isn't guaranteed to
-            // already own its ZDO - claim it so the persistent-data write below actually takes
-            // effect, regardless of who owned it up to this point.
-            if (m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
-                m_netView.ClaimOwnership();
-
-            m_assignment = new TwitchCreatureAssignment(userName, gameObject, permanent ? 0 : ProfileSettingsHelper.Current.chattingClaimDuration);
-
-            // Only captured on the very first claim (re-claim:-renaming an already-claimed creature
-            // calls Init again on this same component) - otherwise re-claiming would only ever restore
-            // the *previous* claimant's name instead of the true original once unclaimed/expired.
-            if (m_originalName == null)
-            {
-                m_originalName = GetOriginalName();
-
-                // Tameable.GetHoverName() prefers this ZDO field over Character.m_name whenever it's
-                // non-empty, so resetting only m_character.m_name isn't enough to actually change what
-                // the player sees once a creature has ever been claim:-renamed - captured here, before
-                // any pending claim:-rename gets persisted, so the true original can be restored later.
-                if (m_netView != null && m_netView.IsValid())
-                    m_originalTamedName = m_netView.GetZDO().GetString(ZDOVars.s_tamedName, "");
-            }
-
-            // Null for a non-creature claim (e.g. a Rocky) - its name lives only in the Tameable's ZDO
-            // field, which the vanilla SetText that triggered this claim is already writing.
-            if (m_character != null)
-                m_character.m_name = userName;
-
-            // Persisted whatever the claim duration: the ZDO is also how every other client learns about
-            // the claim (TwitchBasePersistentData's claim watcher). A timed claim that is reloaded just
-            // gets its expiry timer restarted (see ReInit). A "claim:" rename is left unstamped on
-            // purpose - a streamer's client adopts it later, for numbering only (see SetDisplayIndex).
-            if (!(gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn ?? false))
-            {
-                // Refresh persistent data on every manual claim, not just the first - otherwise
-                // re-claim:-renaming an already-claimed creature leaves the previous claimant's name
-                // (and color, on reload) stuck in the ZDO forever, since SetData() would never run again.
-                // Only skip this for a genuinely redeem-spawned creature (IsRedeemSpawn) - one that already
-                // has real persistent data (title/prefab/color) which this claim:-rename must not wipe.
-                TwitchCreaturePersistentData persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
-                persistentData.SetData(m_assignment.userName, claimChannel: permanent ? "" : m_chatting.ClaimChannel, claimPermanent: permanent);
-            }
-
-            ApplyRecolor();
-
-            m_chatting.AddCreatureAssignment(m_assignment);
-            SetupNpcTalk();
-            m_chatting.onNewMessage.AddListener(CheckChatForMessage);
-
-            StartExpiry();
-        }
-
-        // Re-claiming an already-claimed creature (claim:-renaming it again) reuses this same
-        // component instead of tearing it down first, so a previous claim's color would otherwise
-        // stick around if the new name isn't a special viewer - reset to original in that case.
-        // RecolorCreature always replaces the material outright, so no reset is needed when the
-        // new name does recolor.
-        public void ApplyRecolor()
-        {
-            if (RecolorHelper.IsPetRock(gameObject))
-            {
-                if (RecolorHelper.CanRecolorPetRock(m_assignment.userName, gameObject))
-                    RecolorHelper.RecolorPetRock(m_assignment.userName, gameObject);
-                else
-                    RecolorHelper.UnColorPetRock(gameObject);
-            }
-            else if (RecolorHelper.CanRecolorCreature(m_assignment.userName, m_assignment.creature.name))
-            {
-                RecolorHelper.RecolorCreature(m_assignment.userName, gameObject);
-                CreatureHelper.GetValheimCreature(m_assignment.creature.name)?.spawnEffects.Create(transform.position, transform.rotation);
-            }
-            else if (RecolorHelper.IsCreatureInList(m_assignment.creature.name))
-                RecolorHelper.UnColorCreature(gameObject);
-        }
-
-        // Duration == 0 means permanent - only self-expire timed claims. Runs on its own schedule
-        // instead of only re-checking when the claimed user happens to chat again, so a claim still
-        // expires even if they never do. Started on every client that sets the claim up (a timed claim
-        // is also restored from the ZDO), but CheckExpiry only acts on the streamer the claim belongs to.
-        private void StartExpiry()
-        {
-            m_lastMessageTime = DateTime.Now;
-
-            // Re-claiming (claim:-renaming an already-claimed creature) reuses this same component
-            // and calls Init again - cancel any previous timer first so they don't stack.
-            CancelInvoke(nameof(CheckExpiry));
-
-            if (m_assignment.duration > 0)
-                InvokeRepeating(nameof(CheckExpiry), ProfileSettingsHelper.Current.chattingInterval, ProfileSettingsHelper.Current.chattingInterval);
-        }
-
-        // isSpawn must be passed explicitly rather than inferred from creatureData - the SpawnAbility
-        // placeholder-redeem rehydration path (TwitchCreaturePersistentData.Awake, m_savedPrefabName
-        // == "") is a genuine spawn with no CreatureData to reapply, so "creatureData != null" isn't
-        // a reliable signal. Getting this wrong excludes/includes a claim from index/bracket numbering
-        // incorrectly (see TwitchChatting.NonSpawnSiblings).
-        //
-        // displayName and permanent are only meaningful for a manual claim (!isSpawn): the numbered name
-        // the managing streamer's client stored in the ZDO, and whether the claim never expires. Also
-        // called again, on an already-set-up component, when the ZDO says another viewer took the
-        // creature over - the previous assignment is replaced.
-        public void ReInit(string userName, bool isSpawn, CreatureData creatureData = null, string displayName = null, bool permanent = false)
+        // A creature from a redeem, set up again from what its ZDO holds (TwitchCreaturePersistentData), or a creature
+        // summoned by one (SpawnAbilityExtension). A genuine spawn whose saved settings can't be read has no creatureData.
+        // userId: the redeemer's Twitch ID, "" for a redeem without one (a test redeem while logged out): matched by name.
+        public void ReInit(string userId, string userName, CreatureData creatureData = null)
         {
             if (userName == null)
             {
-                Jotunn.Logger.LogWarning("Cannot assign a user to this creature claim, user name is null");
+                Jotunn.Logger.LogWarning("[WBTI] Cannot assign a user to this creature claim, user name is null");
                 return;
             }
 
@@ -197,75 +96,239 @@ namespace WizshBoneTwitchIntegration.Components
             if (previousAssignment != null)
                 m_chatting.onNewMessage.RemoveListener(CheckChatForMessage);
 
-            m_isSpawn = isSpawn;
-            m_assignment = new TwitchCreatureAssignment(userName, gameObject, permanent ? 0 : ProfileSettingsHelper.Current.chattingClaimDuration);
+            m_isSpawn = true;
+            m_assignment = new TwitchCreatureAssignment(userId, userName, gameObject, ProfileSettingsHelper.Current.chattingClaimDuration);
 
-            // Null-safe like Init(CreatureData, CustomRewardEvent)'s equivalent line - some
-            // rehydration paths (see TwitchCreaturePersistentData.Awake) have no Character component,
-            // so m_character is genuinely null here. Only captured once: on a re-assignment
-            // Character.m_name already holds the previous claimant's name.
+            // Null-safe: some set-up paths (see TwitchCreaturePersistentData.Awake) have no Character component.
             if (m_originalName == null)
                 m_originalName = GetOriginalName();
-
-            // A manually-claimed non-creature (e.g. a Rocky) has no Character.m_name to restore, only
-            // the Tameable's ZDO name - which is the claimed name by now. Its unclaimed default is
-            // empty, so restore that on release instead of leaving the claimant's name stuck.
-            if (!isSpawn && m_character == null)
-                m_originalTamedName = "";
 
             if (previousAssignment != null)
                 m_chatting.ReplaceCreatureAssignment(previousAssignment, m_assignment);
             else
                 m_chatting.AddCreatureAssignment(m_assignment);
 
-            if (!isSpawn)
-                ApplyStoredDisplayName(displayName);
-
-            SetupNpcTalk(creatureData);
+            SetupTalk(creatureData);
             m_chatting.onNewMessage.AddListener(CheckChatForMessage);
-
-            // A manual claim restored from the ZDO can be a timed one (they are persisted too) - restart
-            // its expiry timer. Redeem spawns never expire.
-            if (!isSpawn)
-                StartExpiry();
         }
 
-        // Shows the numbered name that the managing streamer's client stored in the ZDO. That client
-        // numbers its own claims in SetDisplayIndex, so it never applies the stored value; everyone else
-        // must, because they can't compute the "[n]" suffix (it depends on the owner's other loaded
-        // claims). Falls back to the plain claimant name until the numbering client has written one.
-        public void ApplyStoredDisplayName(string displayName)
+        // ---- Manual claims, called by ClaimHelper.Apply only ----
+
+        /// <summary>A claim this game didn't show yet: the creature loaded with it, or it was just made.</summary>
+        public void SetUp(ClaimData claim)
         {
-            if (m_isSpawn || m_character == null || IsManagedByThisClient())
+            m_isSpawn = false;
+
+            if (m_originalName == null)
+                m_originalName = GetOriginalName();
+
+            m_assignment = new TwitchCreatureAssignment(claim.userId, claim.userName, gameObject, DurationOf(claim));
+            m_expiryRequested = false;
+            ApplyShownName(claim);
+
+            m_chatting.AddCreatureAssignment(m_assignment);
+            m_chatting.onNewMessage.AddListener(CheckChatForMessage);
+            StartExpiry();
+        }
+
+        /// <summary>Another viewer took the creature over. The old viewer's assignment goes; the chat listener stays.</summary>
+        public void ChangeClaimant(ClaimData claim)
+        {
+            TwitchCreatureAssignment previousAssignment = m_assignment;
+
+            m_assignment = new TwitchCreatureAssignment(claim.userId, claim.userName, gameObject, DurationOf(claim));
+            m_expiryRequested = false;
+            ApplyShownName(claim);
+
+            if (previousAssignment != null)
+                m_chatting.ReplaceCreatureAssignment(previousAssignment, m_assignment);
+            else
+                m_chatting.AddCreatureAssignment(m_assignment);
+
+            StartExpiry();
+        }
+
+        /// <summary>
+        /// The same viewer's claim changed: their ID or name (a new display name, or a claim saved before claims had IDs
+        /// getting its ID), the shown name, the streamer, or the permanence (e.g. another player renamed it with "claim:"
+        /// to the same viewer). Keeps the assignment, so its place in the "[n]" numbering stays.
+        /// </summary>
+        public void UpdateClaim(ClaimData claim)
+        {
+            ApplyShownName(claim);
+
+            if (m_assignment != null && (m_assignment.userId != claim.userId || m_assignment.userName != claim.userName))
+            {
+                m_assignment.userId = claim.userId;
+                m_assignment.userName = claim.userName;
+
+                // The numbered names carry the viewer's name: the streamer that numbers them sends them again.
+                m_chatting.RefreshIndexDisplayForOwner(m_assignment);
+            }
+
+            int duration = DurationOf(claim);
+
+            if (m_assignment == null || m_assignment.duration == duration)
                 return;
 
-            m_character.m_name = string.IsNullOrEmpty(displayName) ? m_assignment.userName : displayName;
+            m_assignment.duration = duration;
+            m_expiryRequested = false;
+            StartExpiry();
+        }
+
+        /// <summary>
+        /// The claim was released. previous is the claim this game showed: its colors come off only if it had some, and
+        /// only then the release effect plays (live: not when the creature loaded that way). The caller destroys this component.
+        /// </summary>
+        public void TearDown(ClaimData previous, bool live)
+        {
+            if (m_chatting != null)
+                m_chatting.onNewMessage.RemoveListener(CheckChatForMessage);
+
+            CancelInvoke(nameof(CheckExpiry));
+            CancelInvoke(nameof(MoveOldClaim));
+
+            ViewerColors colors = ClaimHelper.ShownColors(previous);
+
+            if (RecolorHelper.CanRecolorPetRock(colors, gameObject))
+            {
+                RecolorHelper.UnColorPetRock(gameObject);
+
+                if (live)
+                    PlayClaimEffect(gameObject);
+            }
+            else if (RecolorHelper.CanRecolorCreature(colors, gameObject.name))
+            {
+                RecolorHelper.UnColorCreature(gameObject);
+
+                if (live)
+                    PlayClaimEffect(gameObject);
+            }
+
+            if (m_character != null)
+                m_character.m_name = m_originalName;
+
+            TwitchCreatureAssignment assignment = m_assignment;
+            m_assignment = null;
+
+            if (assignment != null && m_chatting != null)
+                m_chatting.RemoveCreatureAssignment(assignment);
+        }
+
+        // MIGRATION(1.0.3): 1.0.2 claims.
+        /// <summary>A claim still in the 1.0.2 text: moved to its own keys by the owner (ClaimHelper.MoveOldClaim).</summary>
+        public void StartOldClaimMove()
+        {
+            InvokeRepeating(nameof(MoveOldClaim), 0f, ClaimHelper.OldClaimRetryInterval);
+        }
+
+        // MIGRATION(1.0.3): 1.0.2 claims.
+        private void MoveOldClaim()
+        {
+            try
+            {
+                if (ClaimHelper.MoveOldClaim(m_netView))
+                    CancelInvoke(nameof(MoveOldClaim));
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] TwitchCreatureClaim.MoveOldClaim failed: " + e);
+            }
+        }
+
+        // The numbered name once the managing streamer's game wrote one, otherwise the viewer's. Null for a non-creature
+        // claim (e.g. a Rocky), whose name lives only in the Tameable's saved name (the owner writes that).
+        private void ApplyShownName(ClaimData claim)
+        {
+            if (m_character != null)
+                m_character.m_name = string.IsNullOrEmpty(claim.displayName) ? claim.userName : claim.displayName;
+        }
+
+        private static int DurationOf(ClaimData claim)
+        {
+            return claim.permanent ? 0 : ProfileSettingsHelper.Current.chattingClaimDuration;
+        }
+
+        // This creature's claim in the ZDO; not claimed when the ZDO isn't there.
+        private ClaimData ReadClaim()
+        {
+            return m_netView != null && m_netView.IsValid() ? ClaimData.Read(m_netView.GetZDO()) : new ClaimData();
+        }
+
+        /// <summary>See ClaimHelper.IsRedeemCreature.</summary>
+        public static bool IsRedeemCreature(GameObject creature)
+        {
+            return ClaimHelper.IsRedeemCreature(creature);
+        }
+
+        // Played when a viewer with their own colour claims the creature, and again when that claim is released:
+        // the creature's own spawn effect, or the small one for a Rocky. Every game plays it itself when it recolors, so
+        // it is created local-only (ZNetView.m_forceDisableInit, which makes its ZNetView remove itself in Awake); these
+        // prefabs start their TimedDestruction on Awake, which then removes the local copy. The flag is global: every
+        // ZNetView that wakes while it is set stays local, so it is set only for this one Create call, and always cleared again.
+        public static void PlayClaimEffect(GameObject target)
+        {
+            EffectList effects = RecolorHelper.IsPetRock(target)
+                ? WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectSmall
+                : CreatureHelper.GetValheimCreature(target.name)?.spawnEffects;
+
+            if (effects == null)
+                return;
+
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                effects.Create(target.transform.position, target.transform.rotation);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+        }
+
+        // Duration == 0 means permanent - only self-expire timed claims. Runs on its own schedule
+        // instead of only re-checking when the claimed user happens to chat again, so a claim still
+        // expires even if they never do. Started on every game that shows the claim, but CheckExpiry only
+        // acts on the streamer the claim belongs to.
+        private void StartExpiry()
+        {
+            m_lastMessageTime = DateTime.Now;
+
+            // A new claimant or a change of permanence restarts it - cancel any previous timer first so they don't stack.
+            CancelInvoke(nameof(CheckExpiry));
+
+            if (m_assignment.duration > 0)
+                InvokeRepeating(nameof(CheckExpiry), ProfileSettingsHelper.Current.chattingInterval, ProfileSettingsHelper.Current.chattingInterval);
         }
 
         // Whether this client's streamer is the one this claim is stamped with - the only client that
-        // runs its expiry and writes its numbered name. False on every client that isn't logged in to
-        // Twitch, and on the other streamer's client when two share a world: they just mirror the ZDO.
+        // runs its expiry and numbers it. False on every client that isn't logged in to Twitch, and on
+        // the other streamer's client when two share a world: they just show the ZDO.
         private bool IsManagedByThisClient()
         {
             string channel = m_chatting.ClaimChannel;
 
-            return channel != "" && channel == gameObject.GetComponent<TwitchCreaturePersistentData>()?.ClaimChannel;
+            return channel != "" && channel == ReadClaim().channelId;
         }
 
-        // Whether the streamer on `channel` numbers this claim: it is stamped with that channel, or it
-        // is an unstamped claim ("claim:" rename) the streamer may adopt. Used by TwitchChatting to pick
-        // the claims it counts for the "[n]" suffix and "!unclaim <n>".
+        // Whether the streamer on `channel` numbers this claim: it is this viewer's in the ZDO and stamped with that
+        // channel, or an unstamped claim ("claim:" rename) the streamer may adopt. Used by TwitchChatting to pick the
+        // claims it counts for the "[n]" suffix and "!unclaim <n>".
         public bool IsNumberedBy(string channel)
         {
-            if (m_isSpawn || channel == "")
+            if (m_isSpawn || channel == "" || m_assignment == null)
                 return false;
 
-            TwitchCreaturePersistentData persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>();
+            ClaimData claim = ReadClaim();
 
-            if (persistentData == null)
-                return false;
+            return IsAssignedViewer(claim) && (claim.channelId == "" || claim.channelId == channel);
+        }
 
-            return persistentData.ClaimChannel == "" || persistentData.ClaimChannel == channel;
+        // Whether the claim in the ZDO is this assignment's viewer (ViewerIdentity).
+        private bool IsAssignedViewer(ClaimData claim)
+        {
+            return claim.IsClaimed && m_assignment != null
+                && ViewerIdentity.Same(claim.userId, claim.userName, m_assignment.userId, m_assignment.userName);
         }
 
         // Character.m_name for creatures; the Piece name for a non-creature claim (e.g. a Rocky) so
@@ -275,6 +338,8 @@ namespace WizshBoneTwitchIntegration.Components
             return m_character != null ? m_character.m_name : gameObject.GetComponent<Piece>()?.m_name;
         }
 
+        // Unload, death, or a release (ClaimHelper destroys this component after TearDown). Writes nothing to the ZDO, and
+        // doesn't uncolor: a creature that goes away needs neither, and a release was handled by TearDown already.
         public void OnDestroy()
         {
             try
@@ -282,115 +347,46 @@ namespace WizshBoneTwitchIntegration.Components
                 if (m_chatting != null)
                     m_chatting.onNewMessage.RemoveListener(CheckChatForMessage);
 
-                Destroy(m_npcTalk);
-
                 if (m_creatureInteract != null)
                     Destroy(m_creatureInteract);
 
-                if (m_assignment?.creature != null && RecolorHelper.CanRecolorPetRock(m_assignment.userName, m_assignment.creature))
-                    RecolorHelper.UnColorPetRock(m_assignment.creature);
-                else if (m_assignment?.creature != null && RecolorHelper.CanRecolorCreature(m_assignment.userName, m_assignment.creature.name))
-                    RecolorHelper.UnColorCreature(m_assignment.creature);
-
-                if (m_assignment != null)
-                    m_assignment.creature = null;
-
-                if (m_character != null)
-                    m_character.m_name = m_originalName;
-
-                // Restores the vanilla Tameable rename field alongside Character.m_name above - only
-                // set for claims made via Init(string) (see the capture there for why).
-                if (m_originalTamedName != null && !m_isRemoteRelease)
-                    SetTameableText(m_originalTamedName);
-
-                m_lastMessageTime = DateTime.MinValue;
                 CancelInvoke(nameof(CheckExpiry));
 
-                // A genuine unclaim (chat, WBTIUnclaim, or unclaim:) on a manually-claimed (non-spawn)
-                // creature must also clear the persisted claim data, not just this component - otherwise
-                // TwitchCreaturePersistentData's ZDO string field (and the Creature flag that makes
-                // TwitchBasePersistentData re-add it) survive, and the next reload re-hydrates the claim
-                // right back into existence under the same name. Only for !m_isSpawn - a redeem-spawned
-                // creature that was also claim:-renamed keeps its own real persistent data intact.
-                if (m_isUnclaimDestroy && !m_isSpawn)
-                {
-                    TwitchCreaturePersistentData persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>();
+                TwitchCreatureAssignment assignment = m_assignment;
+                m_assignment = null;
 
-                    if (persistentData != null)
-                    {
-                        // A remote release already had its ZDO cleared by the client that released it.
-                        if (!m_isRemoteRelease)
-                            persistentData.ClearClaimData();
-
-                        Destroy(persistentData);
-                    }
-                }
-
-                if (!m_isUnclaimDestroy)
-                    Unassign();
+                if (assignment != null && m_chatting != null)
+                    m_chatting.RemoveCreatureAssignment(assignment);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchCreatureClaim.OnDestroy failed: " + e);
+                Jotunn.Logger.LogError("[WBTI] TwitchCreatureClaim.OnDestroy failed: " + e);
             }
         }
 
-        private void SetupNpcTalk(CreatureData creatureData = null)
+        // A redeem creature's talk: random lines from its talk message, every talk interval, and on interact.
+        // Shown straight through Chat.SetNpcText (ShowBubbleText), the same for every creature; no NpcTalk is added.
+        private void SetupTalk(CreatureData creatureData)
         {
-            if (gameObject.GetComponent<MonsterAI>() == null)
-            {
-                SetupSimpleTalk(creatureData);
-                return;
-            }
-
-            NpcTalk npcTalk = gameObject.GetComponent<NpcTalk>();
-
-            if (npcTalk == null)
-            {
-                m_npcTalk = gameObject.AddComponent<NpcTalk>();
-                m_npcTalk.m_name = m_assignment.userName;
-                m_npcTalk.m_maxRange = 30f;
-                m_npcTalk.m_offset = 1f;
-                m_npcTalk.m_hideDialogDelay = 10f;
-
-                // A prefab that never had NpcTalk built in (e.g. Deathsquito) never had m_animator
-                // wired up in the editor either - without this, NpcTalkExtension.SayForce's
-                // m_animator.SetTrigger() NREs the first time this creature talks.
-                m_npcTalk.m_animator = gameObject.GetComponentInChildren<Animator>();
-            }
-            else
-                m_npcTalk = npcTalk;
-
             if (creatureData == null || !creatureData.talks || creatureData.talkMessage == null)
                 return;
 
-            if (creatureData.talkInteract)
+            // Interact talk needs a Humanoid (TwitchCreatureInteract), which only MonsterAI creatures have.
+            bool talksOnInteract = creatureData.talkInteract && gameObject.GetComponent<MonsterAI>() != null;
+
+            if (talksOnInteract)
                 m_creatureInteract = gameObject.AddComponent<TwitchCreatureInteract>();
 
-            m_npcTalk.m_aggravated = ParseTalkMessages(creatureData.talkMessage);
+            m_talkMessages = ParseTalkMessages(creatureData.talkMessage);
 
             if (creatureData.talkInterval >= 3f)
                 InvokeRepeating(nameof(SayAMessage), 0f, creatureData.talkInterval);
-            else if (!creatureData.talkInteract)
+            else if (!talksOnInteract)
                 SayAMessage();
         }
 
-        private void SetupSimpleTalk(CreatureData creatureData)
-        {
-            if (creatureData == null || !creatureData.talks || creatureData.talkMessage == null)
-                return;
-
-            m_simpleTalkMessages = ParseTalkMessages(creatureData.talkMessage);
-
-            if (creatureData.talkInterval >= 3f)
-                InvokeRepeating(nameof(SaySimpleMessage), 0f, creatureData.talkInterval);
-            else
-                SaySimpleMessage();
-        }
-
         // Splits a talk message into its ';'-separated parts and replaces {{user}} (the same
-        // placeholder every announcement message uses) with the redeemer's name in each. Shared by
-        // both talk paths so the placeholder works the same for single and multiple messages.
+        // placeholder every announcement message uses) with the redeemer's name in each.
         private List<string> ParseTalkMessages(string talkMessage)
         {
             List<string> messages = new List<string>(talkMessage.Split(';'));
@@ -401,37 +397,28 @@ namespace WizshBoneTwitchIntegration.Components
             return messages;
         }
 
-        public void SaySimpleMessage()
+        // A random talk line, if this creature is among the nearest talkers. Also called by TwitchCreatureInteract.
+        public void SayAMessage()
         {
-            if (m_simpleTalkMessages == null || m_simpleTalkMessages.Count == 0 || Chat.instance == null)
+            if (m_talkMessages == null || m_talkMessages.Count == 0 || Chat.instance == null)
                 return;
 
             if (!m_chatting.CanCreatureTalk(gameObject))
                 return;
 
-            string text = m_simpleTalkMessages[UnityEngine.Random.Range(0, m_simpleTalkMessages.Count)];
+            string text = m_talkMessages[UnityEngine.Random.Range(0, m_talkMessages.Count)];
 
             ShowBubbleText(text);
         }
 
-        // Shared speech-bubble relay for both talk paths set up in SetupNpcTalk: creatures with a
-        // MonsterAI get a real NpcTalk (SayForce), everything else (e.g. AnimalAI-driven creatures
-        // like Deer, which never get an NpcTalk) falls back to the same direct Chat.instance.SetNpcText()
-        // call NpcTalk.Say() makes internally - only needs a GameObject to anchor to, no
-        // Character/MonsterAI/Animator involved (trigger left empty so NpcTalk's own
-        // m_animator.SetTrigger(trigger) call is skipped there).
+        // The speech bubble, written straight to Chat (what NpcTalk.Say does internally): only needs a GameObject to
+        // anchor to, so it works the same for creatures with or without a MonsterAI, and for a Rocky.
         private void ShowBubbleText(string text)
         {
-            if (m_npcTalk != null)
-            {
-                m_npcTalk.SayForce(text, "Aggravated");
-                return;
-            }
-
             if (Chat.instance == null)
                 return;
 
-            Chat.instance.SetNpcText(gameObject, Vector3.up * GetBubbleHeight(),ProfileSettingsHelper.Current.chattingCullingRange, 10f, "", text, large: false);
+            Chat.instance.SetNpcText(gameObject, Vector3.up * GetBubbleHeight(), ProfileSettingsHelper.Current.chattingCullingRange, 10f, "", text, large: false);
         }
 
         // Creatures keep the fixed 2m anchor. A non-creature claim (e.g. a Rocky) can be far smaller, so
@@ -462,18 +449,20 @@ namespace WizshBoneTwitchIntegration.Components
 
         private void CheckChatForMessage(TwitchChatMessage message)
         {
-            if (m_assignment.userName.ToLower() != message.userName)
+            if (message == null || m_assignment == null)
+                return;
+
+            if (!m_assignment.Matches(message))
                 return;
 
             // Chatting again keeps a timed claim alive - CheckExpiry is what actually decides
             // whether too much time has passed since this was last refreshed.
             m_lastMessageTime = DateTime.Now;
 
-            if (message == null)
-                return;
+            RequestViewerUpdate(message);
 
-            // "!unclaim" itself is intercepted centrally in TwitchChat.cs (calls
-            // TwitchChatting.UnclaimForUser directly) before ever reaching this per-creature
+            // "!unclaim" itself is intercepted centrally in ChatCommandHelper (calls
+            // TwitchChatting.UnclaimForChatter directly) before ever reaching this per-creature
             // broadcast - resolving it here independently per claim caused a releasing claim to
             // shift another still-pending claim's live index into matching within the same broadcast.
 
@@ -481,7 +470,7 @@ namespace WizshBoneTwitchIntegration.Components
             {
                 if (m_character == null)
                 {
-                    Jotunn.Logger.LogError("Cannot finish command !heal, humanoid is null");
+                    Jotunn.Logger.LogError("[WBTI] Cannot finish command !heal, humanoid is null");
                     return;
                 }
 
@@ -492,14 +481,14 @@ namespace WizshBoneTwitchIntegration.Components
 
                 if (monsterAI == null)
                 {
-                    Jotunn.Logger.LogError("Could not find monster AI to start healing");
+                    Jotunn.Logger.LogError("[WBTI] Could not find monster AI to start healing");
                     return;
                 }
 
                 BroadcastBubble("Alright... healing!");
 
                 if (m_chatting.CanCreatureTalk(gameObject))
-                    m_npcTalk.SayForce("Alright... healing!", "Aggravated");
+                    ShowBubbleText("Alright... healing!");
 
                 // EquipBestWeapon is Humanoid-only - this easter egg is gated to shaman-type
                 // creatures above (always Humanoid+MonsterAI), so the cast always succeeds in
@@ -516,6 +505,37 @@ namespace WizshBoneTwitchIntegration.Components
 
             if (m_chatting.CanCreatureTalk(gameObject))
                 ShowBubbleText(message.message);
+        }
+
+        // A manual claim this streamer numbers, whose viewer chats under another display name than the claim has, or that
+        // has no ID yet (MIGRATION(1.0.3): a claim saved before claims had IDs, matched by name until now): asks the owner
+        // to save the viewer's ID and current display name, with the numbered name for it. Only the streamer that numbers
+        // the claim sends it (the numbered name is theirs), once per new name.
+        private void RequestViewerUpdate(TwitchChatMessage message)
+        {
+            if (m_isSpawn || string.IsNullOrEmpty(message.userId) || m_netView == null || !m_netView.IsValid())
+                return;
+
+            string channel = m_chatting.ClaimChannel;
+
+            if (!IsNumberedBy(channel))
+                return;
+
+            string displayName = message.displayName != "" ? message.displayName : message.userName;
+            ClaimData claim = ReadClaim();
+
+            if (claim.userId == message.userId && claim.userName == displayName)
+                return;
+
+            string requested = message.userId + "|" + displayName;
+
+            if (m_viewerRequested == requested)
+                return;
+
+            m_viewerRequested = requested;
+
+            ClaimRequestHelper.RequestViewer(m_netView.GetZDO(), claim.userId, claim.userName, message.userId, displayName, channel,
+                m_chatting.NumberedNameFor(m_assignment, displayName));
         }
 
         // Chat-driven bubbles only exist on the client that receives viewer chat - tell the others so
@@ -537,17 +557,20 @@ namespace WizshBoneTwitchIntegration.Components
             ShowBubbleText(text);
         }
 
-        // Called by TwitchChatting.UnclaimForUser once it has already decided this claim should be
+        // Called by TwitchChatting.UnclaimFor once it has already decided this claim should be
         // released - no matching happens here, the decision was made centrally against a stable
-        // snapshot (see UnclaimForUser for why that matters).
-        public void Release()
+        // snapshot (see UnclaimFor for why that matters). Only asks: the claim goes once the ZDO shows the release.
+        public void RequestRelease()
         {
-            m_isUnclaimDestroy = true;
-            Unassign();
+            // A creature from a redeem stays its redeemer's claim until it dies or is removed.
+            if (m_isSpawn || m_assignment == null)
+                return;
+
+            ClaimHelper.RequestRelease(gameObject, m_assignment.userId, m_assignment.userName);
         }
 
         // Name-matching half of "!unclaim <name>" targeting - the index half lives entirely in
-        // TwitchChatting.UnclaimForUser now (it needs every sibling's position at once, not just
+        // TwitchChatting.UnclaimFor now (it needs every sibling's position at once, not just
         // this one claim's own state). Matches the localized species name rather than the raw
         // prefab id (avoids "FallenValkyrie"-style confusion); spawned creatures also accept their
         // current display name, since a redeem can rename them to something like "Fluffy" that
@@ -568,117 +591,60 @@ namespace WizshBoneTwitchIntegration.Components
             return false;
         }
 
-        public void SayAMessage()
-        {
-            // Deliberately bypass NpcTalk.OnBecameAggravated here: it only queues the message,
-            // and vanilla's actual display is gated by a *static* cooldown shared by every NpcTalk
-            // in the scene. That decouples display timing from the CanCreatureTalk distance check
-            // done above, letting a farther queued creature win the shared cooldown race over a
-            // nearer one. SayForce writes the bubble immediately, keeping display in sync with the check.
-            if (!m_chatting.CanCreatureTalk(gameObject) || m_npcTalk.m_aggravated == null || m_npcTalk.m_aggravated.Count == 0)
-                return;
-
-            string text = m_npcTalk.m_aggravated[UnityEngine.Random.Range(0, m_npcTalk.m_aggravated.Count)];
-            m_npcTalk.SayForce(text, "Aggravated");
-        }
-
-        // Called when the ZDO says this claim was released by another client (chat unclaim, expiry,
-        // unclaim:) - see TwitchCreaturePersistentData.OnZdoChanged. Tears down only this client's copy.
-        public void ApplyRemoteRelease()
-        {
-            m_isRemoteRelease = true;
-            m_isUnclaimDestroy = true;
-            Unassign();
-        }
-
+        // The claimant's chat only ever reaches the client of the streamer whose channel they chat in,
+        // so only that client can tell they went quiet. Everywhere else - including the other
+        // streamer's client when two share a world - the claim just waits for the ZDO to be cleared.
+        // Sends one release request; the claim goes once the ZDO shows it (ClaimHelper.Apply). Never sent again:
+        // the server's queue doesn't lose it, and the owner turns it down if the creature has changed hands since.
         public void CheckExpiry()
         {
-            // The claimant's chat only ever reaches the client of the streamer whose channel they chat in,
-            // so only that client can tell they went quiet. Everywhere else - including the other
-            // streamer's client when two share a world - the claim just waits for the ZDO to be cleared.
+            if (m_assignment == null)
+                return;
+
             if (!IsManagedByThisClient())
             {
                 m_lastMessageTime = DateTime.Now;
                 return;
             }
 
-            if (DateTime.Now.Subtract(m_lastMessageTime).TotalSeconds <= m_assignment.duration)
+            if (m_expiryRequested || DateTime.Now.Subtract(m_lastMessageTime).TotalSeconds <= m_assignment.duration)
                 return;
 
-            m_isUnclaimDestroy = true;
-            Unassign();
+            m_expiryRequested = true;
+            ClaimHelper.RequestRelease(gameObject, m_assignment.userId, m_assignment.userName);
         }
 
-        // Renders (or clears) this claim's owner+index disambiguation suffix, e.g. "Alice [2]" -
-        // called by TwitchChatting.RefreshIndexDisplayForOwner whenever the owner's number of
-        // simultaneously-loaded manual claims changes. Never called for redeem spawns (m_isSpawn),
-        // those are excluded from indexing entirely. Writes both Character.m_name (what a non-tame
-        // creature's hover text reads) and, if present, the Tameable's ZDO-backed name via SetText -
-        // Tameable.GetHoverName() prefers that ZDO field over Character.m_name whenever it's set, so
-        // a claim:-renamed tame needs both written or the bracket silently wouldn't show.
+        // Asks for this claim's owner+index disambiguation suffix, e.g. "Alice [2]" - called by
+        // TwitchChatting.RefreshIndexDisplayForOwner whenever the owner's number of simultaneously-loaded
+        // manual claims changes. Never for redeem spawns (m_isSpawn). The owner writes the shown name and the
+        // Tameable's saved name (Tameable.GetHoverName() prefers it over Character.m_name); every game, this one
+        // too, shows it once the ZDO has it (ClaimHelper.Apply).
         public void SetDisplayIndex(int? index)
         {
             // Only the streamer this claim belongs to numbers it: the suffix depends on which of the
             // owner's claims that client has loaded, so any other client computing it would overwrite the
-            // shared name with a different one. Others read it from the ZDO (ApplyStoredDisplayName).
+            // shared name with a different one.
             string channel = m_chatting.ClaimChannel;
-            TwitchCreaturePersistentData persistentData = gameObject.GetComponent<TwitchCreaturePersistentData>();
 
-            if (m_isSpawn || channel == "" || persistentData == null)
+            if (m_isSpawn || channel == "" || m_assignment == null || m_netView == null || !m_netView.IsValid())
                 return;
 
-            if (persistentData.ClaimChannel == "")
-            {
-                // An unstamped claim ("claim:" rename) - adopt it so it gets numbered. Needs the ZDO owned
-                // for the write; if another streamer adopts it at the same moment the last write wins and
-                // this client turns into a mirror (TwitchCreaturePersistentData.OnZdoChanged).
-                if (m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
-                    m_netView.ClaimOwnership();
+            ClaimData claim = ReadClaim();
 
-                persistentData.SetClaimChannel(channel);
-            }
-            else if (persistentData.ClaimChannel != channel)
+            // Not this viewer's any more in the ZDO (Apply follows within a second): nothing to number.
+            if (!IsAssignedViewer(claim))
                 return;
 
-            string displayName = index.HasValue ? $"{m_assignment.userName} [{index}]" : m_assignment.userName;
-
-            if (m_character != null)
-                m_character.m_name = displayName;
-
-            // Claims ownership first, which the ZDO write below needs too.
-            SetTameableText(displayName);
-            persistentData.SetClaimDisplayName(displayName);
-        }
-
-        // Ensures ownership before writing to Tameable's ZDO-backed name, mirroring the same
-        // ClaimOwnership() guard Init(string) already uses before its own claim takes effect -
-        // Tameable.SetText() ultimately routes through RPC_SetName, which only writes the ZDO on
-        // the peer that owns it. Skipping this can silently no-op, leaving a stale name (e.g. a
-        // previous claimant's) stuck in the ZDO forever - which a later re-claim would then wrongly
-        // capture as the creature's "original" name, since that's only ever captured once.
-        private void SetTameableText(string text)
-        {
-            if (m_netView != null && m_netView.IsValid() && !m_netView.IsOwner())
-                m_netView.ClaimOwnership();
-
-            gameObject.GetComponent<Tameable>()?.SetText(text);
-        }
-
-        private void Unassign()
-        {
-            if (m_assignment == null || m_assignment.userName == null)
-            {
-                Jotunn.Logger.LogError("Can not remove creature assignment, either the assignment or userName is null");
+            // Claimed by another streamer: that client numbers it. An unstamped claim ("claim:" rename) is adopted
+            // by the request below. If two streamers adopt at the same moment the first to reach the server wins.
+            if (claim.channelId != "" && claim.channelId != channel)
                 return;
-            }
 
-            if (m_chatting == null)
-            {
-                Jotunn.Logger.LogError("Can not remove creature assignment, m_chatting is null");
-                return;
-            }
+            string displayName = TwitchChatting.NumberedName(m_assignment.userName, index);
 
-            m_chatting.RemoveCreatureAssignment(m_assignment);
+            // Always sent, also when the ZDO shows this name already: a request for another number can still be on its
+            // way, and would otherwise win. An unchanged name changes nothing in the ZDO (decided 2026-12-12).
+            ClaimRequestHelper.RequestDisplay(m_netView.GetZDO(), m_assignment.userId, m_assignment.userName, channel, displayName);
         }
     }
 }

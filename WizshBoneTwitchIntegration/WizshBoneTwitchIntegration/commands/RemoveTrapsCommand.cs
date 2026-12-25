@@ -16,35 +16,26 @@ namespace WizshBoneTwitchIntegration.Commands
         {
             try
             {
-                float scanRadius = 30f;
+                float scanRadius = 100f;
 
                 if (args.Length > 0)
                 {
-                    scanRadius = float.Parse(args[0]);
+                    if (!NumberHelper.TryParseFloat(args[0], out scanRadius))
+                        throw new Exception("Invalid radius: " + args[0]);
                 }
 
                 if (Player.m_localPlayer == null)
                     throw new Exception("Player is null");
 
-                // TwitchPersistentDestruction is only attached when the redeem's duration > 0
-                // (0 = indefinite/never auto-cleanup), so it can't be used to identify these -
-                // use the always-set TwitchBasePersistentData.IsRedeemSpawn tag instead, narrowed
-                // down by Trap to make sure it's a trap and not some other redeem-spawned object.
-                Collider[] objects = Physics.OverlapSphere(Player.m_localPlayer.transform.position, scanRadius, LayerMask.GetMask("piece"));
-
-                foreach (Collider obj in objects)
+                foreach (GameObject trap in RedeemSpawnHelper.Find(Player.m_localPlayer.transform.position, scanRadius,
+                    (zdo, go) => TwitchBasePersistentData.HasRedeemSpawnMark(zdo) && go.GetComponent<Trap>() != null))
                 {
-                    GameObject gameObject = obj.transform.root.gameObject;
-
-                    if (gameObject.GetComponent<Trap>() != null && gameObject.GetComponent<TwitchBasePersistentData>()?.IsRedeemSpawn == true)
-                    {
-                        ZNetViewHelper.Destroy(gameObject);
-                    }
+                    ZNetViewHelper.Destroy(trap);
                 }
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError(e);
+                Jotunn.Logger.LogError($"[WBTI] {Name}: {e}");
             }
         }
     }

@@ -25,11 +25,12 @@ namespace WizshBoneTwitchIntegration.Commands
                 return;
             }
 
-            string userName = args[0].ToLower();
+            // By the name the claims show (any capitals): the console has no Twitch ID.
+            string userName = args[0];
             string target = args.Length > 1 ? string.Join(" ", args.Skip(1)) : "";
 
             TwitchChatting chatting = Game.instance.gameObject.GetComponent<TwitchChatting>();
-            chatting.UnclaimForUser(userName, target);
+            chatting.UnclaimForName(userName, target);
         }
     }
 }

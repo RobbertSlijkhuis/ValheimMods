@@ -13,14 +13,14 @@ using WizshBoneTwitchIntegration.Configs;
 using WizshBoneTwitchIntegration.Gui;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
-using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration
 {
     [BepInPlugin(PluginGUID, PluginName, PluginVersion)]
     [BepInDependency(Jotunn.Main.ModGuid)]
     [BepInDependency("com.ValheimModding.YamlDotNetDetector")]
-    [NetworkCompatibility(CompatibilityLevel.NotEnforced, VersionStrictness.Minor)]
+    // Everyone needs the same version: objects carry their settings in their ZDO, and other versions read them differently.
+    [NetworkCompatibility(CompatibilityLevel.EveryoneMustHaveMod, VersionStrictness.Patch)]
     internal class WizshBoneTwitchIntegration : BaseUnityPlugin
     {
         public const string PluginGUID = "DeathWizsh.WizshBoneTwitchIntegration";
@@ -36,8 +36,6 @@ namespace WizshBoneTwitchIntegration
         public CustomSprites sprites = new CustomSprites();
         public CustomEffectLists effectLists = new CustomEffectLists();
         private ButtonConfig wizshBoneWindowButton;
-        private ButtonConfig quickTestRedeemButton;
-        public static bool useRedeemCommand = false;
         public static readonly string HumanoidGroupNoDamageStructure = "WBTI_HumanoidGroupNoDamageStructure";
         public static readonly string HumanoidGroupSpawnEnemy = "WBTI_HumanoidGroupSpawnEnemy";
         public static readonly string HumanoidGroupSpawnFriendly = "WBTI_HumanoidGroupSpawnFriendly";
@@ -60,6 +58,7 @@ namespace WizshBoneTwitchIntegration
             InitAssetBundle();
             PluginConfig.Init();
             ProfileSyncHelper.Init();
+            GuiScaleHelper.Init();
             InitStatusEffects();
             InitInputs();
             InitCommands();
@@ -73,13 +72,14 @@ namespace WizshBoneTwitchIntegration
             // populated yet at OnVanillaPrefabsAvailable - OnPrefabsRegistered is the hook
             // AddPersistentComponents above already relies on for the same reason.
             PrefabManager.OnPrefabsRegistered += RedeemPrefabCatalog.BuildPrefabCatalogs;
+            // Same reason: which creatures and items the progression conditions are checked against.
+            PrefabManager.OnPrefabsRegistered += ProgressionHelper.ResolveSources;
             ItemManager.OnItemsRegistered += LogStatusEffects;
         }
 
         public void Update()
         {
             HandleNewUIWindowInput();
-            HandleQuickTestRedeemInput();
         }
 
         private void HandleNewUIWindowInput()
@@ -150,31 +150,6 @@ namespace WizshBoneTwitchIntegration
             }
 
             return Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
-        }
-
-        private void HandleQuickTestRedeemInput()
-        {
-            try
-            {
-                if (ZInput.instance == null || quickTestRedeemButton == null || !Player.m_localPlayer)
-                    return;
-
-                if (!ZInput.GetButtonDown(quickTestRedeemButton.Name))
-                    return;
-
-                TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-                if (string.IsNullOrEmpty(customRewards.m_quickTestRedeem))
-                {
-                    Jotunn.Logger.LogWarning("[WBTI] No quick test redeem set. Use WBTISetQuickRedeem <title> first.");
-                    return;
-                }
-
-                UseRedeemCommand.FireRedeem(customRewards.m_quickTestRedeem);
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("Could not fire quick test redeem: " + e);
-            }
         }
 
         private void LogStatusEffects()
@@ -376,6 +351,8 @@ namespace WizshBoneTwitchIntegration
             ExtraConfigHelper.InitExtraConfigs();
             ExtraConfigHelper.ReadRedeemsConfig();
             ProfileSettingsHelper.Reload();
+            DeathSoundHelper.EnsureFolderExists();
+            DeathSoundHelper.Reload();
         }
 
         private void InitStatusEffects()
@@ -419,14 +396,6 @@ namespace WizshBoneTwitchIntegration
                 };
 
                 InputManager.Instance.AddButton(PluginGUID, wizshBoneWindowButton);
-
-                quickTestRedeemButton = new ButtonConfig
-                {
-                    Name = "WBTI Quick Test Redeem",
-                    ShortcutConfig = PluginConfig.configQuickTestRedeemKey,
-                };
-
-                InputManager.Instance.AddButton(PluginGUID, quickTestRedeemButton);
             }
             catch (Exception e)
             {
@@ -441,6 +410,7 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new RemoveMistCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveTrapsCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveWeatherCommand());
+            CommandManager.Instance.AddConsoleCommand(new RemoveTimeStopCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveTerrainEditCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveDoorsCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveWindmillsCommand());
@@ -456,20 +426,21 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new UserUnbanCommand());
 
             CommandManager.Instance.AddConsoleCommand(new ClearBossKeysCommand());
+            CommandManager.Instance.AddConsoleCommand(new ClearPlayerProgressCommand());
             CommandManager.Instance.AddConsoleCommand(new OpenConfigFolderCommand());
             CommandManager.Instance.AddConsoleCommand(new ReloadRedeemsCommand());
             CommandManager.Instance.AddConsoleCommand(new ReloadViewersCommand());
-            CommandManager.Instance.AddConsoleCommand(new SetAliasCommand());
-            CommandManager.Instance.AddConsoleCommand(new SetQuickRedeemCommand());
             CommandManager.Instance.AddConsoleCommand(new TestCommand());
             CommandManager.Instance.AddConsoleCommand(new TestWeatherCommand());
             CommandManager.Instance.AddConsoleCommand(new UseRedeemCommand());
             CommandManager.Instance.AddConsoleCommand(new ScanCommand());
-            CommandManager.Instance.AddConsoleCommand(new ClaimCommand());
             CommandManager.Instance.AddConsoleCommand(new UnclaimCommand());
             CommandManager.Instance.AddConsoleCommand(new TestProfilesCommand());
             CommandManager.Instance.AddConsoleCommand(new TestRedeemsCommand());
             CommandManager.Instance.AddConsoleCommand(new TestSettingsCommand());
+            CommandManager.Instance.AddConsoleCommand(new TestHistoryCommand());
+            CommandManager.Instance.AddConsoleCommand(new TestClaimsCommand());
+            CommandManager.Instance.AddConsoleCommand(new TestViewerColorsCommand());
         }
 
         // A prefab missing from the bundle (e.g. the bundle wasn't rebuilt alongside the plugin) would
@@ -522,7 +493,6 @@ namespace WizshBoneTwitchIntegration
             materials.RecolorAbomination = assetBundle.LoadAsset<Material>("Abomination_recolor_WBTI");
             materials.RecolorBat = assetBundle.LoadAsset<Material>("Bat_recolor_WBTI");
             materials.RecolorBjorn = assetBundle.LoadAsset<Material>("Bjorn_recolor_WBTI");
-            materials.RecolorBjornZebra = assetBundle.LoadAsset<Material>("Bjorn_recolor_zebra_WBTI");
             materials.RecolorBlob = assetBundle.LoadAsset<Material>("Blob_recolor_WBTI");
             materials.RecolorBlobSlime = assetBundle.LoadAsset<Material>("BlobSlime_recolor_WBTI");
             materials.RecolorBoar = assetBundle.LoadAsset<Material>("Boar_recolor_WBTI");
@@ -572,7 +542,6 @@ namespace WizshBoneTwitchIntegration
             materials.RecolorVile = assetBundle.LoadAsset<Material>("Vile_recolor_WBTI");
             materials.RecolorWolf = assetBundle.LoadAsset<Material>("Wolf_recolor_WBTI");
             materials.RecolorWraith = assetBundle.LoadAsset<Material>("Wraith_recolor_WBTI");
-            materials.RecolorWraithZebra = assetBundle.LoadAsset<Material>("Wraith_recolor_zebra_WBTI");
             materials.RecolorWrithan = assetBundle.LoadAsset<Material>("Writhan_recolor_WBTI");
             materials.RecolorYagluth = assetBundle.LoadAsset<Material>("Yagluth_recolor_WBTI");
             materials.RecolorYagluthHair = assetBundle.LoadAsset<Material>("Yagluth_hair_recolor_WBTI");

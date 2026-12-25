@@ -142,15 +142,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                 if (persistentData == null)
                     return;
 
-                ValheimCreature creature = CreatureHelper.GetValheimCreature(attacker.gameObject.name);
-
-                if (creature == null)
-                    return;
-
-                float playerTier = ProgressionHelper.GetPlayerTier();
-                float damageScale = persistentData.m_damageScale != 0 ? persistentData.m_damageScale : ProfileSettingsHelper.Current.creaturesDamageScale;
-                float scale = CreatureHelper.CalculateScale(playerTier, creature.tier, damageScale);
-                CreatureHelper.ScaleHitDamage(ref hit, scale);
+                CreatureHelper.ScaleHitDamage(ref hit, persistentData.DamageMultiplier);
             }
             catch (Exception e)
             {

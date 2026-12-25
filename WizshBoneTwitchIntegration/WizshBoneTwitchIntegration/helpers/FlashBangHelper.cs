@@ -1,7 +1,7 @@
 ﻿using Jotunn.Managers;
 using System.Collections;
 using System.Collections.Generic;
-using TwitchSDK.Interop;
+using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using UnityEngine.UI;
 using WizshBoneTwitchIntegration.Models;
@@ -71,9 +71,15 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (rpc == null || ReferenceEquals(rpc, s_registeredRpc))
                 return;
 
-            rpc.Register<Vector3>(FlashRpcName, RPC_Flashbang);
-            s_registeredRpc = rpc;
-            Jotunn.Logger.LogWarning("[WBTI] Flashbang RPC registered.");
+            try
+            {
+                rpc.Register<Vector3>(FlashRpcName, RPC_Flashbang);
+                s_registeredRpc = rpc;
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Could not register the Flashbang RPC: " + e);
+            }
         }
 
         // Runs on every client (including the sender) - decides locally whether this player is hit
@@ -106,7 +112,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 // (Teleporting is already skipped unconditionally by AttachFlashBang.)
                 ProfileSettingsData settings = ProfileSettingsHelper.Current;
 
-                if (settings.rejectWhenPaused && (Game.IsPaused() || Menu.IsVisible()))
+                if (settings.rejectWhenPaused && MenuStateHelper.IsInMenu())
                 {
                     Jotunn.Logger.LogWarning("[WBTI] Flashbang RPC received but the game is paused or a menu is open, ignoring.");
                     return;
