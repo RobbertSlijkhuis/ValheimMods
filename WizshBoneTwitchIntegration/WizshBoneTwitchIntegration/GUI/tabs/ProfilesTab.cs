@@ -69,19 +69,17 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         // Name is 305 (room for MaxProfileNameLength = 21 characters) so the Actions column fits Backups too.
         private const float ColNameW    = 305f;
         private const float ColRedeemsW = 150f;
-        private const float ColActionsW = 465f;
+        // Even, so ColActionsX lands on a whole pixel (legacy uGUI Text doesn't pixel-snap, see GuiHelper.CreateCard).
+        private const float ColActionsW = 464f;
 
         // Name is the only column flush with the list's true left edge - inset just its text,
         // not the column boundary itself, so ColRedeemsX/ColActionsX (both derived from ColNameW)
-        // don't shift.
-        private const float ColNameTextW = ColNameW - ListRow.LeftPadding;
-        private const float ColNameX    = LeftEdgeX + ListRow.LeftPadding + ColNameTextW / 2f; // -301.5
+        // don't shift. One less than the rest of the column so the width is even and ColNameX a
+        // whole pixel, same reason as ColActionsW.
+        private const float ColNameTextW = ColNameW - ListRow.LeftPadding - 1f;               // 292
+        private const float ColNameX    = LeftEdgeX + ListRow.LeftPadding + ColNameTextW / 2f; // -302
         private const float ColRedeemsX = LeftEdgeX + ColNameW + ColRedeemsW / 2f;           //  -80
-        private const float ColActionsX = RightEdgeX - ColActionsW / 2f;                     // 211.5
-
-        // Built-in profiles use the same blue-ish as the Redeems tab's Type column (the active
-        // profile still shows orange).
-        private static readonly Color BuiltInNameColor = new Color(0.56f, 0.7f, 0.79f, 1f);
+        private const float ColActionsX = RightEdgeX - ColActionsW / 2f;                     // 212
 
         // Row action buttons chain left-to-right within the Actions column: Copy, Export, Sync,
         // Backups, Rename, then Reload/Delete share the rightmost slot, sized against this tab's own
@@ -313,9 +311,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             var (row, rowBackground) = ListRow.Create(m_profileListContainer, "ProfileRow", yOffset);
             var revealOnHover = new List<GameObject>();
 
-            // Name and redeem count share one colour: orange when active, blue when built-in, else beige.
+            // Name and redeem count share one colour: orange when active, blue when built-in (the same blue-ish
+            // as the Redeems tab's Type column), else beige.
             Color rowTextColor = isActive ? GUIManager.Instance.ValheimOrange
-                : isProtected ? BuiltInNameColor
+                : isProtected ? GuiHelper.BlueGreyColor
                 : GUIManager.Instance.ValheimBeige;
 
             Text nameText = GUIManager.Instance.CreateText(

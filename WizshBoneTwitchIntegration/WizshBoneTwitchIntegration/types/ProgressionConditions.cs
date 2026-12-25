@@ -59,11 +59,8 @@ namespace WizshBoneTwitchIntegration.Types
             new ProgressionCondition(GlobalKeyType.DefeatedQueen, "Defeated the Queen", ProgressionConditionKind.Kill, 7.5f),
             new ProgressionCondition("FlametalNew", "Found Flametal", ProgressionConditionKind.Material),
             new ProgressionCondition(GlobalKeyType.DefeatedFader, "Defeated Fader", ProgressionConditionKind.Kill, 8.5f),
-            new ProgressionCondition("Gold", "Found Gold", ProgressionConditionKind.Material),
+            new ProgressionCondition("Gold", "Found Blood gold", ProgressionConditionKind.Material),
             new ProgressionCondition(GlobalKeyType.DefeatedFrozenKing, "Defeated the Frozen King", ProgressionConditionKind.Kill, 9.5f),
-            new ProgressionCondition(GlobalKeyType.KilledBat, "Killed a Bat", ProgressionConditionKind.Kill),
-            new ProgressionCondition(GlobalKeyType.KilledTroll, "Killed a Troll", ProgressionConditionKind.Kill),
-            new ProgressionCondition(GlobalKeyType.killedSurtling, "Killed a Surtling", ProgressionConditionKind.Kill),
         };
 
         // Case is ignored, like vanilla's own global keys (ZoneSystem.m_globalKeysValues).

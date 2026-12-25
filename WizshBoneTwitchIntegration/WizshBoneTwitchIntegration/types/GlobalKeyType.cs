@@ -12,9 +12,6 @@
         public static string DefeatedQueen => "defeated_queen";
         public static string DefeatedFader => "defeated_fader";
         public static string DefeatedFrozenKing => "defeated_frozenking";
-        public static string KilledBat => "killedBat";
-        public static string KilledTroll => "killedtroll";
-        public static string killedSurtling => "killed_surtling";
 
         // The conditions redeems and creatures can be tied to, these keys among them, are in ProgressionConditions.
     }

@@ -102,6 +102,11 @@ namespace WizshBoneTwitchIntegration.Gui
         public static readonly Color DividerColorStrong = new Color(1f, 1f, 1f, 0.13f);         // ~#ffffff20, title underline
         public static readonly Color DividerColorSubtle = new Color(1f, 1f, 1f, 0.09f);         // ~#ffffff18, top-bar bottom
 
+        /// <summary>Shared accent colours, for text and bars alike.</summary>
+        public static readonly Color BlueGreyColor = new Color(0.56f, 0.7f, 0.79f, 1f);
+        public static readonly Color BrightGreenColor = new Color(0.2f, 0.8f, 0.2f, 1f);       // #33CC33
+        public static readonly Color BrightRedColor = new Color(0.8f, 0.2f, 0.2f, 1f);         // #CC3333
+
         /// <summary>
         /// Creates a left-aligned orange section title label.
         /// </summary>
@@ -468,9 +473,9 @@ namespace WizshBoneTwitchIntegration.Gui
         /// status/Auto resolve/Enable on login/Chatting feature, Help's Show safezone bounds) -
         /// toggle and status always at the same Y so this shape can't silently drift between tabs
         /// the way it already did once (Help's Panel image type card was 4px off both this and its
-        /// own sibling card before that got fixed). Returns the toggle and status Text so a caller
-        /// that needs to mutate the status word later (Help's live safezone-debug toggle) can hold
-        /// onto them.
+        /// own sibling card before that got fixed). The status word follows the toggle by itself, also
+        /// when a caller sets <c>isOn</c> later (Help's re-sync of its safezone-debug toggle). Returns
+        /// the toggle and status Text for callers that need to hold onto them.
         /// </summary>
         public static (Toggle Toggle, Text Status) CreateToggleStatusRow(GameObject card, float cardWidth, bool currentValue, Action<bool> onChanged, Color enabledColor)
         {
@@ -492,6 +497,13 @@ namespace WizshBoneTwitchIntegration.Gui
 
             Text status = CreateCardText(card, currentValue ? "Enabled" : "Disabled", statusY, 16,
                 currentValue ? enabledColor : GUIManager.Instance.ValheimBeige, statusWidth, height: 24f, x: statusCenterX);
+
+            // The status word follows the toggle, so a card whose handler doesn't rebuild its tab stays right too.
+            toggle.onValueChanged.AddListener(value =>
+            {
+                status.text = value ? "Enabled" : "Disabled";
+                status.color = value ? enabledColor : GUIManager.Instance.ValheimBeige;
+            });
 
             return (toggle, status);
         }

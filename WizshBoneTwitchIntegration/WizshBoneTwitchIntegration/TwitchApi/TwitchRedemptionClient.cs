@@ -33,7 +33,8 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         /// <summary>
         /// The redemptions of the reward that are still unfulfilled, newest first. With <paramref name="sinceUtc"/> the
         /// reading stops once it has reached redemptions made before that time (whole pages are returned, so some older
-        /// ones come along); without it, every waiting redemption is read. null when Twitch could not be asked, its
+        /// ones come along); without it, every waiting redemption is read. A reward that no longer exists (Twitch answers
+        /// 404) has none waiting: an empty list. null when Twitch could not be asked, its
         /// answer could not be read, or there are so many waiting that the page limit was hit first, so the list would
         /// be incomplete.
         /// </summary>
@@ -51,6 +52,12 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                         + (cursor == null ? "" : $"&after={Uri.EscapeDataString(cursor)}");
 
                     TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Get, RedemptionsPath, query);
+
+                    // The reward is gone (e.g. redeems were switched off while this read was out): nothing waits on it
+                    // any more, since Twitch marks a deleted reward's waiting redemptions FULFILLED. That includes the ones
+                    // earlier pages returned, so they are dropped too.
+                    if (response.Status == 404)
+                        return new List<CustomRewardEvent>();
 
                     if (!response.IsSuccess)
                     {

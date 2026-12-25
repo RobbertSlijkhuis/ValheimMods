@@ -61,10 +61,10 @@ namespace WizshBoneTwitchIntegration.Gui
         public Action OnBack;
 
         private static readonly Color CompletedColor = new Color(0.95f, 0.65f, 0.2f, 1f);
-        private static readonly Color RefundedColor = new Color(0.2f, 0.8f, 0.2f, 1f);
+        private static readonly Color RefundedColor = GuiHelper.BrightGreenColor;
         private static readonly Color UnknownColor = Color.red;
         private static readonly Color CompleteBtnColor = new Color(0.95f, 0.65f, 0.2f, 1f);
-        private static readonly Color RefundBtnColor = new Color(0.2f, 0.8f, 0.2f, 1f);
+        private static readonly Color RefundBtnColor = GuiHelper.BrightGreenColor;
 
         // ── layout constants (same derived-from-shell-size pattern as RedeemsTab.cs) ───────────
         private const float ContentWidth  = WizshBoneShellGUI.PanelWidth - ShellSidebar.Width;   // 980

@@ -72,6 +72,17 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         // starts over from the rewards as they are on Twitch by then.
         private CancellationTokenSource m_passCancel;
 
+        // True from switching redeems on until a sync pass has put them on Twitch. A pass that fails in that time switches
+        // them off again (FailUnconfirmedEnable); once one has succeeded, a later failed pass leaves them on.
+        private bool m_enableUnconfirmed;
+
+        // How a sync pass ended. NotDone: it didn't get to Twitch (cancelled, skipped, redeems switched off meanwhile),
+        // so the pass after it decides. A pass where Twitch only rejected some of the rewards is Done.
+        private enum PassOutcome { Done, Failed, NotDone }
+
+        // Past this many, the rest of a pass's rejected and skipped redeems only go to Messages (ShowRewardProblems).
+        private const int MaxProblemToasts = 5;
+
         private class ClearRequest
         {
             public string ChannelId;
@@ -199,6 +210,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     return;
                 }
             }
+
+            // Switched on from off: shown as on at once, but switched off again if the push fails. Already on stays on.
+            if (value && !m_enabled)
+                m_enableUnconfirmed = true;
 
             m_enabled = value;
 
@@ -993,9 +1008,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         /// </summary>
         private static bool IsPushedToTwitch(RedeemData redeem, string assumeCondition = null)
         {
-            return redeem.type != RedeemType.Undefined
-                && redeem.enabled
-                && ProgressionHelper.IsAllowed(redeem.unlockCondition, redeem.lockCondition, assumeCondition);
+            return SlotForecastHelper.CountsForSlots(redeem,
+                id => (assumeCondition != null && string.Equals(id, assumeCondition, StringComparison.OrdinalIgnoreCase)) || ProgressionHelper.IsMet(id));
         }
 
         // Whether this redeem's reward is kept on Twitch, disabled: recorded by KeepDisabled, still disabled in the
@@ -1027,13 +1041,16 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         }
 
         /// <summary>
-        /// How many Twitch slots the active profile would need once this player reaches <paramref name="condition"/>
-        /// (e.g. after the next boss). Rewards kept disabled are left out, as in <see cref="CountPushedRedeems"/>. Needs a
-        /// loaded world, like the conditions themselves.
+        /// The Twitch slots the active profile would need at each condition this player hasn't reached yet
+        /// (<see cref="SlotForecastHelper.Forecast"/>). Rewards kept disabled are left out, as in
+        /// <see cref="CountPushedRedeems"/>. Empty while the conditions can't be checked (no world, no local player).
         /// </summary>
-        public int CountPushedRedeemsAfter(string condition)
+        public List<SlotForecastRow> GetSlotForecast()
         {
-            return GetRedeemList().Count(r => IsPushedToTwitch(r, condition));
+            if (ZoneSystem.instance == null || !ProgressionHelper.IsReady)
+                return new List<SlotForecastRow>();
+
+            return SlotForecastHelper.Forecast(GetRedeemList(), ProgressionHelper.GetMetConditions().Contains);
         }
 
         /// <summary>
@@ -1159,6 +1176,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         // Runs until nothing is left to do. A clear always goes before a sync that was asked for after it.
         private async Task RunWorkerAsync()
         {
+            bool stopped = false;
+
             try
             {
                 while (m_clearRequest != null || m_syncRequested)
@@ -1199,17 +1218,73 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     if (!ProgressionHelper.IsReady)
                         continue;
 
-                    await SyncPassAsync();
+                    PassOutcome outcome = await SyncPassAsync();
+
+                    if (outcome == PassOutcome.Done)
+                        m_enableUnconfirmed = false;
+                    else if (outcome == PassOutcome.Failed)
+                        FailUnconfirmedEnable();   // its clear is picked up by this loop
                 }
             }
             catch (Exception e)
             {
                 Jotunn.Logger.LogWarning($"[WBTI] The Twitch reward worker stopped: {e}");
+                stopped = true;
             }
             finally
             {
                 m_workerRunning = false;
             }
+
+            if (stopped)
+            {
+                ToastNotifications.Show("Updating the redeems on Twitch stopped - check the log.", ToastType.Error);
+
+                // After m_workerRunning is reset, so the clear this starts gets a worker of its own.
+                FailUnconfirmedEnable();
+            }
+        }
+
+        // Switches redeems off again after a failed pass, when they were switched on and no pass has put them on Twitch
+        // yet. Goes through the normal switch-off, so whatever the pass did create is removed from Twitch again.
+        private void FailUnconfirmedEnable()
+        {
+            if (!m_enableUnconfirmed || !m_enabled)
+                return;
+
+            SetEnableRedeems(false);
+            ToastNotifications.Show("Redeems were not enabled: putting them on Twitch failed. Enable them again to retry.", ToastType.Error);
+        }
+
+        // One toast per redeem Twitch rejected (error) or the sync skipped (warning). Past MaxProblemToasts the rest only
+        // go to Messages, with one toast pointing there, so a pass where every request fails doesn't stack one per redeem.
+        private static void ShowRewardProblems(TwitchRewardSync.Result result)
+        {
+            List<KeyValuePair<string, ToastType>> messages = new List<KeyValuePair<string, ToastType>>();
+
+            foreach (TwitchRewardSync.Problem problem in result.Failures)
+                messages.Add(new KeyValuePair<string, ToastType>(
+                    $"Twitch rejected the {problem.Action} of '{problem.Title}': {problem.Reason}", ToastType.Error));
+
+            foreach (TwitchRewardSync.Problem problem in result.SkippedRedeems)
+                messages.Add(new KeyValuePair<string, ToastType>(
+                    problem.Title.Length == 0
+                        ? $"A redeem was not sent to Twitch: {problem.Reason}."
+                        : $"'{problem.Title}' was not sent to Twitch: {problem.Reason}.",
+                    ToastType.Warning));
+
+            for (int i = 0; i < messages.Count; i++)
+            {
+                if (i < MaxProblemToasts)
+                    ToastNotifications.Show(messages[i].Key, messages[i].Value);
+                else
+                    MessageLog.AddToast(messages[i].Key, messages[i].Value);
+            }
+
+            int hidden = messages.Count - MaxProblemToasts;
+
+            if (hidden > 0)
+                ToastNotifications.Show($"...and {hidden} more problem(s) with your redeems - see Messages.", ToastType.Error);
         }
 
         // The rewards the profile wants on Twitch right now.
@@ -1315,7 +1390,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         /// limit; if the lookup itself fails it goes ahead, and a rejection from Twitch is reported
         /// instead of silently lost.
         /// </summary>
-        private async Task SyncPassAsync()
+        private async Task<PassOutcome> SyncPassAsync()
         {
             CancellationTokenSource cancelSource = new CancellationTokenSource();
             m_passCancel = cancelSource;
@@ -1330,14 +1405,17 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
                 // Redeems were switched off or something newer was asked for while the lookup ran.
                 if (!m_enabled || cancel.IsCancellationRequested)
-                    return;
+                    return PassOutcome.NotDone;
 
-                await PushAsync(wanted, counts, cancel);
+                return await PushAsync(wanted, counts, cancel);
             }
             catch (Exception e)
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Updating the Twitch rewards failed: {e}");
                 ToastNotifications.Show("Updating the redeems on Twitch failed - check the log.", ToastType.Error);
+
+                // A pass that was told to stop is decided by the one after it.
+                return cancel.IsCancellationRequested ? PassOutcome.NotDone : PassOutcome.Failed;
             }
             finally
             {
@@ -1347,7 +1425,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         }
 
         // counts is this pass's own lookup (null when it failed): not OtherChannelRewards, which other lookups can overwrite.
-        private async Task PushAsync(List<TwitchRewardSync.Desired> wanted, TwitchRewardLimitHelper.ChannelRewardCounts counts, CancellationToken cancel)
+        private async Task<PassOutcome> PushAsync(List<TwitchRewardSync.Desired> wanted, TwitchRewardLimitHelper.ChannelRewardCounts counts, CancellationToken cancel)
         {
             int others = counts?.Others ?? 0;
 
@@ -1358,14 +1436,17 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             if (over > 0)
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Redeems not pushed: {enabledCount} redeems + {others} other Twitch rewards is over the limit of {TwitchRewardLimitHelper.MaxRewards}.");
+                // While redeems are being switched on, the failed pass switches them off again (FailUnconfirmedEnable),
+                // and Retry only works while they are on.
+                string next = m_enableUnconfirmed ? "then enable redeems again" : "then press Retry in the Redeems tab";
                 string message = $"Redeems were not updated on Twitch: {enabledCount} redeems plus {others} of your other rewards is over Twitch's limit of {TwitchRewardLimitHelper.MaxRewards}. " +
-                                 $"Free up {over} slot(s) on Twitch or disable {over} redeem(s), then press Retry in the Redeems tab.";
+                                 $"Free up {over} slot(s) on Twitch or disable {over} redeem(s), {next}.";
 
                 // The mod window is usually closed when this happens (e.g. a boss kill): SetPushBlocked puts the
                 // "Redeems need fixing" message on screen, which stays until it is fixed.
                 ToastNotifications.Show(message, ToastType.Error);
                 SetPushBlocked(true);
-                return;
+                return PassOutcome.Failed;
             }
 
             SetPushBlocked(false);
@@ -1378,12 +1459,12 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             if (result.LookupFailed)
             {
                 ToastNotifications.Show("Redeems not sent to Twitch: your channel's rewards could not be read - check the log.", ToastType.Error);
-                return;
+                return PassOutcome.Failed;
             }
 
             // LinkReward has already added what a cancelled sync found.
             if (result.Cancelled)
-                return;
+                return PassOutcome.NotDone;
 
             // A finished sync knows the reward of every redeem that is on Twitch, so it replaces what was known (the
             // rewards it removed drop out).
@@ -1398,11 +1479,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             // and new ones. Runs next to the worker: reading changes nothing on Twitch.
             _ = ReadQueueAsync(new List<string>(m_rewardIds.Values));
 
-            if (result.Failed > 0)
-                ToastNotifications.Show($"Twitch rejected {result.Failed} change(s) to your redeems - check the log.", ToastType.Error);
-
-            if (result.Skipped > 0)
-                ToastNotifications.Show($"{result.Skipped} redeem(s) were not sent to Twitch because their title is empty or matches another redeem's - check the log.", ToastType.Error);
+            // Some rewards are on Twitch even when others were rejected or skipped, so the pass still counts as done.
+            ShowRewardProblems(result);
+            return PassOutcome.Done;
         }
 
         /// <summary>
@@ -1473,6 +1552,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             // Off before the delete starts: a sync asked for meanwhile (boss kill, redeem save) would
             // recreate what is being removed. Every caller leaves redeems off afterwards anyway.
             m_enabled = false;
+            m_enableUnconfirmed = false;
 
             // A sync that was asked for but hasn't started is dropped, and a running one stops early.
             m_syncRequested = false;

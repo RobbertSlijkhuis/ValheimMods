@@ -20,7 +20,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
     {
         private GameObject m_root;
         private Toggle m_safeZoneDebugToggle;
-        private Text m_safeZoneDebugStatusText;
 
         private readonly SelectorList m_topicList = new SelectorList();
         private readonly SelectorPreviewPanel m_topicPreview = new SelectorPreviewPanel();
@@ -193,7 +192,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             bool currentValue = PluginConfig.configShowSafeZoneDebug.Value;
             var row = GuiHelper.CreateToggleStatusRow(card, CardWidth, currentValue, OnSafeZoneDebugToggled, EnabledColor);
             m_safeZoneDebugToggle = row.Toggle;
-            m_safeZoneDebugStatusText = row.Status;
 
             GuiHelper.CreateCardDescription(card, "Shows safezone, weather zone and timed terrain edit bounds as a wireframe, plus time left on timed redeems.", CardWidth - 24f, height: 38f);
         }
@@ -239,9 +237,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             // Setting .Value fires configShowSafeZoneDebug.SettingChanged, which already calls
             // ColliderBoundsHelper.Reevaluate and RedeemTimerHelper.SetVisible - no extra plumbing needed here.
             PluginConfig.configShowSafeZoneDebug.Value = value;
-
-            m_safeZoneDebugStatusText.text = value ? "Enabled" : "Disabled";
-            m_safeZoneDebugStatusText.color = value ? EnabledColor : GUIManager.Instance.ValheimBeige;
         }
 
         private void OnUnstuckSafezones()

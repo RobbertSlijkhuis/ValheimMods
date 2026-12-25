@@ -508,7 +508,8 @@ namespace WizshBoneTwitchIntegration.Commands
 
             m_report.Check(ProfileMigrationHelper.MigrateConditions(data, "test") == 6, "Conditions: six old values moved or dropped");
             m_report.Check(redeem.unlockCondition == "defeated_eikthyr" && redeem.lockCondition == "defeated_gdking", "Conditions: a redeem's keys moved");
-            m_report.Check(redeemCreature.unlockCondition == "killedtroll" && redeemCreature.lockCondition == "", "Conditions: a redeem creature's keys moved, an empty one stays empty");
+            // killedtroll was a world key condition in 1.0.2 and is no longer one: dropped like any unknown key.
+            m_report.Check(redeemCreature.unlockCondition == "" && redeemCreature.lockCondition == "", "Conditions: a removed condition (killedtroll) is dropped, an empty one stays empty");
             m_report.Check(chestCreature.lockCondition == "defeated_bonemass", "Conditions: a chest creature's key moved, saved as the condition's id");
             m_report.Check(groupCreature.unlockCondition == "", "Conditions: an unknown key is dropped");
             m_report.Check(untouched.unlockCondition == "" && untouched.lockCondition == "", "Conditions: a creature without keys is left alone");

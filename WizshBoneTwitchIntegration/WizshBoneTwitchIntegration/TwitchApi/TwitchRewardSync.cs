@@ -49,16 +49,34 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             public bool Enabled = true;
         }
 
+        /// <summary>One reward the sync could not put on Twitch as wanted, and why.</summary>
+        public class Problem
+        {
+            /// <summary>The Twitch title; empty for a redeem skipped for having none.</summary>
+            public string Title;
+
+            /// <summary>"create", "edit" or "delete" for a change Twitch rejected; null for a skipped redeem.</summary>
+            public string Action;
+
+            /// <summary>Twitch's message for a rejected change, or why a redeem was skipped.</summary>
+            public string Reason;
+        }
+
         public class Result
         {
             public int Created;
             public int Edited;
             public int Deleted;
             public int Unchanged;
-            public int Failed;
+
+            /// <summary>Changes Twitch rejected, one per reward.</summary>
+            public readonly List<Problem> Failures = new List<Problem>();
 
             /// <summary>Wanted rewards left out because their title is empty or the same as another one's.</summary>
-            public int Skipped;
+            public readonly List<Problem> SkippedRedeems = new List<Problem>();
+
+            public int Failed => Failures.Count;
+            public int Skipped => SkippedRedeems.Count;
 
             /// <summary>Redeem id -> id of its reward on Twitch, for every wanted reward that is on Twitch after the sync.</summary>
             public readonly Dictionary<string, string> RewardIds = new Dictionary<string, string>();
@@ -115,14 +133,16 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 if (cancel.IsCancellationRequested)
                     return Cancelled(result);
 
-                if ((await DeleteAsync(broadcasterId, reward)).IsSuccess)
+                TwitchHelixClient.Response deleted = await DeleteAsync(broadcasterId, reward);
+
+                if (deleted.IsSuccess)
                 {
                     held.Remove(reward.title ?? "");
                     result.Deleted++;
                     onDeleted?.Invoke(reward.id);
                 }
                 else
-                    result.Failed++;
+                    AddFailure(result, "delete", reward.title, deleted);   // DeleteAsync has logged it
             }
 
             List<KeyValuePair<Desired, HelixReward>> edits = new List<KeyValuePair<Desired, HelixReward>>();
@@ -169,7 +189,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                     }
                 }
                 else
-                    result.Failed += Fail("create", d.Title, response);
+                    Fail(result, "create", d.Title, response);
             }
 
             return result;
@@ -237,7 +257,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                     }
                     else
                     {
-                        result.Failed += Fail("edit", d.Title, aside);
+                        Fail(result, "edit", d.Title, aside);
                         edits.RemoveAt(next);
                     }
 
@@ -253,7 +273,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                     result.Edited++;
                 }
                 else
-                    result.Failed += Fail("edit", d.Title, response);
+                    Fail(result, "edit", d.Title, response);
             }
 
             return true;
@@ -349,10 +369,42 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             return result;
         }
 
-        private static int Fail(string action, string title, TwitchHelixClient.Response response)
+        private static void Fail(Result result, string action, string title, TwitchHelixClient.Response response)
+        {
+            LogRejected(action, title, response);
+            AddFailure(result, action, title, response);
+        }
+
+        private static void LogRejected(string action, string title, TwitchHelixClient.Response response)
         {
             Jotunn.Logger.LogWarning($"[WBTI] Twitch rejected the {action} of '{title}': {response}");
-            return 1;
+        }
+
+        private static void AddFailure(Result result, string action, string title, TwitchHelixClient.Response response)
+        {
+            result.Failures.Add(new Problem { Title = title ?? "", Action = action, Reason = ReadReason(response) });
+        }
+
+        // Twitch's own message from an error answer ({"error":..,"status":..,"message":..}); otherwise the whole answer,
+        // or the reason when no answer came (status 0).
+        private static string ReadReason(TwitchHelixClient.Response response)
+        {
+            if (response.Status == 0)
+                return response.Body;
+
+            try
+            {
+                string message = JObject.Parse(response.Body ?? "")["message"]?.ToString();
+
+                if (!string.IsNullOrEmpty(message))
+                    return message;
+            }
+            catch (JsonException)
+            {
+                // Not JSON: the whole answer below.
+            }
+
+            return response.ToString();
         }
 
         /// <summary>
@@ -430,7 +482,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 HttpMethod.Delete, RewardsPath, $"broadcaster_id={Uri.EscapeDataString(broadcasterId)}&id={Uri.EscapeDataString(reward.id)}", tokenOverride: token);
 
             if (!response.IsSuccess)
-                Fail("delete", reward.title, response);
+                LogRejected("delete", reward.title, response);
 
             return response;
         }
@@ -449,7 +501,11 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 if (string.IsNullOrWhiteSpace(title) || !titles.Add(title))
                 {
                     Jotunn.Logger.LogWarning($"[WBTI] Skipped a redeem with an empty or duplicate Twitch title: '{source.Title}'.");
-                    result.Skipped++;
+                    result.SkippedRedeems.Add(new Problem
+                    {
+                        Title = string.IsNullOrWhiteSpace(title) ? "" : title,
+                        Reason = string.IsNullOrWhiteSpace(title) ? "its title is empty" : "another redeem has the same Twitch title",
+                    });
                     continue;
                 }
 

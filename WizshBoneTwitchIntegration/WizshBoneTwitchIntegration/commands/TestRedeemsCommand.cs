@@ -5,6 +5,7 @@ using System.Linq;
 using Jotunn.Entities;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.Types;
 
 namespace WizshBoneTwitchIntegration.Commands
 {
@@ -176,6 +177,9 @@ namespace WizshBoneTwitchIntegration.Commands
             // 6b. When a redeem or creature is offered by its conditions (ProgressionHelper.IsAllowed)
             TestConditionRule();
 
+            // 6c. The Twitch slots forecast at the conditions not reached yet (SlotForecastHelper)
+            TestSlotForecast();
+
             // 7. Delete - last on purpose: doubles as the run's actual teardown (unless --keep).
             TestDelete(originalActive, keepProfiles, new[] { redeemA.title, redeemB.title, copyTitle, redeemC.title });
         }
@@ -203,6 +207,78 @@ namespace WizshBoneTwitchIntegration.Commands
             m_report.Check(ProgressionHelper.IsAllowed("__wbti_test_cond", "", "__wbti_test_cond"), "Conditions: an assumed unlock is allowed");
             m_report.Check(!ProgressionHelper.IsAllowed("", "__wbti_test_cond", "__WBTI_TEST_COND"), "Conditions: an assumed lock (any case) is not allowed");
             m_report.Check(!ProgressionHelper.IsAllowed("__wbti_test_cond", "", null), "Conditions: an unknown unlock is never met");
+        }
+
+        /// <summary>
+        /// SlotForecastHelper with made-up redeems and met conditions, so it needs no world or player. Uses the first
+        /// three conditions of ProgressionConditions.All (Eikthyr, Bronze, the Elder): each row counts every earlier
+        /// unmet condition as reached too, and a condition that leaves the count as it is gets no row.
+        /// </summary>
+        private void TestSlotForecast()
+        {
+            string eikthyr = GlobalKeyType.DefeatedEikthyr;
+            string bronze = "Bronze";
+            string elder = GlobalKeyType.DefeatedElder;
+
+            bool listAsExpected = ProgressionConditions.All.Count >= 3
+                && ProgressionConditions.All[0].Id == eikthyr
+                && ProgressionConditions.All[1].Id == bronze
+                && ProgressionConditions.All[2].Id == elder;
+            m_report.Check(listAsExpected, "Slot forecast: the conditions start with Eikthyr, Bronze, the Elder (the checks below rely on it)");
+
+            if (!listAsExpected)
+                return;
+
+            RedeemData always = new RedeemData { title = "always", type = RedeemType.Weather };
+            RedeemData disabled = new RedeemData { title = "disabled", type = RedeemType.Weather, enabled = false, unlockCondition = elder };
+            RedeemData undefined = new RedeemData { title = "undefined", type = RedeemType.Undefined };
+
+            List<RedeemData> redeems = new List<RedeemData>
+            {
+                always,
+                new RedeemData { title = "after Eikthyr", type = RedeemType.Weather, unlockCondition = eikthyr },
+                new RedeemData { title = "after Bronze", type = RedeemType.Weather, unlockCondition = bronze },
+                new RedeemData { title = "until Eikthyr", type = RedeemType.Weather, lockCondition = eikthyr },
+                new RedeemData { title = "after the Elder", type = RedeemType.Weather, unlockCondition = elder },
+                disabled,
+                undefined,
+            };
+
+            Func<string, bool> noneMet = id => false;
+
+            m_report.Check(SlotForecastHelper.CountsForSlots(always, noneMet), "Slot forecast: an enabled redeem without conditions counts");
+            m_report.Check(!SlotForecastHelper.CountsForSlots(disabled, id => true), "Slot forecast: a disabled redeem never counts");
+            m_report.Check(!SlotForecastHelper.CountsForSlots(undefined, noneMet), "Slot forecast: an Undefined redeem never counts");
+            m_report.Check(SlotForecastHelper.Count(redeems, noneMet) == 2, "Slot forecast: now, only 'always' and 'until Eikthyr' count");
+
+            // Nothing met. Eikthyr: 'after Eikthyr' comes in, 'until Eikthyr' drops out, so the count stays 2: no row.
+            // Bronze: 3, with Eikthyr counted as reached. The Elder: 4. The conditions after it change nothing: no rows.
+            List<SlotForecastRow> rows = SlotForecastHelper.Forecast(redeems, noneMet);
+            m_report.Check(rows.Count == 2, "Slot forecast: only the conditions that change the count get a row (one in and one out is no change)");
+
+            if (rows.Count == 2)
+            {
+                m_report.Check(rows[0].Condition.Id == bronze && rows[0].Slots == 3 && rows[0].StepDelta == 1 && rows[0].TotalDelta == 1,
+                    "Slot forecast: an earlier unmet condition without a row still counts as reached on a later row");
+
+                m_report.Check(rows[1].Condition.Id == elder && rows[1].Slots == 4 && rows[1].StepDelta == 1 && rows[1].TotalDelta == 2,
+                    "Slot forecast: step and total change, disabled and Undefined redeems not counted");
+
+                // How a row's change reads in the breakdown dialog: both numbers, also when they are the same.
+                m_report.Check(Gui.SlotsColor.Change(rows[0]) == "+1 / +1", "Slot forecast text: step and total both shown, also when equal");
+            }
+
+            m_report.Check(Gui.SlotsColor.Change(new SlotForecastRow { StepDelta = -1, TotalDelta = 3 }) == "-1 / +3",
+                "Slot forecast text: a negative change with a plain minus");
+
+            // Bronze met: now 'always', 'until Eikthyr', 'after Bronze' (3). Eikthyr again changes nothing; the Elder makes 4.
+            HashSet<string> met = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { bronze };
+            List<SlotForecastRow> afterBronze = SlotForecastHelper.Forecast(redeems, met.Contains);
+
+            m_report.Check(afterBronze.All(r => r.Condition.Id != bronze), "Slot forecast: a met condition has no row");
+            m_report.Check(afterBronze.Count == 1 && afterBronze[0].Condition.Id == elder && afterBronze[0].Slots == 4
+                    && afterBronze[0].StepDelta == 1 && afterBronze[0].TotalDelta == 1,
+                "Slot forecast: with Bronze met the only row is the Elder, compared with now");
         }
 
         /// <summary>

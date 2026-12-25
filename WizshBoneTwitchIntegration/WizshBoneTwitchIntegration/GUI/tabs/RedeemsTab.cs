@@ -31,12 +31,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private readonly ConfirmDialog m_confirmDialog = new ConfirmDialog();
         private readonly CopyRedeemDialog m_copyRedeemDialog = new CopyRedeemDialog();
         private readonly RedeemWizard m_redeemWizard = new RedeemWizard();
+        private readonly SlotBreakdownDialog m_slotBreakdownDialog = new SlotBreakdownDialog();
 
         private SearchableDropdown m_profileDropdown;
         private Text m_titleText;
-        private Text m_slotsText;
+        private SlotsSummaryCard m_slotsCard;
         private Button m_newRedeemBtn;
-        private Button m_retryBtn;
 
         private readonly ColumnSortState m_sortState = new ColumnSortState("title");
         private readonly List<(string Text, string SortKey, Text Label)> m_sortableHeaders = new List<(string, string, Text)>();
@@ -65,20 +65,23 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private const float TitleY   = -30f;
         private const float TitleWidth = 300f;
         private const float DescriptionY = -50f;
-        private const float SlotsTextWidth = 480f;
-        // Centered under the top bar's Login/Logout button, not on the content area's own center.
-        private const float SlotsTextX = ShellTopBar.LoginButtonCenterX - ContentWidth / 2f;
-        private const int SlotsWarnThreshold = 40;
-        private const float ToolbarY = -99f;
-        private const float ColumnHeaderY = -136f;
-        private const float ListTopInset = 155f;
+
+        // The Twitch slots card (SlotsSummaryCard) under the description, which is 20 high and centred on DescriptionY.
+        // The toolbar, column headers and list below it are moved down by SlotsCardShift to make room for it.
+        private const float SlotsCardGap = 10f;
+        private const float SlotsCardTopY = DescriptionY - 10f - SlotsCardGap;
+        private const float SlotsCardHeight = 80f;
+        private const float SlotsCardShift = SlotsCardGap + SlotsCardHeight;
+
+        private const float ToolbarY = -99f - SlotsCardShift;
+        private const float ColumnHeaderY = -136f - SlotsCardShift;
+        private const float ListTopInset = 155f + SlotsCardShift;
 
         // Narrowed from 300 to make room for the 80-wide Retry button after the history button.
         private const float SearchWidth = 220f;
         private const float ToolbarButtonSpacing = 10f;
         private const float NewRedeemBtnWidth = 150f;
         private const float HistoryBtnWidth = 160f;
-        private const float RetryBtnWidth = 80f;
         private const float ProfileDropdownWidth = 180f; // narrowed from 220 to make room for the 160-wide history button
         private const float ProfileLabelWidth = 60f;
 
@@ -132,6 +135,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             m_confirmDialog.Init();
             m_copyRedeemDialog.Init();
+            m_slotBreakdownDialog.Init();
 
             // UIContainer.Create defaults to inactive - fine for every other tab's own m_root,
             // since WizshBoneShellGUI.SelectTab explicitly activates whichever tab root is
@@ -146,14 +150,32 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "These are your channel point rewards. Create, edit and toggle them here, and use View history to complete redeems or refund points.",
                 m_listRoot, new Vector2(0f, DescriptionY), width: ContentWidth - 2f * ContentMargin);
 
-            m_slotsText = GuiHelper.CreateTabDescription(
-                "", m_listRoot, new Vector2(SlotsTextX, TitleY), width: SlotsTextWidth);
-            m_slotsText.alignment = TextAnchor.MiddleCenter;
-            m_slotsText.gameObject.AddComponent<TooltipTrigger>().Init(BuildSlotsTooltip);
+            // A smaller version of the slot breakdown dialog's "Right now" card.
+            m_slotsCard = SlotsSummaryCard.Create(m_listRoot, new Vector2(0f, SlotsCardTopY), ContentWidth - 2f * ContentMargin,
+                new SlotsSummaryCard.Options
+                {
+                    Title = "Twitch slots",
+                    Height = SlotsCardHeight,
+                    Padding = 12f,
+                    LabelY = -18f,
+                    ValueY = -40f,
+                    BarY = -64f,
+                    BarHeight = 8f,
+                    TotalFontSize = 16,
+                    TotalNumberSize = 24,
+                    StatValueFontSize = 18,
+                    OnDetails = m_slotBreakdownDialog.Show,
+                    OnRetry = OnRetryPush,
+                });
 
             // Unsubscribe first so a re-run of Create can't stack a second handler.
-            TwitchCustomRewards.ChannelRewardCountsChanged -= OnChannelRewardCountsChanged;
-            TwitchCustomRewards.ChannelRewardCountsChanged += OnChannelRewardCountsChanged;
+            TwitchCustomRewards.ChannelRewardCountsChanged -= OnSlotsMayHaveChanged;
+            TwitchCustomRewards.ChannelRewardCountsChanged += OnSlotsMayHaveChanged;
+
+            // A kill or a new material changes which redeems take a slot. With redeems on, the sync that follows also
+            // fires ChannelRewardCountsChanged, but with redeems off or logged out nothing else would update the card.
+            ProgressionHelper.Changed -= OnSlotsMayHaveChanged;
+            ProgressionHelper.Changed += OnSlotsMayHaveChanged;
 
             BuildToolbar();
             BuildColumnHeaders();
@@ -189,153 +211,41 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         }
 
         /// <summary>
-        /// Unsubscribes from the static <see cref="TwitchCustomRewards.ChannelRewardCountsChanged"/>, which outlives this
-        /// tab. Called by <see cref="WizshBoneShellGUI.Dispose"/> at the end of the session.
+        /// Unsubscribes from the static <see cref="TwitchCustomRewards.ChannelRewardCountsChanged"/> and
+        /// <see cref="ProgressionHelper.Changed"/>, which outlive this tab. Called by <see cref="WizshBoneShellGUI.Dispose"/>
+        /// at the end of the session.
         /// </summary>
         public void Dispose()
         {
-            TwitchCustomRewards.ChannelRewardCountsChanged -= OnChannelRewardCountsChanged;
+            TwitchCustomRewards.ChannelRewardCountsChanged -= OnSlotsMayHaveChanged;
+            ProgressionHelper.Changed -= OnSlotsMayHaveChanged;
         }
 
-        // A lookup finished (or logout cleared it) while the tab may already be open - e.g. it was opened
-        // before logging in. Only touches the label when the list view is actually showing; the wizard
-        // and other tabs refresh it themselves when they come back (RefreshList).
-        private void OnChannelRewardCountsChanged()
+        // A lookup finished (or logout cleared it), or the player's progression changed, while the tab may already be
+        // open - e.g. it was opened before logging in. Only touches the card when the list view is actually showing;
+        // the wizard and other tabs refresh it themselves when they come back (RefreshList).
+        private void OnSlotsMayHaveChanged()
         {
             if (m_listRoot != null && m_listRoot.activeInHierarchy)
-                UpdateSlotsText();
+                UpdateSlotsCard();
         }
 
         /// <summary>
-        /// "Twitch slots" counter: Twitch caps a channel at 50 custom rewards, shared with rewards the
+        /// "Twitch slots" card: Twitch caps a channel at 50 custom rewards, shared with rewards the
         /// streamer made themselves. Only enabled redeems are sent to Twitch, so they are what's counted.
         /// </summary>
-        private void UpdateSlotsText()
+        private void UpdateSlotsCard()
         {
-            if (m_slotsText == null || Game.instance == null)
+            if (m_slotsCard == null || Game.instance == null)
                 return;
 
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-            int ours = customRewards.CountPushedRedeems();
-            int? others = customRewards.IsLoggedIn ? customRewards.OtherChannelRewards : null;
-            int max = TwitchRewardLimitHelper.MaxRewards;
-
-            int total = ours + (others ?? 0);
-            bool over = total > max;
-
-            // A condition this player hasn't reached yet would raise the slots in use to the warn threshold once reached.
-            bool unlockOver = GetUnlockWarnings(customRewards, others ?? 0).Count > 0;
-            bool nearLimit = total >= SlotsWarnThreshold || unlockOver;
-
-            // The "used / max" figure is Valheim yellow. From the warn threshold the whole line is orange,
-            // and red once over the limit - the yellow is dropped then so it doesn't soften the warning.
-            string usage = over || nearLimit ? $"{total} / {max}" : Emphasis.Of($"{total} / {max}");
-
-            m_slotsText.text = (others == null
-                ? $"Twitch slots: {usage} estimate"
-                : $"Twitch slots: {usage} used") + (unlockOver ? " (!)" : "");
-            m_slotsText.color = over ? Color.red
-                : nearLimit ? GUIManager.Instance.ValheimOrange
-                : GUIManager.Instance.ValheimBeige;
-
-            // Only offered while the last update to Twitch was skipped for being over the limit.
-            if (m_retryBtn != null)
-                m_retryBtn.gameObject.SetActive(customRewards.PushBlockedByLimit);
-        }
-
-        /// <summary>
-        /// The conditions that would raise the slots in use to the warn threshold (<see cref="SlotsWarnThreshold"/>)
-        /// or beyond once this player reaches them (the next boss, a first troll kill, a new metal...), with the slots
-        /// they would use. Conditions that don't add any redeem are left out, so being at 45 already doesn't list every
-        /// one. Empty outside a world, and while the conditions can't be checked; conditions already reached are left
-        /// out too (those are in the current count).
-        /// </summary>
-        private static List<(string Label, int After)> GetUnlockWarnings(TwitchCustomRewards customRewards, int others)
-        {
-            List<(string Label, int After)> warnings = new List<(string Label, int After)>();
-
-            if (ZoneSystem.instance == null || !ProgressionHelper.IsReady)
-                return warnings;
-
-            int current = customRewards.CountPushedRedeems() + others;
-
-            foreach (ProgressionCondition condition in ProgressionConditions.All)
-            {
-                if (ProgressionHelper.IsMet(condition.Id))
-                    continue;
-
-                int after = customRewards.CountPushedRedeemsAfter(condition.Id) + others;
-
-                if (after >= SlotsWarnThreshold && after > current)
-                    warnings.Add((condition.Label, after));
-            }
-
-            return warnings;
+            m_slotsCard.Refresh(Game.instance.gameObject.GetComponent<TwitchCustomRewards>());
         }
 
         private void OnRetryPush()
         {
             if (Game.instance != null)
                 Game.instance.gameObject.GetComponent<TwitchCustomRewards>().RetryPush();
-        }
-
-        /// <summary>
-        /// Hover text of the slots counter: how many slots this mod's enabled redeems take and how many
-        /// rewards the channel already has on Twitch. Evaluated each time the tooltip opens.
-        /// </summary>
-        private static string BuildSlotsTooltip()
-        {
-            string title = $"<b><color=#{ColorUtility.ToHtmlStringRGB(GUIManager.Instance.ValheimOrange)}>Twitch slots</color></b>";
-
-            if (Game.instance == null)
-                return title;
-
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-            int ours = customRewards.CountPushedRedeems();
-            int? others = customRewards.IsLoggedIn ? customRewards.OtherChannelRewards : null;
-            int max = TwitchRewardLimitHelper.MaxRewards;
-
-            string oursLine = $"This mod (enabled): {Emphasis.Of(ours.ToString())}";
-
-            // Disabled redeems whose reward stays on Twitch, hidden, for its pending redeems. Not in the figures below:
-            // a sync removes them first when a slot is needed.
-            int hidden = customRewards.CountKeptDisabled();
-            if (hidden > 0)
-                oursLine += $"\nHidden on Twitch: {Emphasis.Of(hidden.ToString())} (removed first when slots are needed)";
-
-            string blockedLine = customRewards.PushBlockedByLimit
-                ? "\nThe last update to Twitch was skipped because it was over the limit. Press Retry once you've freed up slots."
-                : "";
-
-            List<(string Label, int After)> unlockWarnings = GetUnlockWarnings(customRewards, others ?? 0);
-            string unlockLines = unlockWarnings.Count == 0
-                ? ""
-                : "\nSlots once you reach:\n" + string.Join("\n", unlockWarnings.Select(w =>
-                    $"  {w.Label}: {ColorBySlots($"{w.After} / {max}", w.After)}"));
-
-            if (others == null)
-            {
-                // Logged out the answer is simply missing; logged in it means the lookup failed.
-                string unknown = customRewards.IsLoggedIn ? "unknown" : Emphasis.Of("Log in");
-                return $"{title}\n{oursLine}\nAlready on Twitch: {unknown}{blockedLine}{unlockLines}";
-            }
-
-            int total = ours + others.Value;
-            return $"{title}\n{oursLine}" +
-                   $"\nAlready on Twitch: {Emphasis.Of(others.Value.ToString())}" +
-                   $"\nTotal: {ColorBySlots($"{total} / {max}", total)}{blockedLine}{unlockLines}";
-        }
-
-        // Colours a slots figure like the counter label: yellow normally, orange from the warn threshold, red over the limit.
-        private static string ColorBySlots(string text, int used)
-        {
-            if (used > TwitchRewardLimitHelper.MaxRewards)
-                return $"<color=#{ColorUtility.ToHtmlStringRGB(Color.red)}>{text}</color>";
-
-            if (used >= SlotsWarnThreshold)
-                return $"<color=#{ColorUtility.ToHtmlStringRGB(GUIManager.Instance.ValheimOrange)}>{text}</color>";
-
-            return Emphasis.Of(text);
         }
 
         /// <summary>
@@ -379,11 +289,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             m_newRedeemBtn = CreateToolbarButton("+ New redeem", NewRedeemBtnWidth, cursor, OpenCreate);
             cursor += ToolbarButtonSpacing + NewRedeemBtnWidth;
             CreateToolbarButton("View history",HistoryBtnWidth, cursor, () => OnOpenHistoryRequested?.Invoke());
-            cursor += ToolbarButtonSpacing + HistoryBtnWidth;
-
-            // Only shown while the last update to Twitch was skipped for being over the limit (UpdateSlotsText).
-            m_retryBtn = CreateToolbarButton("Retry", RetryBtnWidth, cursor, OnRetryPush);
-            m_retryBtn.gameObject.SetActive(false);
 
             float dropdownX = RightEdgeX - ProfileDropdownWidth / 2f;
             float labelX = dropdownX - ProfileDropdownWidth / 2f - 8f - ProfileLabelWidth / 2f;
@@ -545,7 +450,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             // Total redeems in the active profile - deliberately not the search-filtered count.
             // CreateTitle upper-cases its text, so match that here.
             m_titleText.text = $"REDEEMS ({RedeemHelper.redeems.Count})";
-            UpdateSlotsText();
+            UpdateSlotsCard();
 
             // A locked built-in profile is read-only here: no new redeems, no toggling/deleting, and Edit
             // becomes a view-only "Show" (see BuildRow).
@@ -600,7 +505,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             var (row, rowBackground) = ListRow.Create(m_redeemListContainer, "RedeemRow", yOffset);
             var revealOnHover = new List<GameObject>();
 
-            Color toggleColor = captured.enabled ? new Color(0.2f, 0.8f, 0.2f) : new Color(0.8f, 0.2f, 0.2f);
+            Color toggleColor = captured.enabled ? GuiHelper.BrightGreenColor : GuiHelper.BrightRedColor;
             GameObject toggleBtn = ListRow.CreateActionButton(row, captured.enabled ? "On" : "Off", ColOnX - 5f, ColOnTextW - 10f, ListRow.ItemHeight, toggleColor, () => OnToggleRedeem(captured));
             toggleBtn.SetActive(true);
             // Still shows On/Off on a read-only profile, just can't be flipped.
@@ -633,7 +538,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 position: new Vector2(ColTypeX, 0f),
                 font: GUIManager.Instance.AveriaSerifBold,
                 fontSize: GuiFieldBuilder.FieldFontSize,
-                color: new Color(0.56f, 0.7f, 0.79f, 1f),
+                color: GuiHelper.BlueGreyColor,
                 outline: true,
                 outlineColor: Color.black,
                 width: ColTypeW,

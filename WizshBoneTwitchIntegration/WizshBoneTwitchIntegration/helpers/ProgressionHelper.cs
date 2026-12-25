@@ -29,6 +29,10 @@ namespace WizshBoneTwitchIntegration.Helpers
         private static readonly Dictionary<string, string> s_materialNames =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        // Condition id -> its icon in the UI: a kill's trophy, a material's own item icon.
+        private static readonly Dictionary<string, Sprite> s_icons =
+            new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// Whether the conditions can be checked: materials are only known while the local player exists, so not while
         /// dead or loading. One rule for every kind, so a check never mixes a real answer with a missing one.
@@ -66,6 +70,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             s_enemyNames.Clear();
             s_materialNames.Clear();
+            s_icons.Clear();
 
             foreach (string name in ZNetScene.instance.GetPrefabNames())
             {
@@ -84,6 +89,14 @@ namespace WizshBoneTwitchIntegration.Helpers
                     s_enemyNames[condition.Id] = names = new HashSet<string>();
 
                 names.Add(character.m_name);
+
+                // A boss with several phases may have several creatures setting the key: the first one with a trophy.
+                if (!s_icons.ContainsKey(condition.Id))
+                {
+                    Sprite trophy = FindTrophyIcon(prefab);
+                    if (trophy != null)
+                        s_icons[condition.Id] = trophy;
+                }
             }
 
             foreach (ProgressionCondition condition in ProgressionConditions.All)
@@ -91,18 +104,51 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (condition.Kind == ProgressionConditionKind.Material)
                 {
                     GameObject prefab = PrefabManager.Instance.GetPrefab(condition.Id);
-                    string sharedName = prefab != null ? prefab.GetComponent<ItemDrop>()?.m_itemData?.m_shared?.m_name : null;
+                    ItemDrop.ItemData itemData = prefab != null ? prefab.GetComponent<ItemDrop>()?.m_itemData : null;
+                    string sharedName = itemData?.m_shared?.m_name;
 
                     if (string.IsNullOrEmpty(sharedName))
                         Jotunn.Logger.LogWarning($"[WBTI] Condition '{condition.Label}': no item prefab '{condition.Id}' found, it will never count.");
                     else
                         s_materialNames[condition.Id] = sharedName;
+
+                    Sprite icon = itemData?.m_shared != null ? itemData.GetIcon() : null;
+                    if (icon != null)
+                        s_icons[condition.Id] = icon;
                 }
                 else if (!s_enemyNames.ContainsKey(condition.Id))
                 {
                     Jotunn.Logger.LogWarning($"[WBTI] Condition '{condition.Label}': no creature sets world key '{condition.Id}', the per-player kill will never count.");
                 }
+
+                if (!s_icons.ContainsKey(condition.Id))
+                    Jotunn.Logger.LogWarning($"[WBTI] Condition '{condition.Label}': no icon found, it is shown without one.");
             }
+        }
+
+        // The icon of the trophy in a creature prefab's drops, or null when it drops none.
+        private static Sprite FindTrophyIcon(GameObject creaturePrefab)
+        {
+            CharacterDrop drops = creaturePrefab.GetComponent<CharacterDrop>();
+
+            if (drops == null || drops.m_drops == null)
+                return null;
+
+            foreach (CharacterDrop.Drop drop in drops.m_drops)
+            {
+                ItemDrop.ItemData itemData = drop?.m_prefab != null ? drop.m_prefab.GetComponent<ItemDrop>()?.m_itemData : null;
+
+                if (itemData?.m_shared != null && itemData.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Trophy)
+                    return itemData.GetIcon();
+            }
+
+            return null;
+        }
+
+        /// <summary>The icon of condition <paramref name="id"/> (a boss's trophy, a material's item), or null when none was found.</summary>
+        public static Sprite GetIcon(string id)
+        {
+            return !string.IsNullOrEmpty(id) && s_icons.TryGetValue(id, out Sprite icon) ? icon : null;
         }
 
         /// <summary>Whether a kill's name is one a kill condition counts, i.e. whether that kill can change a condition.</summary>
