@@ -866,7 +866,7 @@ namespace WizshBoneTwitchIntegration.Gui
         /// <see cref="ProgressionConditions"/>. A small fixed list, not a runtime scan, so no
         /// caching is needed. Includes a leading "" -> "None" entry.
         /// </summary>
-        private static List<DropdownOption> GetAvailableConditionOptions()
+        internal static List<DropdownOption> GetAvailableConditionOptions()
         {
             List<DropdownOption> options = new List<DropdownOption> { new DropdownOption("", "None") };
 

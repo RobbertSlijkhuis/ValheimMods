@@ -105,8 +105,9 @@ namespace WizshBoneTwitchIntegration.Components
             m_seed          = seed;
             m_active        = true;
 
-            // Allow repeated blade hits: OnTriggerStay fires continuously; we clear the hit
-            // list ourselves every second because Aoe only clears it in the OverlapSphere path.
+            // Allow repeated blade hits: OnTriggerStay fires continuously, but Aoe skips whoever is in its hit
+            // list. It clears that list itself every m_hitInterval (2 seconds on the windmill's prefab); we also
+            // clear it every second (LateUpdate), so the blades hit about twice as often.
             if (m_propellerAoe != null)
             {
                 m_propellerAoe.m_triggerEnterOnly = false;

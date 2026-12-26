@@ -28,7 +28,7 @@ namespace WizshBoneTwitchIntegration.Helpers
     internal static class SlotForecastHelper
     {
         /// <summary>From this many slots in use (ours plus the channel's other rewards) the counter warns.</summary>
-        public const int WarnThreshold = 40;
+        public const int WarnThreshold = 45;
 
         /// <summary>
         /// Whether a redeem is sent to Twitch, enabled, with <paramref name="isMet"/> saying which conditions are met:

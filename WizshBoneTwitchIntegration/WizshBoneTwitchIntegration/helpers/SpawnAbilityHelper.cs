@@ -18,8 +18,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         // Each redeem type's hardcoded prefab/forced defaults (see SpawnAbilityNormalizer) are applied here at
         // redemption time too, not just when the redeem is saved through the editor.
-        // Door has nothing to normalize and RedeemType.SpawnAbility (the raw/generic type) has no fixed shape,
-        // so neither has an entry.
+        // RedeemType.SpawnAbility (the raw/generic type) has no fixed shape, so it has no entry.
         private static readonly Dictionary<string, Action<SpawnAbilityData>> Normalizers = new Dictionary<string, Action<SpawnAbilityData>>
         {
             { RedeemType.Windmill, SpawnAbilityNormalizer.Windmill },
@@ -30,6 +29,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             { RedeemType.Meteor,   SpawnAbilityNormalizer.Damage },
             { RedeemType.Trap,     SpawnAbilityNormalizer.Trap },
             { RedeemType.Root,     SpawnAbilityNormalizer.Root },
+            { RedeemType.Door,     SpawnAbilityNormalizer.Door },
         };
 
         /// <param name="coroutineHost">Runs the spawn coroutine: a component that lives as long as the game session.</param>

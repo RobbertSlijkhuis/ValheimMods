@@ -121,7 +121,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Whether the chest would still have something to spawn right now: the dungeon filter
+        /// Whether the chest would still have something to spawn right now: the condition and dungeon filters
         /// (<see cref="GetEligibleItems"/>) plus the Max spawned limit leave at least one entry. Checked by
         /// the redeem before the chest spawns, so a chest with nothing left can still be refunded. A chest
         /// with no configured entries at all has no loot either.
@@ -155,17 +155,16 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Returns the chest's configured items, minus any dungeon-forbidden creatures, so a
-        /// dungeon-forbidden roll can never happen (rather than silently spawning nothing once
-        /// picked). Items are only cloned/modified when something actually needs stripping;
-        /// an item is dropped entirely only if that would leave it with nothing left to spawn.
+        /// Returns the chest's configured items, minus any creatures their conditions don't allow now and,
+        /// in a dungeon, any dungeon-forbidden creatures, so such a roll can never happen (rather than
+        /// silently spawning nothing once picked). Items are only cloned/modified when something actually
+        /// needs stripping; an item is dropped entirely only if that would leave it with nothing left to spawn.
         /// </summary>
         public static List<SurpriseChestSpawnData> GetEligibleItems(List<SurpriseChestSpawnData> items)
         {
-            if (!Player.m_localPlayer.InInterior())
-                return items;
-
-            List<string> forbidden = CreatureHelper.GetDungeonForbiddenCreatures();
+            List<string> forbidden = Player.m_localPlayer.InInterior()
+                ? CreatureHelper.GetDungeonForbiddenCreatures()
+                : new List<string>();
             List<SurpriseChestSpawnData> eligible = new List<SurpriseChestSpawnData>();
 
             foreach (SurpriseChestSpawnData item in items)
@@ -176,7 +175,8 @@ namespace WizshBoneTwitchIntegration.Helpers
                     continue;
                 }
 
-                List<CreatureData> allowedCreatures = item.creatureData.FindAll(c => !forbidden.Contains(c.prefabName));
+                List<CreatureData> allowedCreatures = CreatureHelper.FindAllowedByConditions(item.creatureData)
+                    .FindAll(c => !forbidden.Contains(c.prefabName));
 
                 if (allowedCreatures.Count == item.creatureData.Count)
                 {

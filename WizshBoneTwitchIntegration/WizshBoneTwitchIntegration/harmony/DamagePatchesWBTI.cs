@@ -161,34 +161,8 @@ namespace WizshBoneTwitchIntegration.Harmony
 
                 GameObject gameObject = Projectile.FindHitObject(collider);
 
-                if (gameObject == null)
-                    return;
-
-                Character character = gameObject.GetComponent<Character>();
-
-                if (character != null && DamageHelper.IsProtectedBossHit(__instance.gameObject, character))
-                {
+                if (DamageHelper.IsProtectedTarget(__instance.gameObject, gameObject))
                     __result = false;
-                    return;
-                }
-
-                TwitchPersistentDamage persistentDamage = __instance.gameObject.GetComponentInParent<TwitchPersistentDamage>();
-
-                if (persistentDamage == null)
-                    return;
-
-                Ship ship = gameObject.GetComponent<Ship>();
-                WearNTear wearNTear = gameObject.GetComponent<WearNTear>();
-
-                if (ship != null && !persistentDamage.m_damageShips)
-                {
-                    __result = false;
-                }
-
-                else if (wearNTear != null && !persistentDamage.m_damageStructures)
-                {
-                    __result = false;
-                }
             }
             catch (Exception e)
             {
@@ -204,9 +178,6 @@ namespace WizshBoneTwitchIntegration.Harmony
             {
                 ContactPoint contactPoint = info.contacts[0];
                 GameObject gameObject = Projectile.FindHitObject(contactPoint.otherCollider);
-                Ship ship = null;
-                WearNTear wearNTear = null;
-                Piece piece = null;
 
                 if (gameObject == null)
                     return true;
@@ -218,34 +189,21 @@ namespace WizshBoneTwitchIntegration.Harmony
 
                 TwitchPersistentDamage persistentDamage = __instance.gameObject.GetComponentInParent<TwitchPersistentDamage>();
 
-                if (persistentDamage != null)
-                {
-                    ship = gameObject.GetComponent<Ship>();
-                    wearNTear = gameObject.GetComponent<WearNTear>();
-                    piece = gameObject.GetComponent<Piece>();
-                }
-                else
+                GameObject target = gameObject;
+
+                // The other way around: an object of the player's own (e.g. a boat) hits one from a redeem.
+                if (persistentDamage == null)
                 {
                     persistentDamage = gameObject.GetComponentInParent<TwitchPersistentDamage>();
-                    ship = __instance.GetComponent<Ship>();
-                    wearNTear = __instance.GetComponent<WearNTear>();
-                    piece = __instance.GetComponent<Piece>();
+                    target = __instance.gameObject;
                 }
 
-                if (persistentDamage == null || piece == null || piece.GetCreator() == 0)
+                Piece piece = target.GetComponent<Piece>();
+
+                if (piece == null || piece.GetCreator() == 0)
                     return true;
 
-                if (ship != null && !persistentDamage.m_damageShips)
-                {
-                    return false;
-                }
-
-                else if (wearNTear != null && !persistentDamage.m_damageStructures)
-                {
-                    return false;
-                }
-
-                return true;
+                return !DamageHelper.IsProtectedObject(persistentDamage, target);
             }
             catch (Exception e)
             {
@@ -263,7 +221,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                 if (!__result)
                     return;
 
-                if (destr is Character character && DamageHelper.IsProtectedBossHit(__instance.gameObject, character))
+                if (destr is Component target && DamageHelper.IsRejectedProjectileTarget(__instance, target.gameObject))
                     __result = false;
             }
             catch (Exception e)
@@ -272,13 +230,43 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
         }
 
+        // Finalizers, so an exception in the game's own code can't leave the state behind. They don't swallow anything.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Projectile), "DoAOE")]
+        public static void ProjectileDoAOE_Prefix(Projectile __instance) => DamageHelper.BeginAreaHit(__instance);
+
+        [HarmonyFinalizer]
+        [HarmonyPatch(typeof(Projectile), "DoAOE")]
+        public static void ProjectileDoAOE_Finalizer() => DamageHelper.EndAreaHit();
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Projectile), "OnHit")]
+        internal static void ProjectileOnHit_Prefix(Projectile __instance, Collider collider, out DamageHelper.WithheldHit __state)
+        {
+            __state = null;
+
+            try
+            {
+                __state = DamageHelper.WithholdDirectHit(__instance, collider);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("ProjectileOnHit_Prefix failed: " + e);
+            }
+        }
+
+        [HarmonyFinalizer]
+        [HarmonyPatch(typeof(Projectile), "OnHit")]
+        internal static void ProjectileOnHit_Finalizer(Projectile __instance, DamageHelper.WithheldHit __state) => DamageHelper.RestoreDirectHit(__instance, __state);
+
         [HarmonyPrefix]
         [HarmonyPatch(typeof(Fire), "DoDamage")]
         public static bool FireDoDamage_Prefix(Fire __instance, IDestructible toHit)
         {
             try
             {
-                return !(toHit is Character character && DamageHelper.IsProtectedBossHit(__instance.gameObject, character));
+                // A fire lit by a redeem's object carries the same settings (TwitchPersistentDamage.PropagateToFire).
+                return !(toHit is Component target && DamageHelper.IsProtectedTarget(__instance.gameObject, target.gameObject));
             }
             catch (Exception e)
             {

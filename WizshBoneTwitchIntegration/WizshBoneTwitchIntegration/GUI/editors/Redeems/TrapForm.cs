@@ -7,8 +7,8 @@ namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
     /// Step-2 form for Trap. Implements <see cref="IForcesValuesOnSave"/> since the prefab is always
-    /// "fuling_trap". Allow drops/Break on destroy/Ground offset/Snap to terrain and the
-    /// Damage tab are hidden (no tabs at all) and only ever set by <see cref="ApplyDefaults"/> -
+    /// "fuling_trap". Allow drops/Break on destroy/Ground offset/Snap to terrain
+    /// are hidden and only ever set by <see cref="ApplyDefaults"/> -
     /// none of the class-level defaults match what a trap field needs. Duration is shown; its default is also set there.
     /// </summary>
     internal class TrapForm : IRedeemStep2Form, IForcesValuesOnSave, IAppliesDefaultsOnSelect
@@ -24,6 +24,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private const float DefaultSpawnRadius = 25f;
 
         private RedeemData m_working;
+        private readonly DamageTabForm m_damageTab = new DamageTabForm();
 
         private InputField m_announceMessage;
         private InputField m_duration;
@@ -34,11 +35,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public void Build(GameObject parent)
         {
-            // Four rows: in a scroll view like WindmillForm, whose bar only shows when the rows don't fit.
-            GameObject content = ScrollableList.CreateFixed(parent, "TrapScroll",
-                new Vector2(0f, RedeemWizard.BodyTopY), RedeemWizard.Step2FieldWidth, RedeemWizard.Step2ContentHeight,
-                backgroundColor: Color.clear, autoHideScrollbar: true);
-            var layout = new Step2RowLayout(content, 0f);
+            Step2RowLayout layout = m_damageTab.BuildTabs(parent);
 
             m_announceMessage = layout.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
                 "", "Optional announcement", v => m_working.spawnAbilityData.announceMessage = v, defaultValue: DefaultAnnounceMessage);
@@ -55,7 +52,8 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => m_spawnRadius = layout.FloatRow("Spawn radius", "Radius around the target the traps can spawn within, in meters.",
                     DefaultSpawnRadius, v => m_working.spawnAbilityData.spawnRadius = v, defaultValue: DefaultSpawnRadius));
 
-            ScrollableList.SetContentHeight(content, Mathf.Abs(layout.CurrentY));
+            m_damageTab.Build(layout, CreateDefaultDamage(),
+                HitData.DamageType.Blunt | HitData.DamageType.Pierce, HitData.DamageType.Chop | HitData.DamageType.Pickaxe);
         }
 
         public void Populate(RedeemData working)
@@ -69,6 +67,14 @@ namespace WizshBoneTwitchIntegration.Gui
             m_maxToSpawn.text = (data.maxToSpawn ?? DefaultMaxToSpawn).ToString();
             m_spawnDelay.text = (data.spawnDelay ?? DefaultSpawnDelay).ToString("G");
             m_spawnRadius.text = (data.spawnRadius ?? DefaultSpawnRadius).ToString("G");
+
+            m_damageTab.Populate(data);
+        }
+
+        // For a new redeem and for the reset buttons of the Damage tab.
+        private static DamageData CreateDefaultDamage()
+        {
+            return new DamageData { blunt = 50f, pierce = 50f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.35f };
         }
 
         public void ApplyDefaults(RedeemData working)
@@ -84,7 +90,7 @@ namespace WizshBoneTwitchIntegration.Gui
             data.maxToSpawn = DefaultMaxToSpawn;
             data.spawnDelay = DefaultSpawnDelay;
             data.spawnRadius = DefaultSpawnRadius;
-            data.damage = new DamageData { blunt = 50f, pierce = 50f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.35f };
+            data.damage = CreateDefaultDamage();
         }
 
         public void ApplyForcedValues(RedeemData working)

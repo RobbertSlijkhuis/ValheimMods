@@ -22,6 +22,93 @@ namespace WizshBoneTwitchIntegration.Helpers
             return TwitchPersistentDamage.IsNearRecentHit(source.transform.position);
         }
 
+        /// <summary>
+        /// Whether the redeem's "Damage ships" / "Damage structures" setting keeps this object from being damaged. A ship
+        /// has a WearNTear too, but only follows "Damage ships".
+        /// </summary>
+        public static bool IsProtectedObject(TwitchPersistentDamage persistentDamage, GameObject target)
+        {
+            if (persistentDamage == null || target == null)
+                return false;
+
+            if (target.GetComponent<Ship>() != null)
+                return !persistentDamage.m_damageShips;
+
+            return target.GetComponent<WearNTear>() != null && !persistentDamage.m_damageStructures;
+        }
+
+        /// <summary>
+        /// Whether the redeem's "Damage bosses" / "Damage ships" / "Damage structures" settings keep the target from being
+        /// damaged by the source.
+        /// </summary>
+        public static bool IsProtectedTarget(GameObject source, GameObject target)
+        {
+            if (source == null || target == null)
+                return false;
+
+            return IsProtectedBossHit(source, target.GetComponent<Character>())
+                || IsProtectedObject(source.GetComponentInParent<TwitchPersistentDamage>(), target);
+        }
+
+        // The projectile whose area hit (Projectile.DoAOE) is running now, null outside of one.
+        private static Projectile s_areaHitProjectile;
+
+        public static void BeginAreaHit(Projectile projectile) => s_areaHitProjectile = projectile;
+
+        public static void EndAreaHit() => s_areaHitProjectile = null;
+
+        /// <summary>
+        /// Whether Projectile.IsValidTarget should reject this target. A protected boss always: the projectile passes
+        /// through it, so it explodes on something else and the boss gets no hit at all, no status effect either. A
+        /// protected ship or structure only during the area hit: it does explode on those, and the damage of that direct
+        /// hit is withheld by <see cref="WithholdDirectHit"/>.
+        /// </summary>
+        public static bool IsRejectedProjectileTarget(Projectile projectile, GameObject target)
+        {
+            if (IsProtectedBossHit(projectile.gameObject, target.GetComponent<Character>()))
+                return true;
+
+            return s_areaHitProjectile == projectile
+                && IsProtectedObject(projectile.GetComponentInParent<TwitchPersistentDamage>(), target);
+        }
+
+        /// <summary>What <see cref="WithholdDirectHit"/> took from a projectile, to give back after the hit.</summary>
+        public class WithheldHit
+        {
+            public HitData.DamageTypes damage;
+            public float attackForce;
+        }
+
+        /// <summary>
+        /// Before Projectile.OnHit: a redeem's projectile without an area damages the object it hits directly. When that
+        /// is a protected ship or structure, the damage and push are taken away for this hit, so it still explodes. Null
+        /// when nothing was taken.
+        /// </summary>
+        public static WithheldHit WithholdDirectHit(Projectile projectile, Collider collider)
+        {
+            // With an area, only the area hit deals damage (see IsRejectedProjectileTarget).
+            if (collider == null || projectile.m_aoe > 0f)
+                return null;
+
+            if (!IsProtectedObject(projectile.GetComponentInParent<TwitchPersistentDamage>(), Projectile.FindHitObject(collider)))
+                return null;
+
+            WithheldHit withheld = new WithheldHit { damage = projectile.m_damage, attackForce = projectile.m_attackForce };
+            projectile.m_damage = new HitData.DamageTypes();
+            projectile.m_attackForce = 0f;
+            return withheld;
+        }
+
+        /// <summary>After the hit: the projectile can still hit something else (Projectile.m_onlyStopOnTerrain).</summary>
+        public static void RestoreDirectHit(Projectile projectile, WithheldHit withheld)
+        {
+            if (withheld == null || projectile == null)
+                return;
+
+            projectile.m_damage = withheld.damage;
+            projectile.m_attackForce = withheld.attackForce;
+        }
+
         // Smite's rod: the AOE_ROD object in lightningAOE. By design it keeps its prefab's own damage (a small target that
         // rarely hits, but hits hard); the redeem's damage only sets the area Aoe.
         private const string SmiteRodName = "AOE_ROD";

@@ -207,6 +207,14 @@ namespace WizshBoneTwitchIntegration.Commands
             m_report.Check(ProgressionHelper.IsAllowed("__wbti_test_cond", "", "__wbti_test_cond"), "Conditions: an assumed unlock is allowed");
             m_report.Check(!ProgressionHelper.IsAllowed("", "__wbti_test_cond", "__WBTI_TEST_COND"), "Conditions: an assumed lock (any case) is not allowed");
             m_report.Check(!ProgressionHelper.IsAllowed("__wbti_test_cond", "", null), "Conditions: an unknown unlock is never met");
+
+            // The filter before the creature and chest loot picks: a blocked creature is left out.
+            List<CreatureData> allowed = CreatureHelper.FindAllowedByConditions(new List<CreatureData>
+            {
+                new CreatureData { prefabName = "Boar", unlockCondition = "__wbti_test_cond" },
+                new CreatureData { prefabName = "Neck", lockCondition = "__wbti_test_cond" },
+            });
+            m_report.Check(allowed.Count == 1 && allowed[0].prefabName == "Neck", "Conditions: a blocked creature is left out before the pick");
         }
 
         /// <summary>

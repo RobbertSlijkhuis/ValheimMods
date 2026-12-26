@@ -4,8 +4,8 @@ using UnityEngine.UI;
 namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
-    /// The small "General"/"Damage" tab switcher shared by every step-2 form that has a Damage
-    /// tab (Detonate + Windmill/Smite/Rain/Meteor/Trap/Root/LogRain) - two tab buttons at the top
+    /// The small "General"/"Damage" tab switcher of a step-2 form with a Damage tab, owned by its
+    /// <see cref="DamageTabForm"/> - two tab buttons at the top
     /// of the form's content area, and two content roots toggled via SetActive. Mirrors
     /// <see cref="SelectorList"/>'s own "capture the default color, recolor on select" highlight
     /// pattern, reusing <see cref="ShellSidebar.TabActiveColor"/> for the selected tab.
@@ -18,6 +18,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         private Image m_generalBg;
         private Image m_damageBg;
+        private Button m_damageButton;
         private Color m_defaultColor;
 
         private GameObject m_scrollContent;
@@ -38,11 +39,18 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public void Build(GameObject parent)
         {
-            float tabY = RedeemWizard.BodyTopY;
+            // The tab row's background: the same card as the field cards under it, equally wide and lined up with them
+            // (they leave room for the scrollbar on the right). It starts a RowGap under the step indicator card.
+            GameObject tabRow = GuiHelper.CreateCard(parent,
+                new Vector2(-ScrollableList.ScrollbarWidth / 2f, RedeemWizard.BodyTopY),
+                RedeemWizard.Step2FieldWidth - ScrollableList.ScrollbarWidth, TabHeight);
+
+            // A button is positioned by its center.
+            float tabY = -TabHeight / 2f;
 
             GameObject generalBtnObj = GuiHelper.CreateButton(
                 text: "General",
-                parent: parent.transform,
+                parent: tabRow.transform,
                 anchorMin: new Vector2(0.5f, 1f),
                 anchorMax: new Vector2(0.5f, 1f),
                 position: new Vector2(-(TabWidth + TabGap) / 2f, tabY),
@@ -57,7 +65,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
             GameObject damageBtnObj = GuiHelper.CreateButton(
                 text: "Damage",
-                parent: parent.transform,
+                parent: tabRow.transform,
                 anchorMin: new Vector2(0.5f, 1f),
                 anchorMax: new Vector2(0.5f, 1f),
                 position: new Vector2((TabWidth + TabGap) / 2f, tabY),
@@ -66,10 +74,12 @@ namespace WizshBoneTwitchIntegration.Gui
             );
             damageBtnObj.SetActive(true);
             m_damageBg = damageBtnObj.GetComponent<Image>();
-            damageBtnObj.GetComponent<Button>().onClick.AddListener(() => SelectTab(false));
+            m_damageButton = damageBtnObj.GetComponent<Button>();
+            m_damageButton.onClick.AddListener(() => SelectTab(false));
             GuiHelper.KeepInteractiveInViewOnly(damageBtnObj);
 
-            float contentTopY = tabY - TabHeight - RedeemWizard.RowGap;
+            // No gap: the tabs connect to the first card under them.
+            float contentTopY = RedeemWizard.BodyTopY - TabHeight;
 
             // One shared scroll container for both panes - only one is ever visible at a time, so
             // one scrollbar (recomputed on every tab switch/row rebuild) is simpler than juggling
@@ -78,10 +88,10 @@ namespace WizshBoneTwitchIntegration.Gui
                 parent, "TabContent",
                 anchoredPosition: new Vector2(0f, contentTopY),
                 width: RedeemWizard.Step2FieldWidth,
-                // The tab buttons + gap eat into the same overall span Step2ContentHeight already
+                // The tab buttons eat into the same overall span Step2ContentHeight already
                 // measures from BodyTopY, so the content box below them gets that much less height.
-                height: RedeemWizard.Step2ContentHeight - TabHeight - RedeemWizard.RowGap,
-                autoHideScrollbar: true);
+                height: RedeemWizard.Step2ContentHeight - TabHeight,
+                backgroundColor: Color.clear, autoHideScrollbar: true);
 
             GeneralRoot = UIContainer.Create(m_scrollContent, "General");
             DamageRoot = UIContainer.Create(m_scrollContent, "Damage");
@@ -104,6 +114,20 @@ namespace WizshBoneTwitchIntegration.Gui
             if (!m_generalActive)
                 ScrollableList.SetContentHeight(m_scrollContent, m_damageHeight);
         }
+
+        /// <summary>
+        /// For a form whose current settings can't deal damage (a Door that isn't a drawbridge): the Damage tab stays
+        /// visible but greyed out, and the General tab is shown.
+        /// </summary>
+        public void SetDamageEnabled(bool enabled)
+        {
+            m_damageButton.interactable = enabled;
+
+            if (!enabled && !m_generalActive)
+                ShowGeneral();
+        }
+
+        public void ShowGeneral() => SelectTab(true);
 
         private void SelectTab(bool general)
         {

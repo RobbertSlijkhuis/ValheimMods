@@ -433,6 +433,7 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new TestCommand());
             CommandManager.Instance.AddConsoleCommand(new TestWeatherCommand());
             CommandManager.Instance.AddConsoleCommand(new TestIceDecalCommand());
+            CommandManager.Instance.AddConsoleCommand(new TestLevelEffectsCommand());
             CommandManager.Instance.AddConsoleCommand(new UseRedeemCommand());
             CommandManager.Instance.AddConsoleCommand(new ScanCommand());
             CommandManager.Instance.AddConsoleCommand(new UnclaimCommand());

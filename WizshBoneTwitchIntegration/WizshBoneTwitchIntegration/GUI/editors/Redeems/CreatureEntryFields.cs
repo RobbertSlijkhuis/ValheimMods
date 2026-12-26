@@ -269,6 +269,15 @@ namespace WizshBoneTwitchIntegration.Gui
 
         private static void BuildSpawnTab(Step2RowLayout layout, CreatureData creature)
         {
+            List<DropdownOption> conditionOptions = RedeemWizard.GetAvailableConditionOptions();
+            layout.PairRow(
+                () => layout.DropdownRow("Add condition", "The creature only spawns once this condition is met. None = always.",
+                    RedeemPrefabCatalog.EnsureIncludesCurrentValue(conditionOptions, creature.unlockCondition), creature.unlockCondition ?? "",
+                    v => creature.unlockCondition = v, defaultValue: ""),
+                () => layout.DropdownRow("Remove condition", "The creature no longer spawns once this condition is met. None = never removed.",
+                    RedeemPrefabCatalog.EnsureIncludesCurrentValue(conditionOptions, creature.lockCondition), creature.lockCondition ?? "",
+                    v => creature.lockCondition = v, defaultValue: ""));
+
             List<DropdownOption> positionOptions = RedeemPrefabCatalog.EnsureIncludesCurrentValue(PositionOptions, creature.position);
             layout.PairRow(
                 () => layout.DropdownRow("Position", $"Where the creature spawns, relative to the player (or to the chest, for a chest's loot). World position treats the {Emphasis.Of("Position offset")} below as absolute world coordinates.",

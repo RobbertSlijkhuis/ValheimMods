@@ -234,7 +234,16 @@ namespace WizshBoneTwitchIntegration.Helpers
                 throw new RedeemException("To many spawned creatures", ExceptionType.Warning);
             }
 
-            List<CreatureData> spawnList = ResolveSpawnList(redeem.creatureData);
+            // Before the random pick, so it can't land on a creature that then doesn't spawn.
+            List<CreatureData> allowed = FindAllowedByConditions(redeem.creatureData.list);
+
+            if (allowed.Count == 0)
+            {
+                customRewardEvent.RejectReason = "none of this redeem's creatures can spawn right now!";
+                throw new RedeemException("None of the redeem's creatures are allowed by their conditions", ExceptionType.Warning);
+            }
+
+            List<CreatureData> spawnList = ResolveSpawnList(allowed, redeem.creatureData.random, customRewardEvent);
 
             if (Player.m_localPlayer.InInterior() && CancelRedeemCauseOfDungeon(spawnList))
             {
@@ -244,9 +253,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             foreach (CreatureData creature in spawnList)
             {
-                if (!ProgressionHelper.IsAllowed(creature.unlockCondition, creature.lockCondition))
-                    continue;
-
                 if (IsAtMaxSpawned(creature))
                 {
                     customRewardEvent.RejectReason = $"the maximum spawned limit of {creature.prefabName} has been reached!";
@@ -689,13 +695,18 @@ namespace WizshBoneTwitchIntegration.Helpers
             return existing + alsoPlanned >= creature.maxSpawned;
         }
 
-        // The creatures a SpawnCreature redeem fires: the whole list, or with "pick one at random" on,
-        // one entry drawn from the entries that are allowed here and aren't at their Max spawned limit.
-        private static List<CreatureData> ResolveSpawnList(SpawnCreatureData creatureData)
+        /// <summary>The creatures whose add/remove conditions allow them now, by this player's progression.</summary>
+        public static List<CreatureData> FindAllowedByConditions(List<CreatureData> creatures)
         {
-            List<CreatureData> source = creatureData.list;
+            return creatures.FindAll(c => ProgressionHelper.IsAllowed(c.unlockCondition, c.lockCondition));
+        }
 
-            if (creatureData.random)
+        // The creatures a SpawnCreature redeem fires: the whole list (already filtered on the conditions), or with
+        // "pick one at random" on, one entry drawn from the entries that are allowed here and aren't at their Max
+        // spawned limit.
+        private static List<CreatureData> ResolveSpawnList(List<CreatureData> source, bool random, CustomRewardEvent customRewardEvent)
+        {
+            if (random)
             {
                 if (Player.m_localPlayer.InInterior())
                 {
@@ -706,7 +717,10 @@ namespace WizshBoneTwitchIntegration.Helpers
                 source = source.FindAll(c => !IsAtMaxSpawned(c));
 
                 if (source.Count == 0)
+                {
+                    customRewardEvent.RejectReason = "none of this redeem's creatures can spawn right now!";
                     throw new RedeemException("No valid creatures available to spawn!", ExceptionType.Warning);
+                }
 
                 source = new List<CreatureData> { GetRandomCreatureData(source) };
             }

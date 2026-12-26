@@ -45,7 +45,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 "Triggers a blinding flash and loud bang near the streamer, disorienting them briefly."),
             new RedeemEffectInfo(RedeemType.Mist, "Mist",
                 "Spawns a lingering Mistlands mist cloud around the streamer."),
-            new RedeemEffectInfo(RedeemType.Door, "Doors of Doom",
+            new RedeemEffectInfo(RedeemType.Door, "Doors/Drawbridges",
                 "Spawns a stack of doors around the streamer, boxing them in until they break out."),
             new RedeemEffectInfo(RedeemType.Windmill, "Windmills of Death",
                 "Spawns spinning windmill blades around the streamer."),

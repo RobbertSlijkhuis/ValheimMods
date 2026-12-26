@@ -27,7 +27,7 @@ choosing an effect, configuring it and setting up the channel point reward. Avai
 - **Terrain edit**, spawning sinkholes to trap the unsuspecting streamer
 - **Smite** (lightning), **Meteors**, **Roots**, **Traps**
 - **Fish rain**, **Log rain** and **Boat rain**
-- **Doors of Doom** and **Windmills of Death**
+- **Doors/Drawbridges** and **Windmills of Death**
 - **Mist**, **Flashbang** and **Detonate fish**
 
 A redeem requires at least a point cost and a title. You can also add cooldowns, and make redeems

@@ -8,10 +8,10 @@ namespace WizshBoneTwitchIntegration.Gui
     /// <summary>
     /// Step-2 form for BoatRain ("BOATPOCALYPSE") - a Rain variant that always rains boats, the
     /// same relationship LogRain has to logs, so its defaults can be tuned separately from Rain's
-    /// fish. Only Announcement + Allow drops/Duration + Min/Max + Spawn delay/radius are shown.
-    /// The boat prefab (<c>spawns</c>), Accuracy, Ground offset and the Damage tab are hidden and
+    /// fish. Only Announcement + Allow drops/Duration + Min/Max + Spawn delay/radius and the Damage
+    /// tab are shown. The boat prefab (<c>spawns</c>), Accuracy and Ground offset are hidden and
     /// only ever set by <see cref="ApplyDefaults"/> - the class-level defaults don't match what a
-    /// boat rain needs (no drops, 50 m spawn height, blunt damage scaled to the target).
+    /// boat rain needs (no drops, 50 m spawn height).
     /// </summary>
     internal class BoatRainForm : IRedeemStep2Form, IAppliesDefaultsOnSelect
     {
@@ -30,6 +30,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private const float DefaultSpawnRadius = 15f;
 
         private RedeemData m_working;
+        private readonly DamageTabForm m_damageTab = new DamageTabForm();
 
         private Toggle m_allowDrops;
         private InputField m_announceMessage;
@@ -41,10 +42,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public void Build(GameObject parent)
         {
-            GameObject content = ScrollableList.CreateFixed(parent, "BoatRainScroll",
-                new Vector2(0f, RedeemWizard.BodyTopY), RedeemWizard.Step2FieldWidth, RedeemWizard.Step2ContentHeight,
-                backgroundColor: Color.clear, autoHideScrollbar: true);
-            var layout = new Step2RowLayout(content, 0f);
+            Step2RowLayout layout = m_damageTab.BuildTabs(parent);
 
             m_announceMessage = layout.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
                 "", "Optional announcement", v => m_working.spawnAbilityData.announceMessage = v, defaultValue: DefaultAnnounceMessage);
@@ -64,7 +62,8 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => m_spawnRadius = layout.FloatRow("Spawn radius", "Radius around the target boats can spawn within, in meters.",
                     DefaultSpawnRadius, v => m_working.spawnAbilityData.spawnRadius = v, defaultValue: DefaultSpawnRadius));
 
-            ScrollableList.SetContentHeight(content, Mathf.Abs(layout.CurrentY));
+            m_damageTab.Build(layout, CreateDefaultDamage(),
+                HitData.DamageType.Blunt, HitData.DamageType.Chop | HitData.DamageType.Pickaxe);
         }
 
         public void Populate(RedeemData working)
@@ -79,6 +78,14 @@ namespace WizshBoneTwitchIntegration.Gui
             m_maxToSpawn.text = (data.maxToSpawn ?? DefaultMaxToSpawn).ToString();
             m_spawnDelay.text = (data.spawnDelay ?? DefaultSpawnDelay).ToString("G");
             m_spawnRadius.text = (data.spawnRadius ?? DefaultSpawnRadius).ToString("G");
+
+            m_damageTab.Populate(data);
+        }
+
+        // For a new redeem and for the reset buttons of the Damage tab.
+        private static DamageData CreateDefaultDamage()
+        {
+            return new DamageData { blunt = 50f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.4f };
         }
 
         public void ApplyDefaults(RedeemData working)
@@ -95,7 +102,7 @@ namespace WizshBoneTwitchIntegration.Gui
             data.maxToSpawn = DefaultMaxToSpawn;
             data.spawnDelay = DefaultSpawnDelay;
             data.spawnRadius = DefaultSpawnRadius;
-            data.damage = new DamageData { blunt = 50f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.4f };
+            data.damage = CreateDefaultDamage();
         }
     }
 }

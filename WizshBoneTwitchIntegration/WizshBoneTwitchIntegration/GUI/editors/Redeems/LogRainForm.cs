@@ -13,7 +13,7 @@ namespace WizshBoneTwitchIntegration.Gui
     /// Log prefab(s) is hidden until
     /// it's finished (<see cref="ShowLogPicker"/>) - a fresh selection is forced onto the 8 default
     /// per-biome logs via <see cref="ApplyDefaults"/> meanwhile. Accuracy/Ground offset/Drop
-    /// velocity and the Damage tab are hidden too - their values only ever come from
+    /// velocity are hidden too - their values only ever come from
     /// <see cref="ApplyDefaults"/>, which is why every one of them is set there rather than left to
     /// the class-level defaults.
     /// </summary>
@@ -34,6 +34,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private const float DefaultSpawnRadius = 15f;
 
         private RedeemData m_working;
+        private readonly DamageTabForm m_damageTab = new DamageTabForm();
 
         private SearchableChecklist m_logs;
         private Toggle m_allowDrops;
@@ -46,10 +47,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public void Build(GameObject parent)
         {
-            GameObject content = ScrollableList.CreateFixed(parent, "LogRainScroll",
-                new Vector2(0f, RedeemWizard.BodyTopY), RedeemWizard.Step2FieldWidth, RedeemWizard.Step2ContentHeight,
-                backgroundColor: Color.clear, autoHideScrollbar: true);
-            var layout = new Step2RowLayout(content, 0f);
+            Step2RowLayout layout = m_damageTab.BuildTabs(parent);
 
             if (ShowLogPicker)
                 m_logs = layout.ChecklistRow("Log prefab(s)", "Which log prefabs this redeem rains. Checking 'Biome specific' replaces the selection with the 8 default per-biome logs.",
@@ -72,7 +70,8 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => m_spawnRadius = layout.FloatRow("Spawn radius", "Radius around the target logs can spawn within, in meters.",
                     DefaultSpawnRadius, v => m_working.spawnAbilityData.spawnRadius = v, defaultValue: DefaultSpawnRadius));
 
-            ScrollableList.SetContentHeight(content, Mathf.Abs(layout.CurrentY));
+            m_damageTab.Build(layout, CreateDefaultDamage(),
+                HitData.DamageType.Blunt | HitData.DamageType.Pierce, HitData.DamageType.Chop | HitData.DamageType.Pickaxe);
         }
 
         private static List<DropdownOption> BuildLogOptions()
@@ -118,6 +117,14 @@ namespace WizshBoneTwitchIntegration.Gui
             m_maxToSpawn.text = (data.maxToSpawn ?? DefaultMaxToSpawn).ToString();
             m_spawnDelay.text = (data.spawnDelay ?? DefaultSpawnDelay).ToString("G");
             m_spawnRadius.text = (data.spawnRadius ?? DefaultSpawnRadius).ToString("G");
+
+            m_damageTab.Populate(data);
+        }
+
+        // For a new redeem and for the reset buttons of the Damage tab.
+        private static DamageData CreateDefaultDamage()
+        {
+            return new DamageData { blunt = 50f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.3f };
         }
 
         public void ApplyDefaults(RedeemData working)
@@ -134,7 +141,7 @@ namespace WizshBoneTwitchIntegration.Gui
             data.maxToSpawn = DefaultMaxToSpawn;
             data.spawnDelay = DefaultSpawnDelay;
             data.spawnRadius = DefaultSpawnRadius;
-            data.damage = new DamageData { blunt = 50f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.3f };
+            data.damage = CreateDefaultDamage();
         }
     }
 }

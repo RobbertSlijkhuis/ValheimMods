@@ -1,13 +1,15 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
-    /// Step-2 form for Door ("Doors of Doom") - one of the 9 SpawnAbilityFamily sub-types, all
-    /// sharing <see cref="SpawnAbilityData"/>. No Damage tab (doors don't damage). Ground offset
+    /// Step-2 form for Door ("Doors/Drawbridges") - one of the 9 SpawnAbilityFamily sub-types, all
+    /// sharing <see cref="SpawnAbilityData"/>. The Damage tab is greyed out unless the door is a
+    /// drawbridge, the only doors that deal damage (<see cref="SpawnAbilityNormalizer.DoorDealsDamage"/>). Ground offset
     /// and Snap to terrain are hidden and forced on save (snap = true, offset = per-prefab, default 0), as is Allow
     /// drops: <see cref="SpawnAbilityData.allowDrops"/> defaults to <c>true</c> at the class level
     /// while the intended behavior here is always <c>false</c> - these need an explicit
@@ -39,6 +41,7 @@ namespace WizshBoneTwitchIntegration.Gui
         };
 
         private RedeemData m_working;
+        private readonly DamageTabForm m_damageTab = new DamageTabForm();
 
         private SearchableDropdown m_doorPrefab;
         private InputField m_announceMessage;
@@ -51,32 +54,30 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public void Build(GameObject parent)
         {
-            GameObject content = ScrollableList.CreateFixed(parent, "DoorScroll",
-                new Vector2(0f, RedeemWizard.BodyTopY), RedeemWizard.Step2FieldWidth, RedeemWizard.Step2ContentHeight,
-                backgroundColor: Color.clear, autoHideScrollbar: true);
-            var layout = new Step2RowLayout(content, 0f);
+            Step2RowLayout layout = m_damageTab.BuildTabs(parent);
 
-            m_doorPrefab = layout.DropdownRow("Door prefab", "Which door prefab gets spawned.",
+            m_doorPrefab = layout.DropdownRow("Door/Drawbridge prefab", $"Which door or drawbridge gets spawned. Choosing a drawbridge enables the {Emphasis.Of("Damage")} tab.",
                 RedeemPrefabCatalog.DoorPrefabs, DefaultDoorPrefab, SetDoorPrefab, defaultValue: DefaultDoorPrefab);
             m_announceMessage = layout.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
                 "", "Optional announcement", v => m_working.spawnAbilityData.announceMessage = v, defaultValue: DefaultAnnounceMessage);
             layout.PairRow(
-                () => m_duration = layout.IntRow("Duration", "How long the spawned doors last before they clean themselves up, in seconds (0 = indefinite).",
+                () => m_duration = layout.IntRow("Duration", "How long the spawned doors/drawbridges last before they clean themselves up, in seconds (0 = indefinite).",
                     DefaultDuration, v => m_working.spawnAbilityData.duration = v, defaultValue: DefaultDuration),
-                () => m_doorInterval = layout.FloatRow("Door interval", "Interval in seconds at which spawned doors toggle open/closed (0 = disabled).",
+                () => m_doorInterval = layout.FloatRow("Door interval", "Interval in seconds at which spawned doors/drawbridges toggle open/closed (0 = disabled).",
                     DefaultDoorInterval, v => m_working.spawnAbilityData.doorInterval = v, defaultValue: DefaultDoorInterval));
             layout.PairRow(
-                () => m_minToSpawn = layout.IntRow("Min to spawn", "Minimum number of doors spawned.",
+                () => m_minToSpawn = layout.IntRow("Min to spawn", "Minimum number of doors/drawbridges spawned.",
                     DefaultMinToSpawn, v => m_working.spawnAbilityData.minToSpawn = v, defaultValue: DefaultMinToSpawn),
                 () => m_maxToSpawn = layout.IntRow("Max to spawn", $"Max allowed to spawn (count is randomized if {Emphasis.Of("Min")} is less).",
                     DefaultMaxToSpawn, v => m_working.spawnAbilityData.maxToSpawn = v, defaultValue: DefaultMaxToSpawn));
             layout.PairRow(
-                () => m_spawnDelay = layout.FloatRow("Spawn delay", "Time in seconds between each door spawning.",
+                () => m_spawnDelay = layout.FloatRow("Spawn delay", "Time in seconds between each door/drawbridge spawning.",
                     DefaultSpawnDelay, v => m_working.spawnAbilityData.spawnDelay = v, defaultValue: DefaultSpawnDelay),
-                () => m_spawnRadius = layout.FloatRow("Spawn radius", "Radius around the target the doors can spawn within, in meters.",
+                () => m_spawnRadius = layout.FloatRow("Spawn radius", "Radius around the target the doors/drawbridges can spawn within, in meters.",
                     DefaultSpawnRadius, v => m_working.spawnAbilityData.spawnRadius = v, defaultValue: DefaultSpawnRadius));
 
-            ScrollableList.SetContentHeight(content, Mathf.Abs(layout.CurrentY));
+            m_damageTab.Build(layout, CreateDefaultDamage(),
+                HitData.DamageType.Blunt, HitData.DamageType.Chop | HitData.DamageType.Pickaxe);
         }
 
         private void SetDoorPrefab(string prefabName)
@@ -84,6 +85,7 @@ namespace WizshBoneTwitchIntegration.Gui
             m_working.spawnAbilityData.spawns = string.IsNullOrEmpty(prefabName)
                 ? new List<string>()
                 : new List<string> { prefabName };
+            m_damageTab.SetDamageEnabled(SpawnAbilityNormalizer.DoorDealsDamage(prefabName));
         }
 
         public void Populate(RedeemData working)
@@ -100,7 +102,15 @@ namespace WizshBoneTwitchIntegration.Gui
             m_maxToSpawn.text = (data.maxToSpawn ?? DefaultMaxToSpawn).ToString();
             m_spawnDelay.text = (data.spawnDelay ?? DefaultSpawnDelay).ToString("G");
             m_spawnRadius.text = (data.spawnRadius ?? DefaultSpawnRadius).ToString("G");
+
+            data.damage ??= CreateDefaultDamage();
+            m_damageTab.Populate(data.damage);
+            m_damageTab.SetDamageEnabled(SpawnAbilityNormalizer.DoorDealsDamage(currentDoor));
         }
+
+        // For a new redeem, one without a damage block and the reset buttons of the Damage tab. The same default as at
+        // redemption time.
+        private static DamageData CreateDefaultDamage() => SpawnAbilityNormalizer.CreateDefaultDoorDamage();
 
         public void ApplyDefaults(RedeemData working)
         {
@@ -114,6 +124,7 @@ namespace WizshBoneTwitchIntegration.Gui
             data.maxToSpawn = DefaultMaxToSpawn;
             data.spawnDelay = DefaultSpawnDelay;
             data.spawnRadius = DefaultSpawnRadius;
+            data.damage = CreateDefaultDamage();
         }
 
         public void ApplyForcedValues(RedeemData working)
@@ -135,6 +146,10 @@ namespace WizshBoneTwitchIntegration.Gui
             working.spawnAbilityData.groundOffset = prefab != null && GroundOffsetByPrefab.TryGetValue(prefab, out float offset)
                 ? offset
                 : DefaultGroundOffset;
+
+            // The same rule as at redemption time: only a drawbridge keeps its damage. For another door the Damage tab was
+            // greyed out.
+            SpawnAbilityNormalizer.Door(working.spawnAbilityData);
         }
     }
 }

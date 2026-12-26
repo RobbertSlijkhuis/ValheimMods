@@ -8,9 +8,9 @@ namespace WizshBoneTwitchIntegration.Gui
     /// <summary>
     /// Step-2 form for Windmill ("Windmills of Death") - all 7 fields kept. Implements
     /// <see cref="IForcesValuesOnSave"/> since the prefab is always the dedicated "Windmill_WBTI"
-    /// clone, never user-editable. Allow drops/Break on destroy/Ground offset/Snap to terrain and
-    /// the Damage tab are hidden (no tabs at all) and only ever set by <see cref="ApplyDefaults"/> -
-    /// none of the class-level defaults match what windmills need.
+    /// clone, never user-editable. Allow drops/Break on destroy/Ground offset/Snap to terrain
+    /// are hidden and only ever set by <see cref="ApplyDefaults"/> - none of the class-level defaults
+    /// match what windmills need.
     /// </summary>
     internal class WindmillForm : IRedeemStep2Form, IForcesValuesOnSave, IAppliesDefaultsOnSelect
     {
@@ -26,6 +26,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private const float DefaultSpawnRadius = 30f;
 
         private RedeemData m_working;
+        private readonly DamageTabForm m_damageTab = new DamageTabForm();
 
         private InputField m_announceMessage;
         private InputField m_duration;
@@ -37,10 +38,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public void Build(GameObject parent)
         {
-            GameObject content = ScrollableList.CreateFixed(parent, "WindmillScroll",
-                new Vector2(0f, RedeemWizard.BodyTopY), RedeemWizard.Step2FieldWidth, RedeemWizard.Step2ContentHeight,
-                backgroundColor: Color.clear, autoHideScrollbar: true);
-            var layout = new Step2RowLayout(content, 0f);
+            Step2RowLayout layout = m_damageTab.BuildTabs(parent);
 
             m_announceMessage = layout.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
                 "", "Optional announcement", v => m_working.spawnAbilityData.announceMessage = v, defaultValue: DefaultAnnounceMessage);
@@ -62,7 +60,8 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => m_spawnRadius = layout.FloatRow("Spawn radius", "Radius around the target the windmills can spawn within, in meters.",
                     DefaultSpawnRadius, v => m_working.spawnAbilityData.spawnRadius = v, defaultValue: DefaultSpawnRadius));
 
-            ScrollableList.SetContentHeight(content, Mathf.Abs(layout.CurrentY));
+            m_damageTab.Build(layout, CreateDefaultDamage(),
+                HitData.DamageType.Blunt | HitData.DamageType.Slash, HitData.DamageType.Chop | HitData.DamageType.Pickaxe);
         }
 
         public void Populate(RedeemData working)
@@ -77,6 +76,14 @@ namespace WizshBoneTwitchIntegration.Gui
             m_spawnDelay.text = (data.spawnDelay ?? DefaultSpawnDelay).ToString("G");
             m_spawnRadius.text = (data.spawnRadius ?? DefaultSpawnRadius).ToString("G");
             m_rotationSpeed.text = data.windmillRotationSpeed.ToString("G");
+
+            m_damageTab.Populate(data);
+        }
+
+        // For a new redeem and for the reset buttons of the Damage tab.
+        private static DamageData CreateDefaultDamage()
+        {
+            return new DamageData { blunt = 100f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.15f };
         }
 
         public void ApplyDefaults(RedeemData working)
@@ -93,7 +100,7 @@ namespace WizshBoneTwitchIntegration.Gui
             data.maxToSpawn = DefaultMaxToSpawn;
             data.spawnDelay = DefaultSpawnDelay;
             data.spawnRadius = DefaultSpawnRadius;
-            data.damage = new DamageData { blunt = 100f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.15f };
+            data.damage = CreateDefaultDamage();
         }
 
         public void ApplyForcedValues(RedeemData working)

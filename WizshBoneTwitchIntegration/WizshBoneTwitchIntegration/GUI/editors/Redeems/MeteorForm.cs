@@ -11,10 +11,10 @@ namespace WizshBoneTwitchIntegration.Gui
     /// Meteor type dropdown bound to <c>prefabName</c> (an unset one, which an older editor never
     /// exposed, made <see cref="Helpers.SpawnAbilityHelper"/> silently fall back to
     /// a fish-rain shower prefab, same class of bug <see cref="RootForm"/> had for
-    /// <c>spawns</c>). Only Meteor type/Accuracy/Announcement + Min/Max + Spawn radius are shown.
+    /// <c>spawns</c>). Only Meteor type/Accuracy/Announcement + Min/Max + Spawn radius and the Damage tab are shown.
     /// Spawn delay is hidden (<see cref="ShowSpawnDelay"/>) and never written by
     /// <see cref="ApplyDefaults"/>, so a fresh redeem keeps the meteor prefab's own delay.
-    /// Ground offset/Is owner/Target type and the Damage tab are hidden too - their values only
+    /// Ground offset/Is owner/Target type are hidden too - their values only
     /// ever come from <see cref="ApplyDefaults"/>, since neither the class-level defaults
     /// (<c>isOwner = true</c>, <c>targetType = Caster</c>) nor the prefab match what meteors need.
     /// </summary>
@@ -33,6 +33,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private const float DefaultSpawnRadius = 15f;
 
         private RedeemData m_working;
+        private readonly DamageTabForm m_damageTab = new DamageTabForm();
 
         private SearchableDropdown m_prefabName;
         private InputField m_accuracy;
@@ -53,10 +54,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public void Build(GameObject parent)
         {
-            GameObject content = ScrollableList.CreateFixed(parent, "MeteorScroll",
-                new Vector2(0f, RedeemWizard.BodyTopY), RedeemWizard.Step2FieldWidth, RedeemWizard.Step2ContentHeight,
-                backgroundColor: Color.clear, autoHideScrollbar: true);
-            var layout = new Step2RowLayout(content, 0f);
+            Step2RowLayout layout = m_damageTab.BuildTabs(parent);
 
             // Leads the form - "which kind of meteor" is the obvious first decision, same
             // functional-primacy exception SpawnCreatureForm's prefabName field uses.
@@ -83,7 +81,8 @@ namespace WizshBoneTwitchIntegration.Gui
                     DefaultSpawnDelay, v => m_working.spawnAbilityData.spawnDelay = v, defaultValue: DefaultSpawnDelay);
             }
 
-            ScrollableList.SetContentHeight(content, Mathf.Abs(layout.CurrentY));
+            m_damageTab.Build(layout, CreateDefaultDamage(),
+                HitData.DamageType.Blunt | HitData.DamageType.Fire, HitData.DamageType.Chop | HitData.DamageType.Pickaxe);
         }
 
         public void Populate(RedeemData working)
@@ -105,6 +104,22 @@ namespace WizshBoneTwitchIntegration.Gui
             if (m_spawnDelay != null)
                 m_spawnDelay.text = (data.spawnDelay ?? DefaultSpawnDelay).ToString("G");
             m_spawnRadius.text = (data.spawnRadius ?? DefaultSpawnRadius).ToString("G");
+
+            m_damageTab.Populate(data);
+        }
+
+        // For a new redeem and for the reset buttons of the Damage tab.
+        private static DamageData CreateDefaultDamage()
+        {
+            return new DamageData
+            {
+                blunt = 40f,
+                chop = 0f,
+                fire = 120f,
+                pickaxe = 0f,
+                basedOnMaxHealthAndArmor = true,
+                maxHealthPercentage = 0.3f,
+            };
         }
 
         public void ApplyDefaults(RedeemData working)
@@ -119,15 +134,7 @@ namespace WizshBoneTwitchIntegration.Gui
             data.minToSpawn = DefaultMinToSpawn;
             data.maxToSpawn = DefaultMaxToSpawn;
             data.spawnRadius = DefaultSpawnRadius;
-            data.damage = new DamageData
-            {
-                blunt = 40f,
-                chop = 0f,
-                fire = 120f,
-                pickaxe = 0f,
-                basedOnMaxHealthAndArmor = true,
-                maxHealthPercentage = 0.3f,
-            };
+            data.damage = CreateDefaultDamage();
         }
     }
 }

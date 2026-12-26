@@ -6,11 +6,10 @@ using WizshBoneTwitchIntegration.Models;
 namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
-    /// Step-2 form for Smite - all 5 fields kept. Everything else is locked to make the lightningAOE prefab behave
+    /// Step-2 form for Smite - all 5 fields kept, plus the Damage tab. Everything else is locked to make the lightningAOE prefab behave
     /// correctly - confirmed via the effect-helper survey that these are genuinely the only fields
     /// with real effect on this type. Implements <see cref="IForcesValuesOnSave"/> for the locked
-    /// prefab/physics flags. Damage tab hidden for now (no tabs at all), so the damage block only
-    /// ever comes from <see cref="ApplyDefaults"/> - without it a fresh Smite would strike for nothing.
+    /// prefab/physics flags. The damage only sets the area: the rod keeps its prefab's own (DamageHelper.IsSmiteRod).
     /// </summary>
     internal class SmiteForm : IRedeemStep2Form, IForcesValuesOnSave, IAppliesDefaultsOnSelect
     {
@@ -23,6 +22,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private const float DefaultSpawnRadius = 20f;
 
         private RedeemData m_working;
+        private readonly DamageTabForm m_damageTab = new DamageTabForm();
 
         private InputField m_announceMessage;
         private InputField m_minToSpawn;
@@ -32,11 +32,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
         public void Build(GameObject parent)
         {
-            // Only 3 card rows - never needs scrolling, so skip ScrollableList entirely rather
-            // than reserving scrollbar width for a bar that would never appear.
-            GameObject content = GuiHelper.CreateFixedWidthContainer(parent, "SmiteContent",
-                new Vector2(0f, RedeemWizard.BodyTopY), RedeemWizard.Step2FieldWidth);
-            var layout = new Step2RowLayout(content, 0f, RedeemWizard.Step2FieldWidth);
+            Step2RowLayout layout = m_damageTab.BuildTabs(parent);
 
             m_announceMessage = layout.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
                 "", "Optional announcement", v => m_working.spawnAbilityData.announceMessage = v, defaultValue: DefaultAnnounceMessage);
@@ -50,6 +46,9 @@ namespace WizshBoneTwitchIntegration.Gui
                     DefaultSpawnDelay, v => m_working.spawnAbilityData.spawnDelay = v, defaultValue: DefaultSpawnDelay),
                 () => m_spawnRadius = layout.FloatRow("Spawn radius", "Radius around the target the strikes can land within, in meters.",
                     DefaultSpawnRadius, v => m_working.spawnAbilityData.spawnRadius = v, defaultValue: DefaultSpawnRadius));
+
+            m_damageTab.Build(layout, CreateDefaultDamage(),
+                HitData.DamageType.Lightning, HitData.DamageType.Chop | HitData.DamageType.Pickaxe);
         }
 
         public void Populate(RedeemData working)
@@ -62,6 +61,14 @@ namespace WizshBoneTwitchIntegration.Gui
             m_maxToSpawn.text = (data.maxToSpawn ?? DefaultMaxToSpawn).ToString();
             m_spawnDelay.text = (data.spawnDelay ?? DefaultSpawnDelay).ToString("G");
             m_spawnRadius.text = (data.spawnRadius ?? DefaultSpawnRadius).ToString("G");
+
+            m_damageTab.Populate(data);
+        }
+
+        // For a new redeem and for the reset buttons of the Damage tab.
+        private static DamageData CreateDefaultDamage()
+        {
+            return new DamageData { lightning = 50f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.3f };
         }
 
         public void ApplyDefaults(RedeemData working)
@@ -72,7 +79,7 @@ namespace WizshBoneTwitchIntegration.Gui
             data.maxToSpawn = DefaultMaxToSpawn;
             data.spawnDelay = DefaultSpawnDelay;
             data.spawnRadius = DefaultSpawnRadius;
-            data.damage = new DamageData { lightning = 50f, basedOnMaxHealthAndArmor = true, maxHealthPercentage = 0.3f };
+            data.damage = CreateDefaultDamage();
         }
 
         public void ApplyForcedValues(RedeemData working)

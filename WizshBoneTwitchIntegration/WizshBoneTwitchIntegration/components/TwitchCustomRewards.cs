@@ -968,7 +968,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 throw new RedeemException("Player is not alive", ExceptionType.Warning);
             }
 
-            // The dungeon filter and the Max spawned limits can leave nothing for the chest to spawn.
+            // The conditions, the dungeon filter and the Max spawned limits can leave nothing for the chest to spawn.
             if (!SurpriseChestHelper.HasEligibleLoot(redeem.chestData))
             {
                 customRewardEvent.RejectReason = "the surprise chest has nothing it can spawn right now!";

@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using Jotunn.Managers;
+using UnityEngine;
 using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Helpers
@@ -8,7 +10,7 @@ namespace WizshBoneTwitchIntegration.Helpers
     /// prefab where the type has only one that fits, the settings that prefab needs, and a damage block that exists.
     /// The editor forms force the same values when a redeem is saved through them, but a redeem saved before that,
     /// or a profile.yaml edited by hand, only gets them here. Changes the live <see cref="SpawnAbilityData"/>.
-    /// Door has nothing to normalize; the raw SpawnAbility type has no entry in SpawnAbilityHelper.Normalizers.
+    /// The raw SpawnAbility type has no entry in SpawnAbilityHelper.Normalizers.
     /// </summary>
     internal static class SpawnAbilityNormalizer
     {
@@ -16,6 +18,36 @@ namespace WizshBoneTwitchIntegration.Helpers
         public static void Damage(SpawnAbilityData data)
         {
             EnsureDamage(data);
+        }
+
+        /// <summary>
+        /// A drawbridge always deals the redeem's damage, never its prefab's own: without a damage block it gets the
+        /// default. Other doors deal no damage and get no block: with one, "Damage ships" (off by default) would also keep
+        /// a player's boat from damaging itself when it rams the door (DamagePatchesWBTI.OnCollisionEnter_Prefix).
+        /// Also used by DoorForm on save.
+        /// </summary>
+        public static void Door(SpawnAbilityData data)
+        {
+            if (data.spawns != null && data.spawns.Exists(DoorDealsDamage))
+                data.damage ??= CreateDefaultDoorDamage();
+            else
+                data.damage = null;
+        }
+
+        /// <summary>
+        /// Whether this door is a drawbridge: that has an Aoe on a child that is disabled until it moves; other doors have
+        /// none.
+        /// </summary>
+        public static bool DoorDealsDamage(string prefabName)
+        {
+            GameObject prefab = string.IsNullOrEmpty(prefabName) ? null : PrefabManager.Instance.GetPrefab(prefabName);
+            return prefab != null && prefab.GetComponentInChildren<Aoe>(true) != null;
+        }
+
+        /// <summary>The default damage of a Door redeem, also used by its editor form (DoorForm).</summary>
+        public static DamageData CreateDefaultDoorDamage()
+        {
+            return new DamageData { blunt = 100f };
         }
 
         public static void LogRain(SpawnAbilityData data)
