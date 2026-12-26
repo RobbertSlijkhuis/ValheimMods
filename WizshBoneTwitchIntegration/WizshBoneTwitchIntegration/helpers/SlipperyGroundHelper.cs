@@ -61,9 +61,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return;
 
             Collider dummy = GetDummyCollider();
-            // The game's slippery check also tests the collider's GameObject layer, so mirror the real one.
-            dummy.gameObject.layer = real.gameObject.layer;
-
             s_savedCollider = real;
             s_lastGroundColliderRef(character) = dummy;
             s_swapped = true;
@@ -116,7 +113,10 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
 
             // The collider stays disabled: it only exists to carry the material and layer.
+            // The game only allows slipping on the layers in Character.s_slipperyStuffMask (static_solid
+            // and Default), so don't copy the real ground's layer: terrain is not one of them.
             GameObject go = new GameObject("WBTI_SlipperyGroundDummy");
+            go.layer = LayerMask.NameToLayer("static_solid");
             Object.DontDestroyOnLoad(go);
             BoxCollider box = go.AddComponent<BoxCollider>();
             box.enabled = false;
