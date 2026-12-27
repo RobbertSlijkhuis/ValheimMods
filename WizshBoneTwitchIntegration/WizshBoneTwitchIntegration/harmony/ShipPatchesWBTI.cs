@@ -3,6 +3,7 @@ using System;
 using System.Reflection;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Harmony
 {
@@ -18,9 +19,9 @@ namespace WizshBoneTwitchIntegration.Harmony
         // placed instance (it's created via a local Instantiate() call inside that method), so patch
         // WearNTear.OnPlaced instead - decompiled assembly_valheim.dll confirms it's called exactly
         // once, from Player.PlacePiece right after the new instance is created, giving __instance as
-        // that exact placed GameObject. Adds directly for the placing client (immediate effect) and
-        // flags the ZDO so every other client's own TwitchBasePersistentData.Awake() attaches its
-        // own copy too, per the mod's usual ZDO-flag rehydration pattern.
+        // that exact placed GameObject. Only for the placing client: its TwitchBasePersistentData.Awake()
+        // ran before the boat got its builder. Everywhere else, and after a reload, that Awake() finds
+        // the builder in the ZDO and does the same.
         [HarmonyPostfix]
         [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.OnPlaced))]
         public static void WearNTear_OnPlaced_Postfix(WearNTear __instance)
@@ -33,7 +34,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                     return;
 
                 TwitchSafeZone.AttachToShip(shipRoot);
-                shipRoot.GetComponent<TwitchBasePersistentData>()?.SetFlag(PersistentComponentFlags.ShipSafeZone, true);
+                PieceRemovalHelper.AllowRemoval(shipRoot);
             }
             catch (Exception e)
             {

@@ -20,6 +20,12 @@ namespace WizshBoneTwitchIntegration.Helpers
         // progressionPerPlayer as last applied by ApplyToLiveComponents; null before the first apply.
         private static bool? s_appliedProgressionPerPlayer;
 
+        // How long the ward waits after the last letter typed in its recipe, same as the redeem prefix
+        // (TwitchCustomRewards.SetRewardsSoon).
+        private const float WardRecipeDelaySeconds = 1.5f;
+
+        private static UnityEngine.Coroutine s_delayedWardRecipe;
+
         /// <summary>
         /// Re-reads the active profile's profile.yaml and re-applies every live side effect
         /// that used to live in PluginConfig.cs's SettingChanged handlers. Called at startup,
@@ -61,6 +67,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             Current.redeemTitlePrefix = ClampPrefix(Current.redeemTitlePrefix);
 
             ApplyToLiveComponents();
+            ApplyWardRecipe();
             return true;
         }
 
@@ -157,9 +164,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             // saved setting yet, see TwitchBuiltSettings), which the debug bounds outline should follow.
             ColliderBoundsHelper.Reevaluate();
 
-            Jotunn.Managers.PrefabManager prefabManager = Jotunn.Managers.PrefabManager.Instance;
-            UnityEngine.GameObject guardStone = prefabManager?.GetPrefab("WBTI_guard_stone");
-            Piece piece = guardStone?.GetComponent<Piece>();
+            Piece piece = GetWardPiece();
             if (piece != null)
             {
                 // PieceTable.UpdateAvailable skips pieces with m_enabled == false, so this hides the
@@ -169,17 +174,62 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 if (wardEnabledChanged)
                     RefreshBuildMenu();
-
-                // GetAsPieceRequirementArray returns null for an unparsable/unresolvable recipe
-                // string (e.g. a mid-edit or malformed value from the Settings tab's Twitch Ward
-                // recipe field). Assigning null to m_resources breaks the Hammer's build UI, so an
-                // invalid recipe is rejected here and the piece keeps whatever it was last using.
-                Piece.Requirement[] resources = RecipeHelper.GetAsPieceRequirementArray(Current.wardRecipe, null, null);
-                if (resources != null)
-                    piece.m_resources = resources;
-                else
-                    Jotunn.Logger.LogWarning($"[WBTI] Twitch Ward recipe '{Current.wardRecipe}' is invalid, keeping the previously applied recipe.");
             }
+        }
+
+        private static Piece GetWardPiece()
+        {
+            UnityEngine.GameObject guardStone = Jotunn.Managers.PrefabManager.Instance?.GetPrefab("WBTI_guard_stone");
+            return guardStone?.GetComponent<Piece>();
+        }
+
+        /// <summary>
+        /// Gives the ward the recipe of the active profile, or the default one when that is invalid. The only place that
+        /// does: it is registered with the default recipe (WizshBoneTwitchIntegration.SetupPieces). Called when a world is
+        /// loaded, after a profile was (re)loaded, and when the recipe was changed (<see cref="ApplyWardRecipeSoon"/>).
+        /// Does nothing before a world is loaded: the items of other mods may not exist yet.
+        /// </summary>
+        public static void ApplyWardRecipe()
+        {
+            if (ZNetScene.instance == null)
+                return;
+
+            Piece piece = GetWardPiece();
+            if (piece == null)
+                return;
+
+            Piece.Requirement[] requirements = RecipeHelper.GetAsPieceRequirementArray(Current.wardRecipe, null, null, out string problem);
+
+            if (requirements == null)
+            {
+                string defaultRecipe = new ProfileSettingsData().wardRecipe;
+                Jotunn.Logger.LogWarning($"[WBTI] Twitch Ward recipe '{Current.wardRecipe}' is invalid ({problem}), using the default recipe '{defaultRecipe}'.");
+                requirements = RecipeHelper.GetAsPieceRequirementArray(defaultRecipe, null, null, out _);
+            }
+
+            // Never null: that breaks the Hammer's build UI.
+            if (requirements != null)
+                piece.m_resources = requirements;
+        }
+
+        /// <summary>
+        /// <see cref="ApplyWardRecipe"/> once typing in the recipe field has stopped. Uses the profile that is active by
+        /// then.
+        /// </summary>
+        public static void ApplyWardRecipeSoon()
+        {
+            if (s_delayedWardRecipe != null)
+                WizshBoneTwitchIntegration.Instance.StopCoroutine(s_delayedWardRecipe);
+
+            s_delayedWardRecipe = WizshBoneTwitchIntegration.Instance.StartCoroutine(ApplyWardRecipeAfterDelay());
+        }
+
+        private static System.Collections.IEnumerator ApplyWardRecipeAfterDelay()
+        {
+            yield return new UnityEngine.WaitForSecondsRealtime(WardRecipeDelaySeconds);
+
+            s_delayedWardRecipe = null;
+            ApplyWardRecipe();
         }
 
         /// <summary>

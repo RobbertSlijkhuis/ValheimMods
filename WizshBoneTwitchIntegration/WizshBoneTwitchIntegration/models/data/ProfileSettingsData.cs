@@ -58,7 +58,6 @@ namespace WizshBoneTwitchIntegration.Models
         public string wardRecipe = "FineWood:5, GreydwarfEye:5, SurtlingCore:1";
         public bool wardBurnCreatures = false;
         public bool wardPushCreatures = true;
-        public float wardPushForce = 2000f;
         public int wardMaxCount = 0; // 0 = unlimited
 
         // Safezones

@@ -37,8 +37,14 @@
 - The placement ghost of the ward no longer acts as a safe zone while you are positioning it.
 - The ward radius is now 1-100 m (was 3-1000). A ward saved with a larger radius uses 100 m.
 - Using a ward now opens a settings panel with its radius and whether it pushes and burns creatures. Any player can change them, and every player sees the change.
-- **Built things now keep the settings they were built with**, for every player: a ward's push and burn, a boat's safe zone, push and burn, and whether a boat, chest, portal or crop is indestructible. Before, every player's game used their own profile's settings, so players with different profiles saw a different world. The settings now only apply to things you build from then on. Things built before this update get the settings of the player whose game loads them first.
-- A trader's safe zone no longer pushes, burns or blocks creatures, arrows or hits. It only stops redeems for the streamer.
+- **Built things now keep the settings they were built with**, for every player: a ward's push and burn, whether a boat has a safe zone, and whether a boat, chest, portal or crop is indestructible. Before, every player's game used their own profile's settings, so players with different profiles saw a different world. The settings now only apply to things you build from then on. Things built before this update get the settings of the player whose game loads them first.
+- You can now remove your own boats with the hammer, and crops that aren't fully grown with the cultivator (same remove button). Before, there was no way to get rid of an indestructible boat or crop. Boats from a redeem can't be removed with the hammer.
+- **Only a Twitch Ward still pushes, burns and blocks creatures, arrows and hits.** The safe zone of a boat or trader now only stops redeems for the streamer, also on boats that are already built.
+- A boat's safe zone now has the size of the area where the game counts you as on board. Before, it was stretched over the whole boat and reached past it.
+- A creature burned by a ward now burns until it is dead, and every player sees the flames. Before, it could survive with a little health left, and the burn stopped when another player's game took the creature over or the area was unloaded.
+- A ward with a large radius now also works when you are far away from the ward itself but still inside its zone.
+- A ward that pushes creatures out now protects a player as soon as any part of their body is inside. It also stops arrows that were fired by a creature that has died since.
+- A ward recipe that can't be read (after editing `profile.yaml` by hand) now falls back to the default recipe, with a warning in the log. Before, the ward was missing from the game and built wards could be removed from the world.
 - **Fixed the streamer staying "in a safe zone" after leaving it.** The mod now looks at where the streamer stands instead of keeping count of the zones they entered and left.
 - Fixed redeems running while the streamer stood in a safe zone, after a setting was changed or another profile was selected there.
 - A boat or trader whose safe zone is off no longer stops terrain edits and redeem spawns inside it.
@@ -86,7 +92,9 @@
 
 #### Redeems
 - "Ignore safezone" now also works for Flashbang, terrain edits and everything that spawns things around the streamer (meteors, smites, doors, ...). Before, those were accepted inside a safe zone but did nothing.
-- A terrain edit that would reach into a safe zone is now refunded. Before, it did nothing and the points were spent.
+- A terrain edit that would reach into a safe zone is now refunded. Before, it did nothing and the points were spent. The slightly larger area that is put back when the edit ends counts too.
+- Detonate now skips everything whose explosion would reach into a safe zone, unless "Ignore safezone" is on for that redeem.
+- Fixed redeems that spawn things around the streamer (meteors, smites, ...) leaving an invisible object behind when they were rejected or stopped by a safe zone.
 - Traps, shower objects, explosions, the fires they light and pieces placed by a redeem now keep their own settings. They deal the same damage for every player, also for players without the redeem and after the redeem is edited or deleted, and a piece with "Allow drops" off drops nothing for anyone. A redeem title with a `|` in it no longer makes them lose their settings after a relog.
 - Damage based on max health and armor is now worked out once, when the object spawns, from the streamer's stats at that moment. Before, every player's game worked it out from its own player, and it could be skipped after a relog. With only chop or pickaxe damage (or none) there is nothing to scale: the damage is now used as it is, with a warning in the log, instead of becoming invalid.
 - Timers of redeem objects (boats, traps, pieces, falling objects, weather zones, mist, time stop zones and timed terrain edits) now count in world time, which is the same for every player. Every player sees the same time left, and only one game removes the object. Before, each game counted from the spawner's PC clock, so a player in another time zone could make an object disappear at once. Sleeping now skips the timer ahead, and timers stand still while the game is paused in single player.

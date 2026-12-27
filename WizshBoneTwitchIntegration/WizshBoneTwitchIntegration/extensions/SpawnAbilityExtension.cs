@@ -185,7 +185,7 @@ namespace WizshBoneTwitchIntegration.Extensions
             // A redeem that ignores safe zones isn't stopped by the streamer entering one, nor kept from spawning inside one.
             Func<bool> shouldAbortAll = ignoreWard ? null : (Func<bool>)TwitchSafeZone.IsLocalPlayerInSafeZone;
 
-            return SpawnLoop(spawnAbility, toSpawn, selectPrefab, shouldAbortAll, onInstantiated, spawnAbilityData.randomRotation, !spawnAbilityData.noSpawnEffect, spawnAbilityData.batchSize, checkSafeZone: !ignoreWard);
+            return RunAndCleanUp(spawnAbility, SpawnLoop(spawnAbility, toSpawn, selectPrefab, shouldAbortAll, onInstantiated, spawnAbilityData.randomRotation, !spawnAbilityData.noSpawnEffect, spawnAbilityData.batchSize, checkSafeZone: !ignoreWard));
         }
 
         // Creatures summoned by another creature's own vanilla SpawnAbility (a Warlock/Oozer/Gjall's
@@ -215,12 +215,30 @@ namespace WizshBoneTwitchIntegration.Extensions
             // Anything else it spawns (an area, a projectile) gets the summoner's settings while it is created.
             return RedeemSourceHelper.RunAs(
                 RedeemSourceHelper.FromCreature(owner),
-                SpawnLoop(spawnAbility, toSpawn, selectPrefab, null, onInstantiated, randomRotation: true, createSpawnEffect: true, batchSize: 1, checkSafeZone: false));
+                RunAndCleanUp(spawnAbility, SpawnLoop(spawnAbility, toSpawn, selectPrefab, null, onInstantiated, randomRotation: true, createSpawnEffect: true, batchSize: 1, checkSafeZone: false)));
+        }
+
+        // Runs the spawn loop and removes the spawner afterwards, however the loop ends: done, stopped by a safe zone, or
+        // an error. Also stops once the spawner is gone: a redeem's spawner hangs on the player and goes with them when
+        // they respawn after dying.
+        private static IEnumerator RunAndCleanUp(SpawnAbility spawnAbility, IEnumerator spawnLoop)
+        {
+            try
+            {
+                while (spawnAbility != null && spawnLoop.MoveNext())
+                    yield return spawnLoop.Current;
+            }
+            finally
+            {
+                if (spawnAbility != null && !spawnAbility.m_spawnOnAwake)
+                    ZNetViewHelper.Destroy(spawnAbility.gameObject);
+            }
         }
 
         // Shared core of vanilla SpawnAbility.Spawn(): target-finding, spawn-point computation/
         // terrain-snap, instantiate, skills-copy/m_levelUpSettings, m_commandOnSpawn,
-        // m_wakeUpAnimation, alert/aggro propagation, SetupAoe, spawn effects/delay, self-destroy.
+        // m_wakeUpAnimation, alert/aggro propagation, SetupAoe, spawn effects/delay (the self-destroy is in
+        // RunAndCleanUp).
         // selectPrefab and onInstantiated are the two seams where the redeem-shower overload above
         // and the creature-summon-inheritance overload diverge - everything else here is identical
         // vanilla-parity logic shared by both, so a future terrain-snap/targeting fix only needs to
@@ -408,9 +426,6 @@ namespace WizshBoneTwitchIntegration.Extensions
                 if (spawnAbility.m_spawnDelay > 0f && (i + 1) % batchSize == 0)
                     yield return new WaitForSeconds(spawnAbility.m_spawnDelay);
             }
-
-            if (!spawnAbility.m_spawnOnAwake)
-                ZNetViewHelper.Destroy(spawnAbility.gameObject);
         }
     }
 }

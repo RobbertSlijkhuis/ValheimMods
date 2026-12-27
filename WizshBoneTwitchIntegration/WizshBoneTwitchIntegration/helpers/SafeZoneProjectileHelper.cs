@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using HarmonyLib;
+using System.Runtime.CompilerServices;
 using Jotunn.Managers;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
@@ -16,25 +16,34 @@ namespace WizshBoneTwitchIntegration.Helpers
     // or RPC needed; the zone and creature checks read state every client already has.
     internal static class SafeZoneProjectileHelper
     {
-        private static readonly AccessTools.FieldRef<Projectile, Character> s_ownerRef =
-            AccessTools.FieldRefAccess<Projectile, Character>("m_owner");
+        // The projectiles that zones stop. Decided once, when fired, not from the shooter during the flight: the
+        // shooter can die before the projectile lands. Not covered, on purpose: one that explodes just outside a zone
+        // after its shooter died. That hit has no attacker anymore, so SafeZoneDamageHelper lets it through; covering
+        // it means passing this mark on to everything a projectile creates, too much for such a rare case.
+        private static readonly ConditionalWeakTable<Projectile, object> s_blockedByZones = new ConditionalWeakTable<Projectile, object>();
+        private static readonly object s_mark = new object();
 
         private static EffectList s_hitEffects;
         private static bool s_hitEffectsResolved;
 
+        // From Projectile.Setup, which runs on the game that fired it. That game owns the projectile, and only the
+        // owner uses the mark (TryBlock), so it isn't synced.
+        public static void OnFired(Projectile projectile, Character shooter)
+        {
+            s_blockedByZones.Remove(projectile);
+
+            if (shooter != null && TwitchSafeZone.IsWardTargetCreature(shooter.gameObject))
+                s_blockedByZones.Add(projectile, s_mark);
+        }
+
         public static void TryBlock(Projectile projectile)
         {
-            if (!TwitchSafeZone.HasActiveSafeZones)
+            if (!TwitchSafeZone.HasActiveSafeZones || !s_blockedByZones.TryGetValue(projectile, out _))
                 return;
 
             ZNetView nview = projectile.GetComponent<ZNetView>();
 
             if (nview == null || !nview.IsValid() || !nview.IsOwner())
-                return;
-
-            Character owner = s_ownerRef(projectile);
-
-            if (owner == null || !TwitchSafeZone.IsWardTargetCreature(owner.gameObject))
                 return;
 
             Vector3 position = projectile.transform.position;

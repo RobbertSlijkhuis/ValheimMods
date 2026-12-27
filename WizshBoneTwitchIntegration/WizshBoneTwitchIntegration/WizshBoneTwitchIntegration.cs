@@ -74,6 +74,8 @@ namespace WizshBoneTwitchIntegration
             PrefabManager.OnPrefabsRegistered += RedeemPrefabCatalog.BuildPrefabCatalogs;
             // Same reason: which creatures and items the progression conditions are checked against.
             PrefabManager.OnPrefabsRegistered += ProgressionHelper.ResolveSources;
+            // Same reason: the items in the ward's recipe. For every world that is loaded, so never unsubscribed.
+            PrefabManager.OnPrefabsRegistered += ProfileSettingsHelper.ApplyWardRecipe;
             ItemManager.OnItemsRegistered += LogStatusEffects;
         }
 
@@ -193,7 +195,10 @@ namespace WizshBoneTwitchIntegration
             pieceConfig.Description = "A ward against mysterious and twitchy forces!";
             pieceConfig.PieceTable = PieceTables.Hammer;
             pieceConfig.Category = PieceCategories.Misc;
-            pieceConfig.Requirements = RecipeHelper.GetAsRequirementConfigArray(ProfileSettingsHelper.Current.wardRecipe, null, null);
+            // The default recipe, which always works. The profile's comes later (ProfileSettingsHelper.ApplyWardRecipe): items
+            // of other mods may not exist yet. The ward must always be registered: without its prefab the host deletes every
+            // built ward it loads (ZNetScene.CreateObjects, "Destroyed invalid prefab ZDO").
+            pieceConfig.Requirements = RecipeHelper.GetAsRequirementConfigArray(new ProfileSettingsData().wardRecipe, null, null, out _);
             PieceManager.Instance.AddPiece(new CustomPiece(prefabs.GuardStone, true, pieceConfig));
 
             // Temp

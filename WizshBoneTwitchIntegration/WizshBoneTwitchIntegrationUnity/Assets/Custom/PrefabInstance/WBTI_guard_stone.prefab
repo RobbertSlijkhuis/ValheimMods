@@ -5286,6 +5286,7 @@ MonoBehaviour:
   m_description: A ward against mysterious and twitchy forces!
   m_enabled: 1
   m_category: 0
+  m_usage: 0
   m_isUpgrade: 0
   m_comfort: 0
   m_comfortGroup: 0
@@ -5305,6 +5306,8 @@ MonoBehaviour:
   m_noClipping: 1
   m_onlyInTeleportArea: 0
   m_allowedInDungeons: 0
+  m_allowedInDeepSnow: 0
+  m_requireDeepSnow: 0
   m_spaceRequirement: 0
   m_repairPiece: 0
   m_removePiece: 0
@@ -5369,7 +5372,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_persistent: 1
-  m_distant: 0
+  m_distant: 1
   m_type: 2
   m_syncInitialScale: 0
 --- !u!114 &247209465896218788

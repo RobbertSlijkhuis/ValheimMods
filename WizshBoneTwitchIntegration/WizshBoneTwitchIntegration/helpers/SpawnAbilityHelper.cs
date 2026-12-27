@@ -46,9 +46,47 @@ namespace WizshBoneTwitchIntegration.Helpers
             else
                 showerPrefab = PrefabManager.Instance.GetPrefab(spawnAbilityData.prefabName);
 
-            GameObject shower = GameObject.Instantiate(showerPrefab, Player.m_localPlayer.transform.position, Player.m_localPlayer.transform.rotation);
+            GameObject shower = CreateSpawner(showerPrefab);
+
+            try
+            {
+                StartSpawner(shower, spawnAbilityData, customRewardEvent, coroutineHost, ignoreWard);
+            }
+            catch
+            {
+                // Rejected or failed before the spawning started. Once it has, the spawning removes the spawner itself
+                // (SpawnAbilityExtension.RunAndCleanUp).
+                ZNetViewHelper.Destroy(shower);
+                throw;
+            }
+        }
+
+        // The spawner only exists on this game: the others only need what it spawns. Without a ZNetView it is harmless as
+        // a child of the player, also when it is destroyed along with them.
+        // The flag is global: every ZNetView that wakes while it is set stays local, so it is set only for this one
+        // Instantiate call, and always cleared again.
+        private static GameObject CreateSpawner(GameObject prefab)
+        {
+            Transform player = Player.m_localPlayer.transform;
+            GameObject spawner;
+
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                spawner = GameObject.Instantiate(prefab, player.position, player.rotation);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            spawner.transform.SetParent(player);
+            return spawner;
+        }
+
+        private static void StartSpawner(GameObject shower, SpawnAbilityData spawnAbilityData, CustomRewardEvent customRewardEvent, MonoBehaviour coroutineHost, bool ignoreWard)
+        {
             SpawnAbility spawnAbility = shower.GetComponent<SpawnAbility>();
-            shower.transform.SetParent(Player.m_localPlayer.transform);
 
             if (spawnAbility == null)
                 throw new RedeemException("Could not find spawn ability on shower prefab", ExceptionType.Error);

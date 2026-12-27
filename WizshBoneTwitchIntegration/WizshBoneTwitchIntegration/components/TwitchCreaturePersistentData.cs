@@ -194,6 +194,9 @@ namespace WizshBoneTwitchIntegration.Components
                 m_netView.Unregister(SetFollowRpc);
                 m_netView.Register<string, bool>(SetFollowRpc, RPC_SetFollow);
 
+                if (gameObject.GetComponent<TwitchWardBurn>() == null)
+                    gameObject.AddComponent<TwitchWardBurn>();
+
                 ZDO zdo = m_netView.GetZDO();
 
                 if (zdo.GetString(s_dataHash, "") != "")

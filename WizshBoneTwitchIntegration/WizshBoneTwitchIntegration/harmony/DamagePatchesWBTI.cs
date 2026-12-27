@@ -56,7 +56,10 @@ namespace WizshBoneTwitchIntegration.Harmony
                     return true;
 
                 if (IndestructibleHelper.ShouldProtect(__instance.gameObject))
+                {
+                    RemovalHintHelper.OnHitBlocked(__instance.gameObject, hit);
                     return false;
+                }
 
                 Character character = hit.GetAttacker();
 
@@ -107,7 +110,11 @@ namespace WizshBoneTwitchIntegration.Harmony
                 if (__instance == null || hit == null)
                     return true;
 
-                return !IndestructibleHelper.ShouldProtect(__instance.gameObject);
+                if (!IndestructibleHelper.ShouldProtect(__instance.gameObject))
+                    return true;
+
+                RemovalHintHelper.OnHitBlocked(__instance.gameObject, hit);
+                return false;
             }
             catch (Exception e)
             {

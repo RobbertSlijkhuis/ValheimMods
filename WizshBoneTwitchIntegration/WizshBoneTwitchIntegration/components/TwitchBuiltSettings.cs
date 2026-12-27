@@ -7,8 +7,8 @@ namespace WizshBoneTwitchIntegration.Components
 {
     /// <summary>
     /// The profile settings that act on a built object, saved on the object itself (SYNC_ISSUES.md decision 3): whether
-    /// it is indestructible, whether a boat has its safe zone, and whether a boat's or ward's zone pushes and burns
-    /// spawned creatures. Every game reads the same ZDO value, so players with different profiles see the same world.
+    /// it is indestructible, whether a boat has its safe zone, and whether a ward's zone pushes and burns spawned
+    /// creatures. Every game reads the same ZDO value, so players with different profiles see the same world.
     ///
     /// Written once, from a player's settings: for a new build the builder's (the placing game owns the new object).
     /// An object built before this existed gets them from the first player whose game loads it: the owner writes its
@@ -100,8 +100,6 @@ namespace WizshBoneTwitchIntegration.Components
                 case Kind.Boat:
                     if (settings.indestructibleBoats) flags |= Flags.Indestructible;
                     if (settings.safezoneBoats) flags |= Flags.SafeZone;
-                    if (settings.wardPushCreatures) flags |= Flags.PushCreatures;
-                    if (settings.wardBurnCreatures) flags |= Flags.BurnCreatures;
                     break;
                 case Kind.Chest:
                     if (settings.indestructibleChests) flags |= Flags.Indestructible;

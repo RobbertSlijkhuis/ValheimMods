@@ -99,6 +99,12 @@ namespace WizshBoneTwitchIntegration.Components
 
                 ZDO zdo = m_netView.GetZDO();
 
+                // MIGRATION(1.0.3): wards built before the prefab was a distant object are saved without it, so they
+                // unload while a player is still inside a large zone. The game only corrects that while the ward loads
+                // and only on its owner (ZNetView.Awake), and a ward usually has no owner yet at that moment.
+                if (m_netView.IsOwner() && zdo.Distant != m_netView.m_distant)
+                    zdo.SetDistant(m_netView.m_distant);
+
                 // Push and burn: TwitchSafeZone reads them from here on every query, so a re-read is all a change needs.
                 m_builtSettings?.Refresh();
 
@@ -272,17 +278,20 @@ namespace WizshBoneTwitchIntegration.Components
 
             m_builtSettings.Refresh();
 
-            return gui.ShowWardControls(
-                Mathf.RoundToInt(m_appliedRadius),
-                m_builtSettings.Has(TwitchBuiltSettings.Flags.PushCreatures),
-                m_builtSettings.Has(TwitchBuiltSettings.Flags.BurnCreatures),
-                SaveSettings);
+            int shownRadius = Mathf.RoundToInt(m_appliedRadius);
+            bool shownPush = m_builtSettings.Has(TwitchBuiltSettings.Flags.PushCreatures);
+            bool shownBurn = m_builtSettings.Has(TwitchBuiltSettings.Flags.BurnCreatures);
+
+            return gui.ShowWardControls(shownRadius, shownPush, shownBurn,
+                (newRadius, push, burn) => SaveSettings(newRadius, push, burn, newRadius != shownRadius, push != shownPush, burn != shownBurn));
         }
 
-        // Any player can change the ward, not just the owner. Only what changed is sent. The owner writes it and applies
-        // the radius right away; CheckSyncedState() applies everything on every other client. A non-owner doesn't apply
-        // anything itself: until the owner's write arrives, CheckSyncedState would set the old values back.
-        private void SaveSettings(int newRadius, bool push, bool burn)
+        // Any player can change the ward, not just the owner. Only what this player changed is saved, compared with what
+        // the panel showed when it opened: compared with the ward's values now, a value another player changed in the
+        // meantime would be set back. The owner writes it and applies the radius right away; CheckSyncedState() applies
+        // everything on every other client. A non-owner doesn't apply anything itself: until the owner's write arrives,
+        // CheckSyncedState would set the old values back.
+        private void SaveSettings(int newRadius, bool push, bool burn, bool radiusChanged, bool pushChanged, bool burnChanged)
         {
             try
             {
@@ -290,9 +299,6 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
 
                 float radiusValue = Mathf.Clamp(newRadius, MinRadius, MaxRadius);
-                bool radiusChanged = !Mathf.Approximately(radiusValue, m_appliedRadius);
-                bool pushChanged = push != m_builtSettings.Has(TwitchBuiltSettings.Flags.PushCreatures);
-                bool burnChanged = burn != m_builtSettings.Has(TwitchBuiltSettings.Flags.BurnCreatures);
 
                 if (m_netView.IsOwner())
                 {

@@ -116,7 +116,6 @@ namespace WizshBoneTwitchIntegration.Commands
                 wardRecipe        = "Wood:99, Stone: 1, Iron:5",
                 wardBurnCreatures = true,
                 wardPushCreatures = false,
-                wardPushForce     = 4321f,
 
                 safezoneTraders = false,
                 safezoneBoats   = true,
@@ -272,7 +271,6 @@ namespace WizshBoneTwitchIntegration.Commands
                 && a.wardRecipe == b.wardRecipe
                 && a.wardBurnCreatures == b.wardBurnCreatures
                 && a.wardPushCreatures == b.wardPushCreatures
-                && a.wardPushForce == b.wardPushForce
                 && a.safezoneTraders == b.safezoneTraders
                 && a.safezoneBoats == b.safezoneBoats
                 && a.hudPosition == b.hudPosition

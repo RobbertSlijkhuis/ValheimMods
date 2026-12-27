@@ -504,7 +504,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                         throw new RedeemException("Could not find data for detonate", ExceptionType.Error);
                     }
 
-                    DetonateHelper.Enqueue(this, redeem.detonateData, customRewardEvent);
+                    DetonateHelper.Enqueue(this, redeem.detonateData, customRewardEvent, redeem.ignoreWard);
                 }
 
                 if (redeem.type == RedeemType.Flashbang)

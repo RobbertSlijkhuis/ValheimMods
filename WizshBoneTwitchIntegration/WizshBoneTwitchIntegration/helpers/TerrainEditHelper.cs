@@ -28,8 +28,13 @@ namespace WizshBoneTwitchIntegration.Helpers
                             + right   * offset.x
                             + Vector3.up * offset.y;
 
+            TerrainOp.Settings settings = BuildSettings(data);
+            float resetRadius = GetResetRadius(data, settings);
+
             // Also when the streamer stands outside the zone but the edit reaches into it. Thrown, so it is refunded.
-            if (!ignoreWard && OverlapsWithSafeZone(origin, data.raiseRadius))
+            // The radius of the reset, not of the edit: the reset reaches further, and puts the ground a player changed
+            // inside the zone back to the world seed too.
+            if (!ignoreWard && OverlapsWithSafeZone(origin, resetRadius))
             {
                 customRewardEvent.RejectReason = "the terrain edit is too close to a safe zone!";
                 throw new RedeemException("Terrain edit overlaps with a safe zone", ExceptionType.Warning);
@@ -45,7 +50,6 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (data.noFallDamage)
                 Player.m_localPlayer.GetSEMan().AddStatusEffect(WizshBoneTwitchIntegration.Instance.effects.NoFallDamage);
 
-            TerrainOp.Settings settings = BuildSettings(data);
             List<Vector3> stamps = GetStamps(data, origin, forward);
 
             if (!HasHeightmap(origin, settings.GetRadius()))
@@ -62,7 +66,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             // same viewer.
             GameObject marker = ZNetViewHelper.Instantiate(WizshBoneTwitchIntegration.Instance.prefabs.TerrainEdit, origin, Quaternion.identity);
             RedeemerTagHelper.Apply(marker, customRewardEvent);
-            marker.GetComponent<TwitchTerrainReset>().Initialize(origin, GetResetRadius(data, settings), data.duration, SerializeEdit(settings, stamps));
+            marker.GetComponent<TwitchTerrainReset>().Initialize(origin, resetRadius, data.duration, SerializeEdit(settings, stamps));
 
             SpawnEffects(origin);
         }

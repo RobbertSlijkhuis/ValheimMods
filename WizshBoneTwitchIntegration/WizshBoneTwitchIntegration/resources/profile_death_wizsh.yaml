@@ -30,7 +30,6 @@ settings:
   wardRecipe: FineWood:5, GreydwarfEye:5, SurtlingCore:1
   wardBurnCreatures: false
   wardPushCreatures: true
-  wardPushForce: 2000
   safezoneTraders: true
   safezoneBoats: false
   hudPosition: UnderMinimap

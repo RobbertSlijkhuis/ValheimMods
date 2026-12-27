@@ -11,6 +11,20 @@ namespace WizshBoneTwitchIntegration.Harmony
     [HarmonyPatch]
     public class SafeZonePatchesWBTI
     {
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Projectile), nameof(Projectile.Setup))]
+        public static void ProjectileSetup_Postfix(Projectile __instance, Character owner)
+        {
+            try
+            {
+                SafeZoneProjectileHelper.OnFired(__instance, owner);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("ProjectileSetup_Postfix failed: " + e);
+            }
+        }
+
         // Same hook point vanilla uses for ShieldGenerator.CheckProjectile.
         [HarmonyPostfix]
         [HarmonyPatch(typeof(Projectile), "FixedUpdate")]

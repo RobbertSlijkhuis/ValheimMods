@@ -72,10 +72,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "\n- Safezones: the Twitch Ward recipe and behavior, and safezones on traders and boats" +
                 "\n\nSettings save automatically; there's no Save button anywhere in this mod.",
             ["Safezones"] =
-                "Safezones can be put on boats, wards and traders. While a player is inside one, redeem effects " +
+                "Safezones can be put on boats, wards and traders. While the streamer is inside one, redeems " +
                 "are blocked unless \"Ignore safezone\" is enabled on that redeem." +
-                "\n\nSpawned creatures can optionally be kept from entering a Twitch Ward's safezone (pushed out) and can optionally " +
-                "get burned when they do (both are ward settings you can toggle). Their attacks are stopped, so players inside a safezone are safe from them." +
+                "\n\nOnly a Twitch Ward also protects against spawned creatures. It can push them out and burn them; you can change both " +
+                "on the ward itself. While pushing is on, their attacks can't hurt anyone inside. Lingering effects, like a poison cloud " +
+                "or an explosion after the creature has died, still can." +
+                "\n\nNormal Valheim creatures, and creatures from a redeem with \"Ignore safezone\", are never stopped." +
                 "\n\nSome redeems will not spawn anything inside a safezone, and they stop completely as soon as the " +
                 "player enters one." +
                 "\n\nIf a safezone ever seems stuck, use the \"Unstuck safezones\" button above." +

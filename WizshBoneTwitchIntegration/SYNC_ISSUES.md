@@ -38,8 +38,15 @@ decided later the same day, together with decisions 12 to 14.
    - **Boat safe zone:** from the builder's setting, saved on the boat the same way.
    - **Ward push and burn:** from the builder's setting, saved on the ward. Can be changed later on the ward itself
      (decision 12).
-   - **Boat push and burn:** a boat's safe zone pushes and burns creatures with the ward settings today, so a boat
-     also saves the builder's ward push and burn settings.
+   - **Boat push and burn (changed 2026-12-27): none.** Only a ward pushes, burns and stops the attacks of spawned
+     creatures; a boat's safe zone only stops redeems, like a trader's. Boats no longer save push and burn, and what
+     older boats have saved is ignored.
+     - Why: people stood on a boat and shot creatures from safety. The boat's zone is there against redeems, because a
+       boat that isn't indestructible is fragile.
+     - Considered: boats push and burn with the builder's ward settings, as before. No code change, but it keeps the
+       safe shooting spot.
+     - Considered: no push and burn on boats, but still stop attacks. Needs its own rule next to push, and keeps the
+       safe shooting spot too.
    - **Already built objects keep what they got:** changing a setting later only affects what is built after that.
    - **Objects built before this** have no flag: the first player whose game loads it decides. The owner writes its
      own setting; a player who isn't the owner sends theirs to the owner (`WBTI_BuiltSettings_Init`), which writes the

@@ -25,7 +25,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         private const float PushPerMeterDepth = 6f;
         private const float MaxPush = 25f;
         // Below this the flattened separation direction is too vertical to use (e.g. standing on
-        // top of a ship's zone box), so the horizontal radial direction is used instead.
+        // top of the zone), so the horizontal radial direction is used instead.
         private const float MinHorizontalDir = 0.2f;
 
         private static bool s_loggedFallback;

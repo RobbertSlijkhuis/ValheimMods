@@ -17,7 +17,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
     /// followed by 1- or 2-column field cards. Every field writes straight through
     /// ProfileSettingsHelper.Current + <see cref="ProfileSettingsPersistHelper.Persist"/> on
     /// change - no Save button. Hand-wired per field via <see cref="GuiFieldBuilder"/>'s generic
-    /// widgets (no reflection over the settings object). Fields the mockup doesn't show (chattingCullingRange, wardPushForce, the
+    /// widgets (no reflection over the settings object). Fields the mockup doesn't show (chattingCullingRange, the
     /// allowRedeemsOnBoats) are intentionally omitted, matching the mockup. The Status HUD section
     /// is not in the mockup - it was dropped by mistake and re-added so the HUD position stays
     /// configurable.
@@ -435,9 +435,13 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                     BuildStringCell(recipeRow, x, width,
                         "Twitch Ward recipe", "Comma-separated item:amount pairs required to craft the ward",
                         () => ProfileSettingsHelper.Current.wardRecipe,
-                        v => ProfileSettingsHelper.Current.wardRecipe = v,
+                        v =>
+                        {
+                            ProfileSettingsHelper.Current.wardRecipe = v;
+                            ProfileSettingsHelper.ApplyWardRecipeSoon();
+                        },
                         Defaults.wardRecipe,
-                        isValid: v => RecipeHelper.GetAsPieceRequirementArray(v, null, null) != null,
+                        isValid: v => RecipeHelper.GetAsPieceRequirementArray(v, null, null, out _) != null,
                         locked: m_isLocked);
                 }
                 else
@@ -451,11 +455,11 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             });
 
             BoolFieldRow(
-                ("Ward burns spawned creatures", "Damages mod-spawned creatures that enter the ward. For wards and boats you build from now on; change a built ward on the ward itself",
+                ("Ward burns spawned creatures", "Damages mod-spawned creatures that enter the ward. For wards you build from now on; change a built ward on the ward itself",
                     () => ProfileSettingsHelper.Current.wardBurnCreatures,
                     v => ProfileSettingsHelper.Current.wardBurnCreatures = v,
                     Defaults.wardBurnCreatures),
-                ("Ward pushes out spawned creatures", "Knocks mod-spawned creatures back outside the ward. For wards and boats you build from now on; change a built ward on the ward itself",
+                ("Ward pushes out spawned creatures", "Knocks mod-spawned creatures back outside the ward. For wards you build from now on; change a built ward on the ward itself",
                     () => ProfileSettingsHelper.Current.wardPushCreatures,
                     v => ProfileSettingsHelper.Current.wardPushCreatures = v,
                     Defaults.wardPushCreatures));
@@ -578,6 +582,11 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             InputField input = GuiFieldBuilder.CreateInputField(cell, new Vector2(fieldCenterX, -58f), fieldWidth, get(), maxLength: maxLength);
             Color normalColor = input.textComponent.color;
+
+            // A saved value can be invalid too.
+            if (isValid != null && !isValid(get()))
+                input.textComponent.color = InvalidFieldColor;
+
             input.onValueChanged.AddListener(v =>
             {
                 set(v);

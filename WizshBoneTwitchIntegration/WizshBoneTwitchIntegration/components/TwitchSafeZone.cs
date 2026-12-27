@@ -60,9 +60,45 @@ namespace WizshBoneTwitchIntegration.Components
         // and the on-screen message (StatusMessages.RegisterSafeZone) all ask this.
         public static bool IsLocalPlayerInSafeZone()
         {
-            Player player = Player.m_localPlayer;
+            return Player.m_localPlayer != null && IsBodyInZone(Player.m_localPlayer, false);
+        }
 
-            return player != null && OverlapsSafeZone(player.GetCenterPoint(), player.GetRadius());
+        // True if the character is inside a zone that keeps monsters out (hits, see SafeZoneDamageHelper). The same
+        // body test as IsLocalPlayerInSafeZone, so at the edge the message and the protection agree.
+        public static bool IsInsideMonsterBlockingZone(Character character)
+        {
+            return IsBodyInZone(character, true);
+        }
+
+        // Tests the character's whole collider, so any part of the body inside counts. Not a sphere around their
+        // center: that moves up as a player grows (PlayerScaleHelper), out of a boat's low zone while they stand on it.
+        // Skips zones that aren't active (see IsActiveZone). monsterBlockingOnly also skips zones that don't keep
+        // monsters out (see KeepsMonstersOut).
+        private static bool IsBodyInZone(Character character, bool monsterBlockingOnly)
+        {
+            CapsuleCollider bodyCollider = character.GetCollider();
+
+            if (bodyCollider == null)
+                return false;
+
+            foreach (TwitchSafeZone safeZone in s_activeSafeZones)
+            {
+                if (!safeZone.IsActiveZone())
+                    continue;
+
+                if (monsterBlockingOnly && !safeZone.KeepsMonstersOut())
+                    continue;
+
+                Collider zoneCollider = safeZone.m_collider;
+
+                if (Physics.ComputePenetration(
+                    bodyCollider, bodyCollider.transform.position, bodyCollider.transform.rotation,
+                    zoneCollider, zoneCollider.transform.position, zoneCollider.transform.rotation,
+                    out _, out _))
+                    return true;
+            }
+
+            return false;
         }
 
         public static bool IsPointInSafeZone(Vector3 point)
@@ -76,11 +112,10 @@ namespace WizshBoneTwitchIntegration.Components
             zoneObject.AddComponent<TwitchSafeZone>().m_kind = kind;
         }
 
-        // Adds a TwitchSafeZone to a ship's OnboardTrigger, sized to fit the ship's own
-        // non-trigger colliders (i.e. its hull/deck) rather than a per-prefab hardcoded box, so
-        // any current or future boat prefab gets a correctly sized zone with no magic numbers.
-        // Only called for ships actually placed by a player - see WearNTear_OnPlaced_Postfix in
-        // ShipPatchesWBTI and the ShipSafeZone flag in TwitchBasePersistentData.
+        // Adds a TwitchSafeZone to a ship's OnboardTrigger, at its vanilla size. Resizing it also changes who
+        // the game counts as on board: Ship.OnTriggerEnter/Exit use the same trigger.
+        // Only called for ships a player built - see WearNTear_OnPlaced_Postfix in ShipPatchesWBTI and
+        // TwitchBasePersistentData.Awake.
         public static void AttachToShip(GameObject shipRoot)
         {
             try
@@ -96,103 +131,12 @@ namespace WizshBoneTwitchIntegration.Components
                 BoxCollider boxCollider = onboardTriggerTrans.gameObject.GetComponent<BoxCollider>();
                 boxCollider.includeLayers = LayerMask.GetMask("piece");
 
-                Bounds? hullBounds = null;
-
-                foreach (Collider collider in shipRoot.GetComponentsInChildren<Collider>(true))
-                {
-                    if (collider.isTrigger)
-                        continue;
-
-                    // Each corner is taken in the collider's own local space, then carried through
-                    // that collider's transform into world space and back into the OnboardTrigger's
-                    // local space - never through a world-space AABB (Collider.bounds), which is
-                    // axis-aligned to the *world* and therefore a different, wrong shape/size
-                    // depending on whatever heading the ship happens to be facing when this runs.
-                    foreach (Vector3 localCorner in GetLocalCorners(collider))
-                    {
-                        Vector3 pointInOnboardSpace = onboardTriggerTrans.InverseTransformPoint(collider.transform.TransformPoint(localCorner));
-
-                        if (hullBounds == null)
-                        {
-                            hullBounds = new Bounds(pointInOnboardSpace, Vector3.zero);
-                        }
-                        else
-                        {
-                            Bounds encapsulated = hullBounds.Value;
-                            encapsulated.Encapsulate(pointInOnboardSpace);
-                            hullBounds = encapsulated;
-                        }
-                    }
-                }
-
-                if (hullBounds != null)
-                {
-                    boxCollider.center = hullBounds.Value.center;
-                    boxCollider.size = hullBounds.Value.size + new Vector3(0, 2f, 0);
-                }
-
-                // Added last, once the collider has its final size/center: the zone counts from the moment it is
-                // added (Awake runs inside AddComponent).
                 AddTo(onboardTriggerTrans.gameObject, ZoneKind.Boat);
             }
             catch (Exception e)
             {
                 Jotunn.Logger.LogError("TwitchSafeZone.AttachToShip failed: " + e);
             }
-        }
-
-        // The 8 corners of a collider's own local-space bounding box, in the collider's own local
-        // space (not world space) - callers transform these through the collider's own transform to
-        // get world positions, keeping the result invariant to whatever the collider's current world
-        // rotation happens to be. MeshCollider falls back to its shared mesh's local bounds; any
-        // other/exotic collider type falls back to its (world-space) Collider.bounds transformed back
-        // into that collider's own local space, which is only an approximation for a rotated shape.
-        private static Vector3[] GetLocalCorners(Collider collider)
-        {
-            Vector3 center;
-            Vector3 half;
-
-            switch (collider)
-            {
-                case BoxCollider box:
-                    center = box.center;
-                    half = box.size / 2f;
-                    break;
-                case SphereCollider sphere:
-                    center = sphere.center;
-                    half = Vector3.one * sphere.radius;
-                    break;
-                case CapsuleCollider capsule:
-                    float halfHeight = Mathf.Max(capsule.height, capsule.radius * 2f) / 2f;
-                    half = capsule.direction switch
-                    {
-                        0 => new Vector3(halfHeight, capsule.radius, capsule.radius),
-                        2 => new Vector3(capsule.radius, capsule.radius, halfHeight),
-                        _ => new Vector3(capsule.radius, halfHeight, capsule.radius),
-                    };
-                    center = capsule.center;
-                    break;
-                case MeshCollider mesh when mesh.sharedMesh != null:
-                    center = mesh.sharedMesh.bounds.center;
-                    half = mesh.sharedMesh.bounds.extents;
-                    break;
-                default:
-                    center = collider.transform.InverseTransformPoint(collider.bounds.center);
-                    half = collider.bounds.extents;
-                    break;
-            }
-
-            Vector3[] corners = new Vector3[8];
-
-            for (int i = 0; i < 8; i++)
-            {
-                corners[i] = center + new Vector3(
-                    (i & 1) == 0 ? -half.x : half.x,
-                    (i & 2) == 0 ? -half.y : half.y,
-                    (i & 4) == 0 ? -half.z : half.z);
-            }
-
-            return corners;
         }
 
         // General case of IsPointInSafeZone: true if a sphere of the given radius centered at
@@ -202,19 +146,22 @@ namespace WizshBoneTwitchIntegration.Components
             return Overlaps(origin, radius, false);
         }
 
-        // The shared zone test behind all the public queries. Skips zones that are switched off (see
-        // IsEnabledBySettings) and zones whose collider is off: ClosestPoint then returns the point itself,
-        // which would put every point in the world inside. monsterBlockingOnly also skips zones that don't
-        // keep monsters out (see KeepsMonstersOut). ClosestPoint works in world space for the ward capsule,
-        // trader capsule and the ship's rotated box alike.
+        // False for a zone that is switched off (see IsEnabledBySettings) and for one whose collider is off:
+        // ClosestPoint then returns the point itself, which would put every point in the world inside.
+        private bool IsActiveZone()
+        {
+            return m_collider != null && m_collider.enabled && m_collider.gameObject.activeInHierarchy && IsEnabledBySettings();
+        }
+
+        // The shared zone test behind the point and sphere queries (a character is tested with its own
+        // collider, see IsBodyInZone). Skips zones that aren't active (see IsActiveZone).
+        // monsterBlockingOnly also skips zones that don't keep monsters out (see KeepsMonstersOut).
+        // ClosestPoint works in world space for the ward capsule, trader capsule and the ship's rotated box alike.
         private static bool Overlaps(Vector3 origin, float radius, bool monsterBlockingOnly)
         {
             foreach (TwitchSafeZone safeZone in s_activeSafeZones)
             {
-                if (safeZone.m_collider == null || !safeZone.m_collider.enabled || !safeZone.m_collider.gameObject.activeInHierarchy)
-                    continue;
-
-                if (!safeZone.IsEnabledBySettings())
+                if (!safeZone.IsActiveZone())
                     continue;
 
                 if (monsterBlockingOnly && !safeZone.KeepsMonstersOut())
@@ -264,7 +211,7 @@ namespace WizshBoneTwitchIntegration.Components
         }
 
         // True if the point is inside a zone that keeps monsters out. Deliberately only looks at where
-        // the projectile / victim is, never where the attack came from: a monster that clips into a zone
+        // the projectile is, never where the attack came from: a monster that clips into a zone
         // (pushed in, or spawned there) must not get a free pass for being "already inside".
         public static bool IsInsideMonsterBlockingZone(Vector3 point)
         {
@@ -283,17 +230,18 @@ namespace WizshBoneTwitchIntegration.Components
 
         // Whether this zone pushes spawned monsters out. Only zones that do also stop their projectiles
         // and hits (SafeZoneProjectileHelper, SafeZoneDamageHelper) and their wandering in
-        // (SafeZoneAIHelper). Independent of burning. From the boat's or ward's own settings, so every
-        // game agrees; a trader's zone never acts on creatures (traders have the vanilla "no monsters"
-        // area, see SYNC_ISSUES.md decision 3).
+        // (SafeZoneAIHelper). Independent of burning. From the ward's own settings, so every game agrees.
+        // Only a ward acts on creatures. A boat's zone only stops redeems, on purpose: nobody should be able to
+        // shoot creatures from the safety of a boat. Traders have the vanilla "no monsters" area. See
+        // SYNC_ISSUES.md decision 3.
         private bool KeepsMonstersOut()
         {
-            return m_kind != ZoneKind.Trader && HasBuiltSetting(TwitchBuiltSettings.Flags.PushCreatures);
+            return m_kind == ZoneKind.Ward && HasBuiltSetting(TwitchBuiltSettings.Flags.PushCreatures);
         }
 
         private bool BurnsMonsters()
         {
-            return m_kind != ZoneKind.Trader && HasBuiltSetting(TwitchBuiltSettings.Flags.BurnCreatures);
+            return m_kind == ZoneKind.Ward && HasBuiltSetting(TwitchBuiltSettings.Flags.BurnCreatures);
         }
 
         // False while this zone is switched off: a ship's zone saved without a safe zone, a trader's with
@@ -409,7 +357,7 @@ namespace WizshBoneTwitchIntegration.Components
                 return;
 
             if (burns)
-                SafeZoneBurnHelper.Apply(humanoid);
+                humanoid.GetComponent<TwitchWardBurn>()?.StartBurning();
 
             if (pushes)
                 SafeZonePushHelper.PushOut(humanoid, m_collider);

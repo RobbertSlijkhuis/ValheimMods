@@ -18,12 +18,15 @@ namespace WizshBoneTwitchIntegration.Helpers
         private static readonly Regex _nukeWhiteSpaceRegex = new Regex(@"\s+");
         private static readonly Regex _recipeEntryRegex = new Regex(@"^([a-zA-Z0-9_]+:[0-9]+)$");
 
+        // The conversions below return null for an invalid recipe and say why in "problem". They don't log it: the
+        // Settings tab checks the recipe for every letter typed.
+
         /**
-         * Convert the recipe and return a RequirementConfig array
+         * Convert the recipe and return a RequirementConfig array. Doesn't check whether the items exist
          */
-        public static RequirementConfig[]? GetAsRequirementConfigArray(string configRecipe, string? upgradeRecipe, int? multiplier)
+        public static RequirementConfig[]? GetAsRequirementConfigArray(string configRecipe, string? upgradeRecipe, int? multiplier, out string? problem)
         {
-            List<RequirementConfig>? requirements = GetAsRequirementConfigList(configRecipe, upgradeRecipe, multiplier);
+            List<RequirementConfig>? requirements = GetAsRequirementConfigList(configRecipe, upgradeRecipe, multiplier, out problem);
 
             if (requirements == null)
                 return null;
@@ -32,13 +35,13 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /**
-         * Convert the recipe and return a Piece.Requirement array
+         * Convert the recipe and return a Piece.Requirement array. Needs all items to be loaded
          */
-        public static Piece.Requirement[]? GetAsPieceRequirementArray(string configRecipe, string? upgradeRecipe, int? multiplier)
+        public static Piece.Requirement[]? GetAsPieceRequirementArray(string configRecipe, string? upgradeRecipe, int? multiplier, out string? problem)
         {
             try
             {
-                List<RequirementConfig>? list = GetAsRequirementConfigList(configRecipe, upgradeRecipe, multiplier);
+                List<RequirementConfig>? list = GetAsRequirementConfigList(configRecipe, upgradeRecipe, multiplier, out problem);
                 List<Piece.Requirement> pieceList = new List<Piece.Requirement>();
 
                 if (list == null)
@@ -49,10 +52,21 @@ namespace WizshBoneTwitchIntegration.Helpers
                     GameObject item = PrefabManager.Instance.GetPrefab(entry.Item);
 
                     if (item == null)
-                        throw new Exception("Could not find item, please check config!");
+                    {
+                        problem = $"there is no item '{entry.Item}'";
+                        return null;
+                    }
+
+                    ItemDrop itemDrop = item.GetComponent<ItemDrop>();
+
+                    if (itemDrop == null)
+                    {
+                        problem = $"'{entry.Item}' is not an item";
+                        return null;
+                    }
 
                     Piece.Requirement requirement = new Piece.Requirement();
-                    requirement.m_resItem = item.GetComponent<ItemDrop>();
+                    requirement.m_resItem = itemDrop;
                     requirement.m_amount = entry.Amount;
                     requirement.m_recover = entry.Recover;
 
@@ -66,7 +80,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Could not convert recipe to Piece.Requirement array: " + e);
+                problem = e.Message;
                 return null;
             }
         }
@@ -74,7 +88,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         /**
          * Convert the recipe and return a RequirementConfig list
          */
-        public static List<RequirementConfig>? GetAsRequirementConfigList(string configRecipe, string? upgradeRecipe, int? multiplier)
+        public static List<RequirementConfig>? GetAsRequirementConfigList(string configRecipe, string? upgradeRecipe, int? multiplier, out string? problem)
         {
             try
             {
@@ -83,11 +97,8 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (upgradeRecipe != null)
                     upgradeRecipe = _nukeWhiteSpaceRegex.Replace(upgradeRecipe, "");
 
-                if (!IsConfigRecipeValid(configRecipe, upgradeRecipe))
-                {
-                    Jotunn.Logger.LogWarning("Config is not valid, please check the values");
+                if (!IsConfigRecipeValid(configRecipe, upgradeRecipe, out problem))
                     return null;
-                }
 
                 List<RequirementConfig> list = new List<RequirementConfig>();
                 string[] recipeEntries = configRecipe.Trim().Split(',');
@@ -122,7 +133,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Could not convert recipe to RequirementConfig list: " + e);
+                problem = e.Message;
                 return null;
             }
         }
@@ -130,44 +141,32 @@ namespace WizshBoneTwitchIntegration.Helpers
         /**
          * Check wether the recipe and/or upgrade recipe are valid
          */
-        public static bool IsConfigRecipeValid(string configRecipe, string? upgradeRecipe)
+        public static bool IsConfigRecipeValid(string configRecipe, string? upgradeRecipe, out string? problem)
         {
-            try
+            problem = null;
+
+            foreach (string entry in configRecipe.Split(','))
             {
-                bool isValid = true;
-
-                string[] recipeEntries = configRecipe.Split(',');
-                foreach (string entry in recipeEntries)
+                if (!_recipeEntryRegex.IsMatch(entry))
                 {
-                    bool isMatch = _recipeEntryRegex.IsMatch(entry);
-                    if (!isMatch)
-                    {
-                        isValid = false;
-                        Jotunn.Logger.LogWarning("Cannot resolve " + entry + " from the crafting recipe");
-                    }
+                    problem = $"can't read '{entry}'";
+                    return false;
                 }
-
-                if (upgradeRecipe == null || upgradeRecipe.IsNullOrWhiteSpace())
-                    return isValid;
-
-                string[] upgradeEntries = upgradeRecipe.Split(',');
-                foreach (string entry in upgradeEntries)
-                {
-                    bool isMatch = _recipeEntryRegex.IsMatch(entry);
-                    if (!isMatch)
-                    {
-                        isValid = false;
-                        Jotunn.Logger.LogWarning("Cannot resolve " + entry + " from the upgrade recipe");
-                    }
-                }
-
-                return isValid;
             }
-            catch (Exception e)
+
+            if (upgradeRecipe == null || upgradeRecipe.IsNullOrWhiteSpace())
+                return true;
+
+            foreach (string entry in upgradeRecipe.Split(','))
             {
-                Jotunn.Logger.LogError("Could not validate recipe due to an error: " + e);
-                return false;
+                if (!_recipeEntryRegex.IsMatch(entry))
+                {
+                    problem = $"can't read '{entry}' in the upgrade recipe";
+                    return false;
+                }
             }
+
+            return true;
         }
 
         /**
@@ -194,12 +193,12 @@ namespace WizshBoneTwitchIntegration.Helpers
                         if (options.requirements == null)
                             throw new Exception("Requirements is null");
 
-                        Piece.Requirement[]? requirements = GetAsPieceRequirementArray(options.requirements, options.upgradeRequirements, options.upgradeMultiplier);
+                        Piece.Requirement[]? requirements = GetAsPieceRequirementArray(options.requirements, options.upgradeRequirements, options.upgradeMultiplier, out string? problem);
 
                         if (requirements == null)
                         {
                             // throw new Exception("Requirements is null");
-                            Jotunn.Logger.LogWarning("Cannot update recipe, requirements is null");
+                            Jotunn.Logger.LogWarning($"Cannot update recipe: {problem}");
                             return;
                         }
 

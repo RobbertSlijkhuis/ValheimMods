@@ -29,7 +29,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             // Where the attacker stands doesn't matter: a monster that clipped into the zone must
             // not get to hit someone next to it just for already being "inside".
             // Only zones that keep monsters out (push on); the zone test checks that per zone.
-            return TwitchSafeZone.IsInsideMonsterBlockingZone(victim.transform.position);
+            return TwitchSafeZone.IsInsideMonsterBlockingZone(victim);
         }
     }
 }

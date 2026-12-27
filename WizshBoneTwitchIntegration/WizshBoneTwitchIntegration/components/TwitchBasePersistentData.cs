@@ -13,7 +13,11 @@ namespace WizshBoneTwitchIntegration.Components
         ToggleDoor   = 1 << 1,
         Piece        = 1 << 2,
         HazardDamage      = 1 << 3,
+
+        // No longer used, a boat's builder decides this now (see Awake). Boats in live worlds still have this bit saved,
+        // so don't reuse it.
         ShipSafeZone      = 1 << 4,
+
         Creature          = 1 << 5,
         Destruction       = 1 << 6,
 
@@ -338,6 +342,17 @@ namespace WizshBoneTwitchIntegration.Components
                 if (builtKind != null)
                     TwitchBuiltSettings.Ensure(gameObject, builtKind.Value);
 
+                // Every boat a player built, also before the mod was installed. The game saves who built it; a boat from a
+                // redeem has no builder. One that is being built gets its builder after this (ShipPatchesWBTI).
+                if (builtKind == TwitchBuiltSettings.Kind.Boat && m_netView.GetZDO().GetLong(ZDOVars.s_creator, 0L) != 0L)
+                {
+                    TwitchSafeZone.AttachToShip(gameObject);
+                    PieceRemovalHelper.AllowRemoval(gameObject);
+                }
+
+                if (builtKind == TwitchBuiltSettings.Kind.Crop)
+                    AddIfMissing<TwitchCropRemoval>();
+
                 var flags = (PersistentComponentFlags)m_netView.GetZDO().GetInt(s_activeComponentsHash, 0);
 
                 m_isRedeemSpawn = flags.HasFlag(PersistentComponentFlags.RedeemSpawn);
@@ -356,9 +371,6 @@ namespace WizshBoneTwitchIntegration.Components
 
                 if (flags.HasFlag(PersistentComponentFlags.HazardDamage))
                     AddIfMissing<TwitchPersistentDamage>();
-
-                if (flags.HasFlag(PersistentComponentFlags.ShipSafeZone))
-                    TwitchSafeZone.AttachToShip(gameObject);
 
                 if (flags.HasFlag(PersistentComponentFlags.Creature))
                     AddIfMissing<TwitchCreaturePersistentData>();
