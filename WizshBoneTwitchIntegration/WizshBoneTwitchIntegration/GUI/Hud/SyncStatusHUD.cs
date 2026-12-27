@@ -56,17 +56,7 @@ namespace WizshBoneTwitchIntegration.Gui
             m_rowsText.verticalOverflow = VerticalWrapMode.Overflow;
             m_rowsText.rectTransform.pivot = new Vector2(0.5f, 1f);
 
-            GameObject close = GuiHelper.CreateButton(
-                text:      "X",
-                parent:    m_panel.transform,
-                anchorMin: new Vector2(1f, 1f),
-                anchorMax: new Vector2(1f, 1f),
-                position:  new Vector2(-30f, -30f),
-                width:     34f,
-                height:    34f
-            );
-            close.SetActive(true);
-            close.GetComponent<Button>().onClick.AddListener(Close);
+            GuiHelper.CreateCloseButton(m_panel, new Vector2(-30f, -30f), Close);
 
             ProfileSyncHelper.SentSyncChanged += OnSentSyncChanged;
 

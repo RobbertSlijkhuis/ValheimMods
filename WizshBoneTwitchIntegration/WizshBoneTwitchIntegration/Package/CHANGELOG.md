@@ -20,7 +20,7 @@
 - Removed the "Quick test redeem key" setting and the WBTISetQuickRedeem command. Redeems can still be tested with the Test button in the Redeems tab and the WBTIUseRedeem command.
 - A redeem that fails because of an unexpected error is now refunded automatically, and the viewer is told in chat ("something went wrong!"). Before, it was left unresolved in the redeem history.
 - Fixed number fields reading 1.5 as a different number when your PC uses a decimal comma. Both 1.5 and 1,5 now work.
-- Added a Messages button to the window's top bar. It lists this session's messages: every notification, and every profile sync you sent or received.
+- Added a Messages button to the window's top bar. It lists this session's messages: every notification, and every profile sync you sent or received. You can search the list and filter it by type (success, warnings, errors, profile syncs).
 
 #### Profiles
 - **Sync now asks first.** A synced profile is no longer written to the other players' games straight away. Each player gets a message ("Profile 'X' from Y is waiting - press F3"); opening the window shows who sent it and which redeems it adds and removes, with Accept, Decline and Later.

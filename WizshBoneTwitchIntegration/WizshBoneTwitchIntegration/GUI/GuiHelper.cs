@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Jotunn.GUI;
 using Jotunn.Managers;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.UI;
 // System.Drawing types below are always fully qualified (System.Drawing.Color would otherwise
 // collide with UnityEngine.Color, used unqualified throughout this file).
@@ -599,6 +600,28 @@ namespace WizshBoneTwitchIntegration.Gui
         {
             GameObject buttonObj = GUIManager.Instance.CreateButton(text, parent, anchorMin, anchorMax, position, width, height);
             SuppressDuplicateSelectSound(buttonObj);
+            return buttonObj;
+        }
+
+        /// <summary>
+        /// Creates a panel's red "X" close button, measured from the panel's top right corner. Same look as the list
+        /// rows' X (<see cref="ListRow.CreateActionButton"/>, which anchors to the middle of a row instead).
+        /// </summary>
+        public static GameObject CreateCloseButton(GameObject panel, Vector2 position, UnityAction onClick)
+        {
+            GameObject buttonObj = CreateButton(
+                text:      "X",
+                parent:    panel.transform,
+                anchorMin: new Vector2(1f, 1f),
+                anchorMax: new Vector2(1f, 1f),
+                position:  position,
+                width:     34f,
+                height:    34f
+            );
+            buttonObj.SetActive(true);
+            buttonObj.GetComponentInChildren<Text>().color = Color.red;
+            AddBorder(buttonObj, Color.red);
+            buttonObj.GetComponent<Button>().onClick.AddListener(onClick);
             return buttonObj;
         }
 

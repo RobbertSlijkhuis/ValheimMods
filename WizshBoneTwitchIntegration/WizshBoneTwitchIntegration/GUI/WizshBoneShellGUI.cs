@@ -88,6 +88,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 m_topBar.Refresh();
                 m_tabViews[m_activeTab].Refresh();
                 m_panel.SetActive(true);
+                m_messagesPanel.ResetFilter(); // it may still be open from before the window was closed
                 return;
             }
 

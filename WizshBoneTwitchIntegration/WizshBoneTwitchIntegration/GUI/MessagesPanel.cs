@@ -10,13 +10,22 @@ namespace WizshBoneTwitchIntegration.Gui
     /// <summary>
     /// The list the top bar's Messages button opens on the right side of the window (SYNC_ISSUES.md decision 14): this
     /// session's <see cref="MessageLog"/>, newest first. A sent sync's entry opens its status panel again
-    /// (<see cref="SyncStatusHUD"/>). Part of the shell panel, so it closes with the window.
+    /// (<see cref="SyncStatusHUD"/>). Can be searched and filtered by type; both start empty on every open, so a
+    /// forgotten filter can't hide a new message. Part of the shell panel, so it closes with the window.
     /// </summary>
     internal class MessagesPanel
     {
         public const float Width = 400f;
 
         private const float HeaderHeight = 50f;
+        private const float Margin = 10f;
+
+        // The search field (left) and the type filter (right), between the header and the list.
+        private const float SearchWidth = 200f;
+        private const float FilterWidth = 170f;
+        private const float ToolbarY = -(HeaderHeight + GuiFieldBuilder.FieldHeight / 2f);
+        private const float ListTop = HeaderHeight + GuiFieldBuilder.FieldHeight + Margin;
+
         private const float RowPadding = 8f;
         private const float RowGap = 4f;
         private const float TextInset = 10f;
@@ -27,6 +36,22 @@ namespace WizshBoneTwitchIntegration.Gui
         private static readonly Color SuccessColor   = new Color(0.55f, 0.85f, 0.55f, 1f);
         private static readonly Color WarningColor   = new Color(0.95f, 0.80f, 0.45f, 1f);
         private static readonly Color ErrorColor     = new Color(0.92f, 0.50f, 0.45f, 1f);
+
+        private const string FilterSuccess = "Success";
+        private const string FilterWarning = "Warning";
+        private const string FilterError   = "Error";
+        private const string FilterSync    = "Sync";
+
+        private static readonly List<DropdownOption> FilterOptions = new List<DropdownOption>
+        {
+            new DropdownOption(FilterSuccess, "Success"),
+            new DropdownOption(FilterWarning, "Warnings"),
+            new DropdownOption(FilterError, "Errors"),
+            new DropdownOption(FilterSync, "Profile syncs"),
+        };
+
+        private readonly SearchableChecklist m_typeFilter = new SearchableChecklist();
+        private InputField m_searchField;
 
         private GameObject m_root;
         private GameObject m_listContent;
@@ -47,7 +72,9 @@ namespace WizshBoneTwitchIntegration.Gui
                 anchorMax: new Vector2(1f, 1f),
                 offsetMin: new Vector2(-Width, 0f),
                 offsetMax: new Vector2(0f, -ShellTopBar.Height));
-            GuiHelper.AddBackground(m_root, new Color(0.08f, 0.06f, 0.04f, 0.97f));
+
+            // Almost solid, so the tab underneath doesn't show through.
+            GuiHelper.AddBackground(m_root, new Color(0.12f, 0.12f, 0.12f, 0.97f));
 
             Text title = GUIManager.Instance.CreateText(
                 text:                "Messages",
@@ -66,22 +93,22 @@ namespace WizshBoneTwitchIntegration.Gui
             ).GetComponent<Text>();
             title.alignment = TextAnchor.MiddleLeft;
 
-            GameObject close = GuiHelper.CreateButton(
-                text:      "X",
-                parent:    m_root.transform,
-                anchorMin: new Vector2(1f, 1f),
-                anchorMax: new Vector2(1f, 1f),
-                position:  new Vector2(-30f, -HeaderHeight / 2f),
-                width:     34f,
-                height:    34f
-            );
-            close.SetActive(true);
-            close.GetComponent<Button>().onClick.AddListener(Hide);
+            GuiHelper.CreateCloseButton(m_root, new Vector2(-30f, -HeaderHeight / 2f), Hide);
+
+            m_searchField = GuiFieldBuilder.CreateInputField(
+                m_root, new Vector2(-Width / 2f + Margin + SearchWidth / 2f, ToolbarY), SearchWidth,
+                placeholderText: "Search messages...");
+            m_searchField.onValueChanged.AddListener(_ => m_dirty = true);
+
+            m_typeFilter.Build(
+                m_root, new Vector2(Width / 2f - Margin - FilterWidth / 2f, ToolbarY), FilterWidth, GuiFieldBuilder.FieldHeight,
+                FilterOptions, null, showSearch: false, emptyLabel: "All types");
+            m_typeFilter.OnSelectionChanged += _ => m_dirty = true;
 
             m_listContent = ScrollableList.CreateStretched(
                 m_root, "MessagesList",
-                offsetMin: new Vector2(10f, 10f),
-                offsetMax: new Vector2(-10f, -HeaderHeight),
+                offsetMin: new Vector2(Margin, Margin),
+                offsetMax: new Vector2(-Margin, -ListTop),
                 autoHideScrollbar: true);
 
             MessageLog.Changed += OnLogChanged;
@@ -103,7 +130,19 @@ namespace WizshBoneTwitchIntegration.Gui
 
             m_root.transform.SetAsLastSibling();
             m_root.SetActive(true);
+            ResetFilter();
             Rebuild();
+        }
+
+        /// <summary>
+        /// Empties the search and the type filter. Also called when the window opens again
+        /// (<see cref="WizshBoneShellGUI.Show"/>): closing the window leaves this panel open inside it.
+        /// </summary>
+        public void ResetFilter()
+        {
+            m_searchField.text = "";
+            m_typeFilter.SetOptions(FilterOptions);
+            m_dirty = true;
         }
 
         public void Hide()
@@ -112,7 +151,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 m_root.SetActive(false);
         }
 
-        /// <summary>Called every frame while the window is open: rebuilds once after the log changed.</summary>
+        /// <summary>Called every frame while the window is open: rebuilds once after the log, the search or the filter changed.</summary>
         public void Refresh()
         {
             if (m_dirty && IsVisible)
@@ -141,17 +180,24 @@ namespace WizshBoneTwitchIntegration.Gui
                 UnityEngine.Object.Destroy(row);
             m_rows.Clear();
 
-            float rowWidth = Width - 20f - ScrollableList.ScrollbarWidth;
+            float rowWidth = Width - 2f * Margin - ScrollableList.ScrollbarWidth;
             float y = 0f;
             IReadOnlyList<MessageLog.Entry> entries = MessageLog.Entries;
-
-            if (entries.Count == 0)
-                y = AddRow("No messages yet this session.", GUIManager.Instance.ValheimBeige, RowColor, rowWidth, y, null);
+            string search = m_searchField.text.Trim();
+            List<string> types = m_typeFilter.SelectedValues;
 
             for (int i = entries.Count - 1; i >= 0; i--)
             {
                 MessageLog.Entry entry = entries[i];
-                string text = $"{entry.Time:HH:mm}  {MessageLog.Describe(entry)}";
+                string message = MessageLog.Describe(entry);
+
+                if (types.Count > 0 && !types.Contains(FilterOf(entry)))
+                    continue;
+
+                if (message.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+
+                string text = $"{entry.Time:HH:mm}  {message}";
 
                 switch (entry.Kind)
                 {
@@ -171,7 +217,27 @@ namespace WizshBoneTwitchIntegration.Gui
                 }
             }
 
+            if (m_rows.Count == 0)
+            {
+                string empty = entries.Count == 0 ? "No messages yet this session." : "No messages match.";
+                y = AddRow(empty, GUIManager.Instance.ValheimBeige, RowColor, rowWidth, y, null);
+            }
+
             ScrollableList.SetContentHeight(m_listContent, y);
+        }
+
+        // The type filter's option an entry belongs to.
+        private static string FilterOf(MessageLog.Entry entry)
+        {
+            if (entry.Kind != MessageLog.Kind.Toast)
+                return FilterSync;
+
+            switch (entry.ToastType)
+            {
+                case ToastType.Success: return FilterSuccess;
+                case ToastType.Warning: return FilterWarning;
+                default:                return FilterError;
+            }
         }
 
         // Adds one row at y (its top, going down) and returns where the next one starts.

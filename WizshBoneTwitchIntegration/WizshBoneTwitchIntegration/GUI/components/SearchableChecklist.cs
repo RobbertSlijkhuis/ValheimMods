@@ -37,6 +37,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private readonly HashSet<string> m_selected = new HashSet<string>();
         private float m_width;
         private bool m_showSearch = true;
+        private string m_emptyLabel;
 
         private GameObject m_toggleObj;
         private RectTransform m_toggleRt;
@@ -60,12 +61,16 @@ namespace WizshBoneTwitchIntegration.Gui
             set { if (m_toggleButton != null) m_toggleButton.interactable = value; }
         }
 
-        /// <summary>Builds the toggle button at <paramref name="position"/>. Returns the toggle GameObject.</summary>
-        public GameObject Build(GameObject parent, Vector2 position, float width, float height, List<DropdownOption> options, List<string> selectedValues, bool showSearch = true)
+        /// <summary>
+        /// Builds the toggle button at <paramref name="position"/>. Returns the toggle GameObject.
+        /// <paramref name="emptyLabel"/> is what the button shows while nothing is checked.
+        /// </summary>
+        public GameObject Build(GameObject parent, Vector2 position, float width, float height, List<DropdownOption> options, List<string> selectedValues, bool showSearch = true, string emptyLabel = "None selected")
         {
             m_options = options ?? new List<DropdownOption>();
             m_width   = width;
             m_showSearch = showSearch;
+            m_emptyLabel = emptyLabel;
             ReplaceSelection(selectedValues);
 
             m_toggleObj = GuiHelper.CreateButton(
@@ -172,7 +177,7 @@ namespace WizshBoneTwitchIntegration.Gui
             if (m_toggleText == null)
                 return;
 
-            string label = m_selected.Count == 0 ? "None selected" : $"{m_selected.Count} selected";
+            string label = m_selected.Count == 0 ? m_emptyLabel : $"{m_selected.Count} selected";
             float maxWidth = ((RectTransform)m_toggleText.transform).rect.width;
             GuiHelper.SetTruncatedText(m_toggleText, label, maxWidth);
         }
