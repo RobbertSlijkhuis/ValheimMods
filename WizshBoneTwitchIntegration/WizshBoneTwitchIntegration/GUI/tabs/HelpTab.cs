@@ -241,9 +241,9 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private void OnUnstuckSafezones()
         {
-            // Clears this client's own stuck safe-zone bookkeeping (entry counter / "in safe
-            // zone" flag / HUD) - never touches placed Wards, ships, or trader zones.
-            TwitchSafeZone.ForceExitAllZones();
+            // Builds this client's list of loaded safe zones again - never touches placed Wards,
+            // ships, or trader zones.
+            TwitchSafeZone.RebuildActiveSafeZones();
             ToastNotifications.Show("Safezone state reset.", ToastType.Success);
         }
     }

@@ -1,6 +1,7 @@
 using System;
 using Jotunn.Managers;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Gui
@@ -15,11 +16,14 @@ namespace WizshBoneTwitchIntegration.Gui
         private const int PriorityNotice = 0;
         private const int PriorityProblem = 10;
 
-        /// <summary>The streamer is inside a Twitch safe zone. Can be turned off in the settings.</summary>
-        public static void SetSafeZone(bool on)
+        /// <summary>
+        /// The streamer is inside a Twitch safe zone. Can be turned off in the settings. Called once per world: the
+        /// message stays registered and shows itself by the same check the redeems use, so the two can't disagree.
+        /// </summary>
+        public static void RegisterSafeZone()
         {
-            Set(on, "safezone", "Streamer is in a safe zone!", GUIManager.Instance?.ValheimOrange ?? Color.yellow, PriorityNotice,
-                () => ProfileSettingsHelper.Current.showSafeZoneMessage);
+            Set(true, "safezone", "Streamer is in a safe zone!", GUIManager.Instance?.ValheimOrange ?? Color.yellow, PriorityNotice,
+                () => ProfileSettingsHelper.Current.showSafeZoneMessage && TwitchSafeZone.IsLocalPlayerInSafeZone());
         }
 
         /// <summary>The redeems plus the channel's other rewards don't fit under Twitch's limit, so Twitch was left as it was.</summary>

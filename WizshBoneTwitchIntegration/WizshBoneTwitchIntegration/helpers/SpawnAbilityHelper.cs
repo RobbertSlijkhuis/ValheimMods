@@ -33,7 +33,8 @@ namespace WizshBoneTwitchIntegration.Helpers
         };
 
         /// <param name="coroutineHost">Runs the spawn coroutine: a component that lives as long as the game session.</param>
-        public static void SpawnAbility(string type, SpawnAbilityData spawnAbilityData, CustomRewardEvent customRewardEvent, MonoBehaviour coroutineHost)
+        /// <param name="ignoreWard">The redeem ignores safe zones: it also spawns inside one.</param>
+        public static void SpawnAbility(string type, SpawnAbilityData spawnAbilityData, CustomRewardEvent customRewardEvent, MonoBehaviour coroutineHost, bool ignoreWard)
         {
             if (Normalizers.TryGetValue(type, out Action<SpawnAbilityData> normalize))
                 normalize(spawnAbilityData);
@@ -155,7 +156,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 Player.m_localPlayer.Message(MessageHud.MessageType.Center, MessageHelper.ParseVariables("{{user}}", customRewardEvent.RedeemerName, spawnAbilityData.announceMessage), 3000);
 
             CreatureData creatureData = new CreatureData();
-            coroutineHost.StartCoroutine(spawnAbility.Spawn2(toSpawn, customRewardEvent, spawnAbilityData, creatureData));
+            coroutineHost.StartCoroutine(spawnAbility.Spawn2(toSpawn, customRewardEvent, spawnAbilityData, creatureData, ignoreWard));
         }
     }
 }

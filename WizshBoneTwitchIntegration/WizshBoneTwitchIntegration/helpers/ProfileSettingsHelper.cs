@@ -150,10 +150,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                 }
             }
 
-            TwitchCustomRewards customRewards = Game.instance?.gameObject.GetComponent<TwitchCustomRewards>();
-            if (customRewards != null)
-                customRewards.m_playerIsInSafeZone = false;
-
             WizshBoneGUI gui = Game.instance?.gameObject.GetComponent<WizshBoneGUI>();
             gui?.RepositionHUD();
 

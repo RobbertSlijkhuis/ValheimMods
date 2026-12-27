@@ -2,97 +2,78 @@
 using System.Collections.Generic;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Configs;
-using WizshBoneTwitchIntegration.Gui;
 using WizshBoneTwitchIntegration.Helpers;
 using WizshBoneTwitchIntegration.Models;
-using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Components
 {
     internal class TwitchSafeZone : MonoBehaviour
     {
-        private TwitchCustomRewards m_customRewards;
+        public enum ZoneKind
+        {
+            Ward,
+            Boat,
+            Trader,
+        }
 
-        // Set to Player.m_localPlayer's own GameObject while this zone counted them as "inside"
-        // (i.e. EnterLocalPlayerZone ran and hasn't been matched by an exit yet), null otherwise.
-        // Only ever touched for the local player (see the ID check early in HandlePlayer) - a
-        // remote player entering/exiting the same trigger never writes this. Exit checks this
-        // instead of re-reading the live safezoneBoats/safezoneTraders settings, so toggling those
-        // settings mid-session while a player is standing on a ship/at a trader can't desync
-        // s_localPlayerZoneCount from reality - see HandlePlayer.
-        private GameObject m_playerInZone;
         private Collider m_collider;
-        private bool m_isShipZone;
-        private bool m_isTraderZone;
+
+        // Set by AddTo, by whoever adds the zone: they know what it is. Never worked out from the objects around the
+        // zone: that took a trader's zone for a ward, so its setting did nothing and it pushed creatures out.
+        // [SerializeField], or Unity's Instantiate doesn't copy it from the ward and trader prefabs to the objects in
+        // the world (see TwitchWindmillPersistentData).
+        [SerializeField] private ZoneKind m_kind;
 
         // The boat's or ward's own settings (on the parent, which has the ZNetView). Looked up on first use: a ward's
         // child zone can wake before its parent has them.
         private TwitchBuiltSettings m_builtSettings;
-        private readonly string playerIdentifier = "Player(Clone)";
 
-        // Tracks how many safe zones the local player is currently standing in,
-        // so overlapping zones don't toggle the HUD/flag off while still in another zone.
-        private static int s_localPlayerZoneCount = 0;
-
-        // Every live TwitchSafeZone self-registers here, so spawn-point containment checks
-        // (see IsPointInSafeZone) can test against the mod's own known safe zones directly
+        // Every live TwitchSafeZone self-registers here, so the containment checks (IsLocalPlayerInSafeZone,
+        // IsPointInSafeZone) can test against the mod's own known safe zones directly
         // instead of running a Physics.OverlapSphere against the whole "character_trigger" layer.
         private static readonly List<TwitchSafeZone> s_activeSafeZones = new List<TwitchSafeZone>();
 
-        // Called from GameAwake_Postfix so a fresh world load doesn't inherit stale state.
-        public static void ResetLocalPlayerZoneCount()
-        {
-            s_localPlayerZoneCount = 0;
-        }
-
-        // Called from GameAwake_Postfix alongside ResetLocalPlayerZoneCount, as a safety net in
-        // case OnDestroy doesn't get to run for every zone before a fresh world load (e.g. a crash).
+        // Called from GameAwake_Postfix, as a safety net in case OnDestroy doesn't get to run for
+        // every zone before a fresh world load (e.g. a crash).
         public static void ResetActiveSafeZones()
         {
             s_activeSafeZones.Clear();
         }
 
-        // Called from OnDeath_Postfix (MiscPatchesWBTI) when the local player dies.
-        // Game._RequestRespawn() destroys the player GameObject ~10s later, which may still be
-        // standing inside a safe zone's trigger collider at that point; Unity does not fire
-        // OnTriggerExit when one side of an overlapping pair is destroyed, so without this the
-        // zone(s) the player was in never see the exit and s_localPlayerZoneCount/
-        // m_playerIsInSafeZone stay stuck. Handled right away, at death, rather than waiting for
-        // the actual destroy, since the player can't move out of the zone on their own in between.
-        public static void HandleLocalPlayerDeath()
+        // The Help tab's "Unstuck safezones" button: builds the list again from the zones that are really in
+        // the world. The list is all that is remembered about safe zones. Never touches the zones themselves.
+        public static void RebuildActiveSafeZones()
         {
-            if (s_localPlayerZoneCount == 0)
-                return;
+            s_activeSafeZones.Clear();
 
-            ForceExitAllZones();
+            foreach (TwitchSafeZone safeZone in FindObjectsByType<TwitchSafeZone>(FindObjectsSortMode.None))
+            {
+                // Never set on a placement ghost (see Awake).
+                if (safeZone.m_collider != null)
+                    s_activeSafeZones.Add(safeZone);
+            }
         }
 
-        // Unconditionally clears all client-local safe-zone bookkeeping (zone membership on
-        // every live TwitchSafeZone, the local entry counter, the "in safe zone" flag, and the
-        // HUD panel). Never touches Wards/ships/trader zones themselves - purely resets this
-        // client's own tracking of whether the local player is standing in one. Shared by
-        // HandleLocalPlayerDeath (guarded above) and the Help tab's "Reset Safezones" button
-        // (HelpTab), which calls this directly and unconditionally as a manual "unstick me"
-        // action - safe to call even when nothing is actually stuck.
-        public static void ForceExitAllZones()
+        // Whether the local player stands in a safe zone right now, from their position. Deliberately not
+        // remembered or counted from trigger enters and exits: Unity doesn't always send an exit (a destroyed
+        // or moved player), and a missed one left the streamer "in a safe zone" everywhere. The redeem checks
+        // and the on-screen message (StatusMessages.RegisterSafeZone) all ask this.
+        public static bool IsLocalPlayerInSafeZone()
         {
-            foreach (TwitchSafeZone safeZone in s_activeSafeZones)
-            {
-                safeZone.m_playerInZone = null;
-            }
+            Player player = Player.m_localPlayer;
 
-            s_localPlayerZoneCount = 0;
-
-            TwitchCustomRewards customRewards = Game.instance?.gameObject.GetComponent<TwitchCustomRewards>();
-            if (customRewards != null)
-                customRewards.m_playerIsInSafeZone = false;
-
-            StatusMessages.SetSafeZone(false);
+            return player != null && OverlapsSafeZone(player.GetCenterPoint(), player.GetRadius());
         }
 
         public static bool IsPointInSafeZone(Vector3 point)
         {
             return OverlapsSafeZone(point, 0f);
+        }
+
+        // The only way to add a safe zone, to a prefab or to an object in the world, so its kind is always given.
+        public static void AddTo(GameObject zoneObject, ZoneKind kind)
+        {
+            zoneObject.AddComponent<TwitchSafeZone>().m_kind = kind;
         }
 
         // Adds a TwitchSafeZone to a ship's OnboardTrigger, sized to fit the ship's own
@@ -150,13 +131,9 @@ namespace WizshBoneTwitchIntegration.Components
                     boxCollider.size = hullBounds.Value.size + new Vector3(0, 2f, 0);
                 }
 
-                // Added last, after the collider has its final size/center - TwitchSafeZone.Awake()
-                // runs synchronously inside AddComponent, and (if the debug toggle is on) its
-                // ColliderBoundsHelper.Register reads this same collider's current bounds right then
-                // for the wireframe visual. Adding before
-                // the resize above would capture the OnboardTrigger's original vanilla dimensions
-                // instead of the computed hull bounds.
-                onboardTriggerTrans.gameObject.AddComponent<TwitchSafeZone>();
+                // Added last, once the collider has its final size/center: the zone counts from the moment it is
+                // added (Awake runs inside AddComponent).
+                AddTo(onboardTriggerTrans.gameObject, ZoneKind.Boat);
             }
             catch (Exception e)
             {
@@ -225,18 +202,22 @@ namespace WizshBoneTwitchIntegration.Components
             return Overlaps(origin, radius, false);
         }
 
-        // The shared zone test behind all the public queries. monsterBlockingOnly skips zones whose
-        // collider is off, that are switched off (see IsEnabledBySettings), or that don't keep
-        // monsters out (see KeepsMonstersOut). ClosestPoint works in world space for the ward
-        // capsule, trader capsule and the ship's rotated box alike.
+        // The shared zone test behind all the public queries. Skips zones that are switched off (see
+        // IsEnabledBySettings) and zones whose collider is off: ClosestPoint then returns the point itself,
+        // which would put every point in the world inside. monsterBlockingOnly also skips zones that don't
+        // keep monsters out (see KeepsMonstersOut). ClosestPoint works in world space for the ward capsule,
+        // trader capsule and the ship's rotated box alike.
         private static bool Overlaps(Vector3 origin, float radius, bool monsterBlockingOnly)
         {
             foreach (TwitchSafeZone safeZone in s_activeSafeZones)
             {
-                if (safeZone.m_collider == null)
+                if (safeZone.m_collider == null || !safeZone.m_collider.enabled || !safeZone.m_collider.gameObject.activeInHierarchy)
                     continue;
 
-                if (monsterBlockingOnly && (!safeZone.m_collider.enabled || !safeZone.IsEnabledBySettings() || !safeZone.KeepsMonstersOut()))
+                if (!safeZone.IsEnabledBySettings())
+                    continue;
+
+                if (monsterBlockingOnly && !safeZone.KeepsMonstersOut())
                     continue;
 
                 if (Vector3.Distance(origin, safeZone.m_collider.ClosestPoint(origin)) <= radius)
@@ -307,27 +288,26 @@ namespace WizshBoneTwitchIntegration.Components
         // area, see SYNC_ISSUES.md decision 3).
         private bool KeepsMonstersOut()
         {
-            return !m_isTraderZone && HasBuiltSetting(TwitchBuiltSettings.Flags.PushCreatures);
+            return m_kind != ZoneKind.Trader && HasBuiltSetting(TwitchBuiltSettings.Flags.PushCreatures);
         }
 
         private bool BurnsMonsters()
         {
-            return !m_isTraderZone && HasBuiltSetting(TwitchBuiltSettings.Flags.BurnCreatures);
+            return m_kind != ZoneKind.Trader && HasBuiltSetting(TwitchBuiltSettings.Flags.BurnCreatures);
         }
 
         // False while this zone is switched off: a ship's zone saved without a safe zone, a trader's with
         // the streamer's own safezoneTraders off (wards are always on). The zone and its collider stay in
-        // place either way - only new entries and creature handling are gated on this - so it's also
+        // place either way, but a zone that is off blocks nothing and nobody counts as inside it. It's also
         // what the debug bounds outline follows.
         private bool IsEnabledBySettings()
         {
-            if (m_isShipZone && !HasBuiltSetting(TwitchBuiltSettings.Flags.SafeZone))
-                return false;
-
-            if (m_isTraderZone && !ProfileSettingsHelper.Current.safezoneTraders)
-                return false;
-
-            return true;
+            switch (m_kind)
+            {
+                case ZoneKind.Boat: return HasBuiltSetting(TwitchBuiltSettings.Flags.SafeZone);
+                case ZoneKind.Trader: return ProfileSettingsHelper.Current.safezoneTraders;
+                default: return true;
+            }
         }
 
         private bool HasBuiltSetting(TwitchBuiltSettings.Flags flag)
@@ -370,24 +350,8 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
                 }
 
-                m_customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
                 m_collider = GetComponent<Collider>();
-
-                // Cached once: IsEnabledBySettings runs for every zone on every zone query (every
-                // hit, projectile step and monster AI point check), and the parent never changes.
-                Transform parent = transform.parent;
-                m_isShipZone = parent != null && parent.GetComponent<Ship>() != null;
-                m_isTraderZone = parent != null && parent.GetComponent<Trader>() != null;
-
                 s_activeSafeZones.Add(this);
-
-                if (m_isTraderZone && m_collider is CapsuleCollider capsule)
-                {
-                    Vector3 scale = transform.lossyScale;
-                    Jotunn.Logger.LogWarning($"[WBTI] Trader safezone '{parent.name}': lossyScale={scale}, capsule radius={capsule.radius} height={capsule.height} (direction {capsule.direction}) -> world radius~{capsule.radius * Mathf.Max(scale.x, scale.z):F1} height~{capsule.height * scale.y:F1}");
-                }
-
-                ColliderBoundsHelper.Register(gameObject, ColliderBoundsHelper.SafeZoneColor, IsEnabledBySettings);
             }
             catch (Exception e)
             {
@@ -395,15 +359,23 @@ namespace WizshBoneTwitchIntegration.Components
             }
         }
 
-        public void OnTriggerEnter(Collider collider)
+        // What needs the zone's kind, which a boat's zone only gets right after its Awake (see AddTo). Doesn't run on a
+        // placement ghost: Awake switches that one off.
+        public void Start()
         {
             try
             {
-                HandlePlayer(collider, true, "Player entered");
+                if (m_kind == ZoneKind.Trader && m_collider is CapsuleCollider capsule)
+                {
+                    Vector3 scale = transform.lossyScale;
+                    Jotunn.Logger.LogWarning($"[WBTI] Trader safezone '{transform.parent?.name}': lossyScale={scale}, capsule radius={capsule.radius} height={capsule.height} (direction {capsule.direction}) -> world radius~{capsule.radius * Mathf.Max(scale.x, scale.z):F1} height~{capsule.height * scale.y:F1}");
+                }
+
+                ColliderBoundsHelper.Register(gameObject, ColliderBoundsHelper.SafeZoneColor, IsEnabledBySettings);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("TwitchSafeZone.OnTriggerEnter failed: " + e);
+                Jotunn.Logger.LogError("TwitchSafeZone.Start failed: " + e);
             }
         }
 
@@ -416,79 +388,6 @@ namespace WizshBoneTwitchIntegration.Components
             catch (Exception e)
             {
                 Jotunn.Logger.LogError("TwitchSafeZone.OnTriggerStay failed: " + e);
-            }
-        }
-
-        public void OnTriggerExit(Collider collider)
-        {
-            try
-            {
-                HandlePlayer(collider, false, "Player left");
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("TwitchSafeZone.OnTriggerExit failed: " + e);
-            }
-        }
-
-        private void HandlePlayer(Collider collider, bool value, string message = null)
-        {
-            // Only gates new entries. An exit always mirrors m_playerInZone (what this zone
-            // actually counted at entry) rather than re-checking the live setting here, otherwise
-            // toggling safezoneBoats between a player's entry and exit leaves
-            // s_localPlayerZoneCount/m_playerIsInSafeZone stuck (or wrongly decremented). A ship
-            // with safezoneBoats off this whole time never touches the count in either
-            // direction, since entry is skipped and m_playerInZone then stays null for the exit too.
-            // Same gating applies to traders (safezoneTraders).
-            if (value && !IsEnabledBySettings())
-                return;
-
-            if (collider.gameObject.name != playerIdentifier)
-                return;
-
-            Player player = collider.gameObject.GetComponent<Player>();
-
-            // Everything below only concerns the local player - a remote player passing through
-            // the same trigger must never affect this client's own s_localPlayerZoneCount/
-            // m_playerIsInSafeZone, nor overwrite m_playerInZone out from under the local player.
-            if (player.GetPlayerID() != Player.m_localPlayer.GetPlayerID())
-                return;
-
-            if (message != null && message != "")
-                Jotunn.Logger.LogWarning(message);
-
-            if (value)
-            {
-                m_playerInZone = collider.gameObject;
-                EnterLocalPlayerZone();
-            }
-            else if (m_playerInZone != null)
-            {
-                m_playerInZone = null;
-                ExitLocalPlayerZone();
-            }
-        }
-
-        private void EnterLocalPlayerZone()
-        {
-            s_localPlayerZoneCount++;
-
-            if (s_localPlayerZoneCount == 1)
-            {
-                m_customRewards.m_playerIsInSafeZone = true;
-                StatusMessages.SetSafeZone(true);
-            }
-        }
-
-        private void ExitLocalPlayerZone()
-        {
-            if (s_localPlayerZoneCount > 0)
-                s_localPlayerZoneCount--;
-
-            if (s_localPlayerZoneCount == 0)
-            {
-                m_customRewards.m_playerIsInSafeZone = false;
-                StatusMessages.SetSafeZone(false);
             }
         }
 
@@ -522,18 +421,6 @@ namespace WizshBoneTwitchIntegration.Components
             {
                 s_activeSafeZones.Remove(this);
                 ColliderBoundsHelper.Unregister(gameObject);
-
-                if (m_playerInZone == null)
-                    return;
-
-                // Player.m_localPlayer is null during the death/respawn window
-                if (Player.m_localPlayer == null)
-                    return;
-
-                // m_playerInZone is only ever set for the local player (see HandlePlayer), so no
-                // further identity check is needed here.
-                m_playerInZone = null;
-                ExitLocalPlayerZone();
             }
             catch (Exception e)
             {

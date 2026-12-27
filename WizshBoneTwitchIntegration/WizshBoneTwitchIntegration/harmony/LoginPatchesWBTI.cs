@@ -24,8 +24,8 @@ namespace WizshBoneTwitchIntegration.Harmony
                 Game.instance.gameObject.AddComponent<LeaderboardFlusher>();
                 Game.instance.gameObject.AddComponent<WizshBoneGUI>();
 
-                TwitchSafeZone.ResetLocalPlayerZoneCount();
                 TwitchSafeZone.ResetActiveSafeZones();
+                StatusMessages.RegisterSafeZone();
                 FlashBangHelper.ResetQueue();
                 DetonateHelper.ResetQueue();
                 SlipperyGroundHelper.ResetState();

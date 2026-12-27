@@ -39,6 +39,9 @@
 - Using a ward now opens a settings panel with its radius and whether it pushes and burns creatures. Any player can change them, and every player sees the change.
 - **Built things now keep the settings they were built with**, for every player: a ward's push and burn, a boat's safe zone, push and burn, and whether a boat, chest, portal or crop is indestructible. Before, every player's game used their own profile's settings, so players with different profiles saw a different world. The settings now only apply to things you build from then on. Things built before this update get the settings of the player whose game loads them first.
 - A trader's safe zone no longer pushes, burns or blocks creatures, arrows or hits. It only stops redeems for the streamer.
+- **Fixed the streamer staying "in a safe zone" after leaving it.** The mod now looks at where the streamer stands instead of keeping count of the zones they entered and left.
+- Fixed redeems running while the streamer stood in a safe zone, after a setting was changed or another profile was selected there.
+- A boat or trader whose safe zone is off no longer stops terrain edits and redeem spawns inside it.
 - The Settings tab now pairs "Twitch Ward buildable" with "Max Twitch Wards" and "Twitch Ward recipe" with "Show safe zone message", and "Show death counter" with "Show top death causers".
 
 #### Monsters
@@ -82,6 +85,8 @@
 - Fixed a surprise chest's loot list still showing "New item" after the first item was filled in.
 
 #### Redeems
+- "Ignore safezone" now also works for Flashbang, terrain edits and everything that spawns things around the streamer (meteors, smites, doors, ...). Before, those were accepted inside a safe zone but did nothing.
+- A terrain edit that would reach into a safe zone is now refunded. Before, it did nothing and the points were spent.
 - Traps, shower objects, explosions, the fires they light and pieces placed by a redeem now keep their own settings. They deal the same damage for every player, also for players without the redeem and after the redeem is edited or deleted, and a piece with "Allow drops" off drops nothing for anyone. A redeem title with a `|` in it no longer makes them lose their settings after a relog.
 - Damage based on max health and armor is now worked out once, when the object spawns, from the streamer's stats at that moment. Before, every player's game worked it out from its own player, and it could be skipped after a relog. With only chop or pickaxe damage (or none) there is nothing to scale: the damage is now used as it is, with a warning in the log, instead of becoming invalid.
 - Timers of redeem objects (boats, traps, pieces, falling objects, weather zones, mist, time stop zones and timed terrain edits) now count in world time, which is the same for every player. Every player sees the same time left, and only one game removes the object. Before, each game counted from the spawner's PC clock, so a player in another time zone could make an object disappear at once. Sleeping now skips the timer ahead, and timers stand still while the game is paused in single player.

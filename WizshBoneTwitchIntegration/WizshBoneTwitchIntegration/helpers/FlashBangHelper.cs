@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using UnityEngine.UI;
+using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.TwitchIntegration;
 using WizshBoneTwitchIntegration.Types;
@@ -40,6 +41,8 @@ namespace WizshBoneTwitchIntegration.Helpers
         {
             public FlashBangData data;
             public CustomRewardEvent customRewardEvent;
+            // The redeem ignores safe zones (for another player's flashbang: this player's own Flashbang redeem).
+            public bool ignoreWard;
             // Triggered by another player's flashbang: the delay already elapsed on their side and
             // the ground explosions already replicate to us, so both are skipped.
             public bool remote;
@@ -49,9 +52,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         private static bool s_isRunning;
         private static GameObject s_activeFlash;
 
-        public static void Enqueue(MonoBehaviour host, FlashBangData flashbangData, CustomRewardEvent customRewardEvent, bool remote = false)
+        public static void Enqueue(MonoBehaviour host, FlashBangData flashbangData, CustomRewardEvent customRewardEvent, bool ignoreWard, bool remote = false)
         {
-            s_queue.Enqueue(new QueuedFlashbang { data = flashbangData, customRewardEvent = customRewardEvent, remote = remote });
+            s_queue.Enqueue(new QueuedFlashbang { data = flashbangData, customRewardEvent = customRewardEvent, ignoreWard = ignoreWard, remote = remote });
 
             if (!s_isRunning)
                 host.StartCoroutine(ProcessQueue(host));
@@ -138,7 +141,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 Jotunn.Logger.LogWarning($"[WBTI] Flashbang RPC received from {sender} at {distance:F1}m, flashing with redeem '{redeem.title}'.");
 
-                Enqueue(customRewards, redeem.flashbangData, null, remote: true);
+                Enqueue(customRewards, redeem.flashbangData, null, redeem.ignoreWard, remote: true);
             }
             catch (System.Exception e)
             {
@@ -154,7 +157,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 while (s_queue.Count > 0)
                 {
                     QueuedFlashbang next = s_queue.Dequeue();
-                    yield return host.StartCoroutine(AttachFlashBang(next.data, next.customRewardEvent, next.remote));
+                    yield return host.StartCoroutine(AttachFlashBang(next.data, next.customRewardEvent, next.ignoreWard, next.remote));
                 }
             }
             finally
@@ -164,7 +167,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
         }
 
-        public static IEnumerator AttachFlashBang(FlashBangData flashbangData, CustomRewardEvent customRewardEvent, bool remote = false)
+        public static IEnumerator AttachFlashBang(FlashBangData flashbangData, CustomRewardEvent customRewardEvent, bool ignoreWard, bool remote = false)
         {
             if (!remote)
                 yield return new WaitForSeconds(flashbangData.delay);
@@ -175,21 +178,13 @@ namespace WizshBoneTwitchIntegration.Helpers
                 yield break;
             }
 
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-
-            if (customRewards == null)
-            {
-                Jotunn.Logger.LogWarning("FlashBangHelper: Could not find TwitchCustomRewards, aborting.");
-                yield break;
-            }
-
             if (Player.m_localPlayer == null)
             {
                 Jotunn.Logger.LogWarning("FlashBangHelper: Local player is null, aborting.");
                 yield break;
             }
 
-            if (customRewards.m_playerIsInSafeZone == true || Player.m_localPlayer.IsTeleporting())
+            if (Player.m_localPlayer.IsTeleporting() || (!ignoreWard && TwitchSafeZone.IsLocalPlayerInSafeZone()))
                 yield break;
 
             if (GameCamera.instance == null)

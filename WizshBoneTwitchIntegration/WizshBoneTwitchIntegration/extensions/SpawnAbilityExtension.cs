@@ -14,10 +14,8 @@ namespace WizshBoneTwitchIntegration.Extensions
 {
     internal static class SpawnAbilityExtension
     {
-        public static IEnumerator Spawn2(this SpawnAbility spawnAbility, int toSpawn, CustomRewardEvent customRewardEvent, SpawnAbilityData spawnAbilityData, CreatureData creatureData)
+        public static IEnumerator Spawn2(this SpawnAbility spawnAbility, int toSpawn, CustomRewardEvent customRewardEvent, SpawnAbilityData spawnAbilityData, CreatureData creatureData, bool ignoreWard)
         {
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-
             Func<int, int, GameObject> selectPrefab = (i, spawnCount) =>
             {
                 if (!spawnAbilityData.isBiomeList)
@@ -99,7 +97,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                     creatureClaim.ReInit(customRewardEvent.RedeemerId, customRewardEvent.RedeemerName, creatureData);
 
                     TwitchCreaturePersistentData creaturePersistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
-                    creaturePersistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, false, redeemId: customRewardEvent.RedeemId);
+                    creaturePersistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId);
                 }
 
                 if (monsterAI == null && impactEffect != null)
@@ -184,7 +182,10 @@ namespace WizshBoneTwitchIntegration.Extensions
                     gameObject.AddComponent<TwitchPersistentDamage>().SetData(customRewardEvent, spawnAbilityData.damage);
             };
 
-            return SpawnLoop(spawnAbility, toSpawn, selectPrefab, () => customRewards.m_playerIsInSafeZone, onInstantiated, spawnAbilityData.randomRotation, !spawnAbilityData.noSpawnEffect, spawnAbilityData.batchSize, checkSafeZone: true);
+            // A redeem that ignores safe zones isn't stopped by the streamer entering one, nor kept from spawning inside one.
+            Func<bool> shouldAbortAll = ignoreWard ? null : (Func<bool>)TwitchSafeZone.IsLocalPlayerInSafeZone;
+
+            return SpawnLoop(spawnAbility, toSpawn, selectPrefab, shouldAbortAll, onInstantiated, spawnAbilityData.randomRotation, !spawnAbilityData.noSpawnEffect, spawnAbilityData.batchSize, checkSafeZone: !ignoreWard);
         }
 
         // Creatures summoned by another creature's own vanilla SpawnAbility (a Warlock/Oozer/Gjall's

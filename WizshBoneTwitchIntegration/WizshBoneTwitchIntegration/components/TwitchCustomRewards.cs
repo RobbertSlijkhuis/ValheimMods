@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Exceptions;
 using WizshBoneTwitchIntegration.Gui;
 using WizshBoneTwitchIntegration.Helpers;
@@ -23,7 +24,6 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         // TwitchAuth's EventSub connection, set in Start (TwitchAuth is added after this component).
         private TwitchEventSubClient m_eventSub;
         public List<string> m_bannedUsers = new List<string>();
-        public bool m_playerIsInSafeZone = false;
         public bool m_enabled = false;
 
         // Twitch's queue for our rewards, plus what was completed or refunded this login. Cleared when the login ends.
@@ -453,7 +453,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     throw new RedeemException("No answer from the game server", ExceptionType.Warning);
                 }
 
-                if (m_playerIsInSafeZone && !redeem.ignoreWard)
+                if (!redeem.ignoreWard && TwitchSafeZone.IsLocalPlayerInSafeZone())
                 {
                     customRewardEvent.RejectReason = "the streamer is inside a Twitch safe zone!";
                     throw new RedeemException("Player is in safe zone", ExceptionType.Warning);
@@ -494,7 +494,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     if (redeem.spawnAbilityData == null)
                         throw new RedeemException("Could not find data for SpawnAbility", ExceptionType.Error);
 
-                    SpawnAbilityHelper.SpawnAbility(redeem.type, redeem.spawnAbilityData, customRewardEvent, this);
+                    SpawnAbilityHelper.SpawnAbility(redeem.type, redeem.spawnAbilityData, customRewardEvent, this, redeem.ignoreWard);
                 }
 
                 if (redeem.type == RedeemType.Detonate)
@@ -514,7 +514,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                         throw new RedeemException("Could not find data for flashbang", ExceptionType.Error);
                     }
 
-                    FlashBangHelper.Enqueue(this, redeem.flashbangData, customRewardEvent);
+                    FlashBangHelper.Enqueue(this, redeem.flashbangData, customRewardEvent, redeem.ignoreWard);
                 }
 
                 if (redeem.type == RedeemType.Mist)
@@ -562,7 +562,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                         throw new RedeemException("Could not find terrain edit data for TerrainEdit", ExceptionType.Error);
                     }
 
-                    TerrainEditHelper.ApplyTerrainEdit(redeem.terrainEditData, customRewardEvent);
+                    TerrainEditHelper.ApplyTerrainEdit(redeem.terrainEditData, customRewardEvent, redeem.ignoreWard);
                 }
 
                 if (redeem.type == RedeemType.TimeStop)
@@ -946,7 +946,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
         public bool IsPlayerInSafeZone(CustomRewardEvent customRewardEvent, bool ignoreWard = false)
         {
-            if (m_playerIsInSafeZone && !ignoreWard)
+            if (!ignoreWard && TwitchSafeZone.IsLocalPlayerInSafeZone())
             {
                 customRewardEvent.RejectReason = "the streamer is inside a Twitch safe zone!";
                 HandleRedeemException(new RedeemException("Player is in safe zone", ExceptionType.Warning), customRewardEvent);

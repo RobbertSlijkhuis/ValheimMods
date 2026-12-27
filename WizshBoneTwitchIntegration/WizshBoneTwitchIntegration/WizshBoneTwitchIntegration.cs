@@ -167,7 +167,7 @@ namespace WizshBoneTwitchIntegration
             prefabs.ChestGold.AddComponent<TwitchSurpriseChest>();
             prefabs.ChestGold.transform.Find("chest_top").gameObject.AddComponent<TwitchSurpriseChestInteract>();
 
-            prefabs.GuardStone.transform.Find("safezone").gameObject.AddComponent<TwitchSafeZone>();
+            TwitchSafeZone.AddTo(prefabs.GuardStone.transform.Find("safezone").gameObject, TwitchSafeZone.ZoneKind.Ward);
             prefabs.GuardStone.transform.Find("controls").gameObject.AddComponent<TwitchSafeZoneControls>();
 
             prefabs.EnvZone.AddComponent<TwitchPersistentDestruction>();
@@ -274,7 +274,7 @@ namespace WizshBoneTwitchIntegration
                 forceField.vectorFieldAttraction = 1f;
                 forceField.vectorFieldSpeed = 1f;
 
-                TwitchSafeZone safezone = forceFieldTransform.gameObject.AddComponent<TwitchSafeZone>();
+                TwitchSafeZone.AddTo(forceFieldTransform.gameObject, TwitchSafeZone.ZoneKind.Trader);
             }
 
             PrefabManager.OnPrefabsRegistered -= AddPersistentComponents;

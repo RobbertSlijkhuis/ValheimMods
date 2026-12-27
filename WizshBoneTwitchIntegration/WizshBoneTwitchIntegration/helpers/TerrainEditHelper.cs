@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
+using WizshBoneTwitchIntegration.Exceptions;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.Types;
 
 namespace WizshBoneTwitchIntegration.Helpers
 {
@@ -11,7 +13,7 @@ namespace WizshBoneTwitchIntegration.Helpers
     {
         private const float ResetRadiusBuffer = 3f;
 
-        public static void ApplyTerrainEdit(TerrainEditData data, CustomRewardEvent customRewardEvent)
+        public static void ApplyTerrainEdit(TerrainEditData data, CustomRewardEvent customRewardEvent, bool ignoreWard)
         {
             Vector3 playerPos = Player.m_localPlayer.transform.position;
             if (ZoneSystem.instance != null)
@@ -26,10 +28,11 @@ namespace WizshBoneTwitchIntegration.Helpers
                             + right   * offset.x
                             + Vector3.up * offset.y;
 
-            if (OverlapsWithSafeZone(origin, data.raiseRadius))
+            // Also when the streamer stands outside the zone but the edit reaches into it. Thrown, so it is refunded.
+            if (!ignoreWard && OverlapsWithSafeZone(origin, data.raiseRadius))
             {
-                Jotunn.Logger.LogWarning("TerrainEditHelper: Terrain edit origin overlaps with a safe zone, aborting.");
-                return;
+                customRewardEvent.RejectReason = "the terrain edit is too close to a safe zone!";
+                throw new RedeemException("Terrain edit overlaps with a safe zone", ExceptionType.Warning);
             }
 
             if (data.announceMessage != null)
