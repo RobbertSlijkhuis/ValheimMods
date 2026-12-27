@@ -39,12 +39,15 @@
 - Using a ward now opens a settings panel with its radius and whether it pushes and burns creatures. Any player can change them, and every player sees the change.
 - **Built things now keep the settings they were built with**, for every player: a ward's push and burn, whether a boat has a safe zone, and whether a boat, chest, portal or crop is indestructible. Before, every player's game used their own profile's settings, so players with different profiles saw a different world. The settings now only apply to things you build from then on. Things built before this update get the settings of the player whose game loads them first.
 - You can now remove your own boats with the hammer, and crops that aren't fully grown with the cultivator (same remove button). Before, there was no way to get rid of an indestructible boat or crop. Boats from a redeem can't be removed with the hammer.
+- With the cultivator, the crop you aim at now lights up blue when you can remove it. Building pieces no longer light up, as the cultivator can't remove those.
+- An indestructible boat or crop now talks back when you hit it: a chat bubble tells you to use the hammer or the cultivator instead. Only you see it.
 - **Only a Twitch Ward still pushes, burns and blocks creatures, arrows and hits.** The safe zone of a boat or trader now only stops redeems for the streamer, also on boats that are already built.
 - A boat's safe zone now has the size of the area where the game counts you as on board. Before, it was stretched over the whole boat and reached past it.
+- Boats that were built before the mod was installed can now have a safe zone too. Before, only boats built with the mod could.
 - A creature burned by a ward now burns until it is dead, and every player sees the flames. Before, it could survive with a little health left, and the burn stopped when another player's game took the creature over or the area was unloaded.
 - A ward with a large radius now also works when you are far away from the ward itself but still inside its zone.
 - A ward that pushes creatures out now protects a player as soon as any part of their body is inside. It also stops arrows that were fired by a creature that has died since.
-- A ward recipe that can't be read (after editing `profile.yaml` by hand) now falls back to the default recipe, with a warning in the log. Before, the ward was missing from the game and built wards could be removed from the world.
+- A ward recipe that is wrong (a typo, or an item that doesn't exist) now gives the ward the default recipe, with a warning in the log that says what is wrong. Before, with a recipe that couldn't be read, the ward was missing from the game and built wards could be removed from the world.
 - **Fixed the streamer staying "in a safe zone" after leaving it.** The mod now looks at where the streamer stands instead of keeping count of the zones they entered and left.
 - Fixed redeems running while the streamer stood in a safe zone, after a setting was changed or another profile was selected there.
 - A boat or trader whose safe zone is off no longer stops terrain edits and redeem spawns inside it.
