@@ -7,6 +7,24 @@ namespace WizshBoneTwitchIntegration.Helpers
     internal class DamageHelper
     {
         /// <summary>
+        /// What this object may damage: its redeem's settings, or those it got from the redeem's object that created it
+        /// (RedeemSourceHelper.HandDown). Null when nothing is protected from it.
+        /// </summary>
+        public static RedeemProtection? GetProtection(GameObject source)
+        {
+            if (source == null)
+                return null;
+
+            TwitchPersistentDamage persistentDamage = source.GetComponentInParent<TwitchPersistentDamage>();
+
+            if (persistentDamage != null)
+                return persistentDamage.Protection;
+
+            ZNetView netView = source.GetComponentInParent<ZNetView>();
+            return netView != null && netView.IsValid() ? TwitchBasePersistentData.ReadHandedDownProtection(netView.GetZDO()) : null;
+        }
+
+        /// <summary>
         /// Whether a hit from the given source should be blocked because the target is a boss.
         /// </summary>
         public static bool IsProtectedBossHit(GameObject source, Character target)
@@ -14,27 +32,23 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (source == null || target == null || !target.IsBoss())
                 return false;
 
-            TwitchPersistentDamage persistentDamage = source.GetComponentInParent<TwitchPersistentDamage>();
-
-            if (persistentDamage != null)
-                return !persistentDamage.m_damageBosses;
-
-            return TwitchPersistentDamage.IsNearRecentHit(source.transform.position);
+            RedeemProtection? protection = GetProtection(source);
+            return protection.HasValue && !protection.Value.DamageBosses;
         }
 
         /// <summary>
         /// Whether the redeem's "Damage ships" / "Damage structures" setting keeps this object from being damaged. A ship
         /// has a WearNTear too, but only follows "Damage ships".
         /// </summary>
-        public static bool IsProtectedObject(TwitchPersistentDamage persistentDamage, GameObject target)
+        public static bool IsProtectedObject(RedeemProtection? protection, GameObject target)
         {
-            if (persistentDamage == null || target == null)
+            if (!protection.HasValue || target == null)
                 return false;
 
             if (target.GetComponent<Ship>() != null)
-                return !persistentDamage.m_damageShips;
+                return !protection.Value.DamageShips;
 
-            return target.GetComponent<WearNTear>() != null && !persistentDamage.m_damageStructures;
+            return target.GetComponent<WearNTear>() != null && !protection.Value.DamageStructures;
         }
 
         /// <summary>
@@ -47,7 +61,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return false;
 
             return IsProtectedBossHit(source, target.GetComponent<Character>())
-                || IsProtectedObject(source.GetComponentInParent<TwitchPersistentDamage>(), target);
+                || IsProtectedObject(GetProtection(source), target);
         }
 
         // The projectile whose area hit (Projectile.DoAOE) is running now, null outside of one.
@@ -69,7 +83,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return true;
 
             return s_areaHitProjectile == projectile
-                && IsProtectedObject(projectile.GetComponentInParent<TwitchPersistentDamage>(), target);
+                && IsProtectedObject(GetProtection(projectile.gameObject), target);
         }
 
         /// <summary>What <see cref="WithholdDirectHit"/> took from a projectile, to give back after the hit.</summary>
@@ -90,7 +104,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (collider == null || projectile.m_aoe > 0f)
                 return null;
 
-            if (!IsProtectedObject(projectile.GetComponentInParent<TwitchPersistentDamage>(), Projectile.FindHitObject(collider)))
+            if (!IsProtectedObject(GetProtection(projectile.gameObject), Projectile.FindHitObject(collider)))
                 return null;
 
             WithheldHit withheld = new WithheldHit { damage = projectile.m_damage, attackForce = projectile.m_attackForce };

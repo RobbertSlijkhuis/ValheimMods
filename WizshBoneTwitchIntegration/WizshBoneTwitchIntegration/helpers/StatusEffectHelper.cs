@@ -90,9 +90,9 @@ namespace WizshBoneTwitchIntegration.Helpers
                 }
             }
 
-            // Poison/burning damage and stamina-draining effects (drowning) credit this redeemer
-            // while the effect is active - see DeathCreditHelper.
-            DeathCreditHelper.NoteStatusEffect(source, hash, customRewardEvent);
+            // The damage it deals (poison, burning) credits this redeemer while the effect is
+            // active - see DeathCreditHelper.
+            DeathCreditHelper.NoteStatusEffect(seman.GetStatusEffect(hash), customRewardEvent);
 
             if (entry.persistsThroughDeath)
             {

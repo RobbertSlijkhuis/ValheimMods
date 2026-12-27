@@ -67,6 +67,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                 ChatBubbleSyncHelper.RegisterRpc();
                 ClaimRequestHelper.RegisterRpc();
                 FreezeSyncHelper.RegisterRpc();
+                DeathCreditHelper.RegisterRpc();
             }
             catch (Exception e)
             {

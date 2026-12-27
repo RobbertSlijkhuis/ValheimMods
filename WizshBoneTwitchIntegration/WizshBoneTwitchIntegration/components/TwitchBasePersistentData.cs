@@ -65,7 +65,12 @@ namespace WizshBoneTwitchIntegration.Components
         private string m_redeemerId;
         private string m_redeemerRawTitle;
 
-        public bool HasRedeemer => !string.IsNullOrEmpty(m_redeemerId);
+        // World time in ms until which the redeemer counts, for something that only comes out of an object a redeem hit
+        // (a falling tree). 0: for as long as the object exists.
+        private static readonly int s_redeemerUntilHash = "WBTI_Redeemer_Until".GetStableHashCode();
+        private long m_redeemerUntilMs;
+
+        public bool HasRedeemer => !string.IsNullOrEmpty(m_redeemerId) && !IsExpired(m_redeemerUntilMs, RedeemSourceHelper.NowMs);
         public string RedeemerId => m_redeemerId;
         public string RedeemerRawTitle => m_redeemerRawTitle;
 
@@ -94,6 +99,69 @@ namespace WizshBoneTwitchIntegration.Components
 
             m_redeemerId = stored.Substring(0, separator);
             m_redeemerRawTitle = stored.Substring(separator + 1);
+            m_redeemerUntilMs = m_netView.GetZDO().GetLong(s_redeemerUntilHash, 0L);
+        }
+
+        /// <summary>Whether a redeemer that counts until the given time no longer does. Pure, for TestDeathCreditCommand.</summary>
+        public static bool IsExpired(long untilMs, long nowMs)
+        {
+            return untilMs != 0L && nowMs > untilMs;
+        }
+
+        // What an object that a redeem's object created gets from it (RedeemSourceHelper.HandDown), next to the redeemer:
+        // what it may damage, and the damage multiplier of the redeem creature it comes from. The redeem's damage itself
+        // is TwitchPersistentDamage's.
+        private static readonly int s_handedDownProtectionHash = "WBTI_HandedDown_Protection".GetStableHashCode();
+        private static readonly int s_handedDownMultiplierHash = "WBTI_HandedDown_DamageMultiplier".GetStableHashCode();
+
+        /// <summary>
+        /// The redeemer straight from the ZDO, null when it has none or it no longer counts. creditUntilMs is 0 when it
+        /// counts for as long as the object exists.
+        /// </summary>
+        public static RedeemCredit? ReadCredit(ZDO zdo, out long creditUntilMs)
+        {
+            creditUntilMs = 0L;
+
+            string stored = zdo != null ? zdo.GetString(s_redeemerHash, "") : "";
+            int separator = stored.IndexOf('|');
+
+            if (separator <= 0)
+                return null;
+
+            creditUntilMs = zdo.GetLong(s_redeemerUntilHash, 0L);
+
+            if (IsExpired(creditUntilMs, RedeemSourceHelper.NowMs))
+                return null;
+
+            return new RedeemCredit(stored.Substring(0, separator), stored.Substring(separator + 1));
+        }
+
+        public static RedeemProtection? ReadHandedDownProtection(ZDO zdo)
+        {
+            return zdo != null ? RedeemProtection.FromInt(zdo.GetInt(s_handedDownProtectionHash, 0)) : null;
+        }
+
+        public static float ReadHandedDownMultiplier(ZDO zdo)
+        {
+            return zdo != null ? zdo.GetFloat(s_handedDownMultiplierHash, 1f) : 1f;
+        }
+
+        /// <summary>On an object this game just created (so it owns it), before this component's Awake reads it.</summary>
+        public static void WriteHandedDown(ZDO zdo, RedeemSource source)
+        {
+            if (source.Credit.HasValue)
+            {
+                zdo.Set(s_redeemerHash, $"{source.Credit.Value.Id}|{source.Credit.Value.Title}");
+
+                if (source.CreditUntilMs != 0L)
+                    zdo.Set(s_redeemerUntilHash, source.CreditUntilMs);
+            }
+
+            if (source.Protection.HasValue)
+                zdo.Set(s_handedDownProtectionHash, source.Protection.Value.ToInt());
+
+            if (source.DamageMultiplier != 1f)
+                zdo.Set(s_handedDownMultiplierHash, source.DamageMultiplier);
         }
 
         /// <summary>
@@ -121,7 +189,19 @@ namespace WizshBoneTwitchIntegration.Components
         /// <summary>Whether the ZDO holds the id of the redeem that spawned the object, for code that runs before or without this component.</summary>
         public static bool HasRedeemId(ZDO zdo)
         {
-            return zdo.GetString(s_redeemIdHash, "") != "";
+            return ReadRedeemId(zdo) != "";
+        }
+
+        public static string ReadRedeemId(ZDO zdo)
+        {
+            return zdo.GetString(s_redeemIdHash, "");
+        }
+
+        /// <summary>On an object this game just created, before this component's Awake reads it.</summary>
+        public static void WriteRedeemId(ZDO zdo, string id)
+        {
+            if (!string.IsNullOrEmpty(id))
+                zdo.Set(s_redeemIdHash, id);
         }
 
         private const float RedeemIdRetryInterval = 2f; // MIGRATION(1.0.3): 1.0.2 objects without a redeem id.

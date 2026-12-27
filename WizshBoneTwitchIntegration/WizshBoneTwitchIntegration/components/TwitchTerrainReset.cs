@@ -24,6 +24,11 @@ namespace WizshBoneTwitchIntegration.Components
 
         private bool m_polling;
 
+        // The area, kept for OnDestroy: the ZDO is gone by then. Radius 0: not set up.
+        private Vector3 m_center;
+        private float m_radius;
+        private bool m_notedReset;
+
         // Whether this edit has a countdown. Read by RedeemTimerLabel through RemainingSeconds.
         private bool m_counting;
 
@@ -76,6 +81,7 @@ namespace WizshBoneTwitchIntegration.Components
                 if (!zdo.GetFloat(KeyRadius, out float radius))
                     return;
 
+                LoadArea(zdo);
                 LoadEdit(zdo);
                 StartPolling();
 
@@ -133,6 +139,7 @@ namespace WizshBoneTwitchIntegration.Components
             else
                 RegisterDebugOutline(radius);
 
+            LoadArea(zdo);
             LoadEdit(zdo);
             StartPolling();
 
@@ -141,6 +148,16 @@ namespace WizshBoneTwitchIntegration.Components
             // game yet.
             if (m_editSettings != null)
                 TerrainEditHelper.ApplyOwnedParts(zdo.m_uid, m_editSettings, m_editStamps, mayCreate: true);
+        }
+
+        private void LoadArea(ZDO zdo)
+        {
+            m_center = new Vector3(
+                zdo.GetFloat(KeyPosX, transform.position.x),
+                zdo.GetFloat(KeyPosY, transform.position.y),
+                zdo.GetFloat(KeyPosZ, transform.position.z)
+            );
+            m_radius = zdo.GetFloat(KeyRadius, 8f);
         }
 
         private void LoadEdit(ZDO zdo)
@@ -241,20 +258,19 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
                 }
 
-                Vector3 pos = new Vector3(
-                    zdo.GetFloat(KeyPosX, transform.position.x),
-                    zdo.GetFloat(KeyPosY, transform.position.y),
-                    zdo.GetFloat(KeyPosZ, transform.position.z)
-                );
-                float radius = zdo.GetFloat(KeyRadius, 8f);
+                // Undoing a raised edit can drop the streamer: a fall right after this credits the redeemer. Noted on
+                // every game by itself, whoever owns the terrain.
+                if (!m_notedReset)
+                {
+                    m_notedReset = true;
+                    DeathCreditHelper.NoteTerrainReset(gameObject, m_center, m_radius);
+                }
 
-                // Undoing a raised edit can drop the streamer: a fall right after this credits the redeemer.
-                if (TerrainEditHelper.ResetOwnedParts(zdo.m_uid, pos, radius))
-                    DeathCreditHelper.NoteTerrainReset(gameObject);
+                TerrainEditHelper.ResetOwnedParts(zdo.m_uid, m_center, m_radius);
 
                 // Only the owner removes the marker; other games get the removal through the ZDO's destroy. A
                 // non-owner removing it would only remove its own copy, which the game then creates again.
-                if (!isOwner || !TerrainEditHelper.IsResetDone(zdo.m_uid, pos, radius))
+                if (!isOwner || !TerrainEditHelper.IsResetDone(zdo.m_uid, m_center, m_radius))
                     return;
 
                 CancelInvoke(nameof(Poll));
@@ -271,6 +287,19 @@ namespace WizshBoneTwitchIntegration.Components
         {
             ColliderBoundsHelper.Unregister(gameObject);
             RedeemTimerHelper.Unregister(this);
+
+            try
+            {
+                // Its owner only removes the marker once the terrain is reset, and otherwise it only unloads far away
+                // from the player. So this is a reset, also when the removal arrives before this game's own clock got
+                // there. Noted again when it did: the terrain another game reset can arrive a little later.
+                if (m_radius > 0f)
+                    DeathCreditHelper.NoteTerrainReset(gameObject, m_center, m_radius);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] TwitchTerrainReset.OnDestroy failed: " + e);
+            }
         }
 
         /// <summary>

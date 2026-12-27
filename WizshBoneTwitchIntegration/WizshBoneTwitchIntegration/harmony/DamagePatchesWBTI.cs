@@ -1,11 +1,8 @@
 ﻿using HarmonyLib;
 using System;
-using System.Collections.Generic;
-using System.Reflection;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Helpers;
-using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Harmony
 {
@@ -14,8 +11,6 @@ namespace WizshBoneTwitchIntegration.Harmony
     {
         private static readonly AccessTools.FieldRef<Character, bool> s_groundContactRef =
             AccessTools.FieldRefAccess<Character, bool>("m_groundContact");
-
-        private static readonly FieldInfo s_firesField = AccessTools.Field(typeof(Fire), "s_fires");
 
         private static readonly AccessTools.FieldRef<Character, float> s_maxAirAltitudeRef =
             AccessTools.FieldRefAccess<Character, float>("m_maxAirAltitude");
@@ -129,8 +124,17 @@ namespace WizshBoneTwitchIntegration.Harmony
             {
                 Character attacker = hit.GetAttacker();
 
+                // What a redeem creature left behind (a poison cloud, a fire) only knows its creature on the game that
+                // created it; everywhere else its hits have no attacker, and it brings the multiplier itself.
                 if (attacker == null)
+                {
+                    float handedDown = RedeemSourceHelper.Current?.DamageMultiplier ?? 1f;
+
+                    if (handedDown != 1f)
+                        CreatureHelper.ScaleHitDamage(ref hit, handedDown);
+
                     return;
+                }
 
                 TwitchCreatureClaim creatureClaim = attacker.gameObject.GetComponent<TwitchCreatureClaim>();
 
@@ -187,14 +191,14 @@ namespace WizshBoneTwitchIntegration.Harmony
                 if (character != null && DamageHelper.IsProtectedBossHit(__instance.gameObject, character))
                     return false;
 
-                TwitchPersistentDamage persistentDamage = __instance.gameObject.GetComponentInParent<TwitchPersistentDamage>();
+                RedeemProtection? protection = DamageHelper.GetProtection(__instance.gameObject);
 
                 GameObject target = gameObject;
 
                 // The other way around: an object of the player's own (e.g. a boat) hits one from a redeem.
-                if (persistentDamage == null)
+                if (!protection.HasValue)
                 {
-                    persistentDamage = gameObject.GetComponentInParent<TwitchPersistentDamage>();
+                    protection = DamageHelper.GetProtection(gameObject);
                     target = __instance.gameObject;
                 }
 
@@ -203,7 +207,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                 if (piece == null || piece.GetCreator() == 0)
                     return true;
 
-                return !DamageHelper.IsProtectedObject(persistentDamage, target);
+                return !DamageHelper.IsProtectedObject(protection, target);
             }
             catch (Exception e)
             {
@@ -265,80 +269,13 @@ namespace WizshBoneTwitchIntegration.Harmony
         {
             try
             {
-                // A fire lit by a redeem's object carries the same settings (TwitchPersistentDamage.PropagateToFire).
+                // A fire lit by a redeem's object or creature carries its settings (RedeemSourceHelper.HandDown).
                 return !(toHit is Component target && DamageHelper.IsProtectedTarget(__instance.gameObject, target.gameObject));
             }
             catch (Exception e)
             {
                 Jotunn.Logger.LogError("Something went wrong in FireDoDamage_Prefix: " + e);
                 return true;
-            }
-        }
-
-        // Hop 1: when a WBTI projectile hits, propagate TwitchPersistentDamage to any Fire
-        // objects spawned as hit effects (Fire A). Those fires are in Fire.s_fires by the time
-        // this Postfix runs because m_hitEffects.Create() is synchronous.
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(Projectile), "OnHit")]
-        public static void ProjectileOnHit_Postfix(Projectile __instance)
-        {
-            try
-            {
-                TwitchPersistentDamage persistentDamage = __instance.gameObject.GetComponentInParent<TwitchPersistentDamage>();
-
-                if (persistentDamage == null)
-                    return;
-
-                Vector3 pos = __instance.transform.position;
-                persistentDamage.RegisterHitPosition(pos);
-
-                List<Fire> fires = (List<Fire>)s_firesField.GetValue(null);
-
-                if (fires == null)
-                    return;
-
-                foreach (Fire fire in fires)
-                {
-                    if (Vector3.Distance(fire.transform.position, pos) <= 2f)
-                        persistentDamage.PropagateToFire(fire);
-                }
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("ProjectileOnHit_Postfix failed: " + e);
-            }
-        }
-
-        // Hop 2: Fire A (which now has TwitchPersistentDamage) spawns a lingering terrain fire
-        // (Fire B) synchronously via HitTerrain. Redo the same downward raycast to find the spawn
-        // point and propagate to the new fire found in Fire.s_fires near that point.
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(Fire), "HitTerrain")]
-        public static void FireHitTerrain_Postfix(Fire __instance)
-        {
-            try
-            {
-                TwitchPersistentDamage persistentDamage = __instance.gameObject.GetComponentInParent<TwitchPersistentDamage>();
-
-                if (persistentDamage == null)
-                    return;
-
-                if (!Physics.Raycast(__instance.transform.position, Vector3.down, out RaycastHit hitInfo, __instance.m_terrainMaxDist, LayerMask.GetMask("terrain")))
-                    return;
-
-                List<Fire> fires = (List<Fire>)s_firesField.GetValue(null);
-
-                foreach (Fire fire in fires)
-                {
-                    if (fire == __instance || Vector3.Distance(fire.transform.position, hitInfo.point) > 0.5f)
-                        continue;
-
-                    persistentDamage.PropagateToFire(fire);
-                }
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("FireHitTerrain_Postfix failed: " + e);
             }
         }
     }

@@ -157,6 +157,10 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (detonateData.damageData != null)
                     explosionInstance.AddComponent<TwitchPersistentDamage>().SetData(customRewardEvent, detonateData.damageData);
 
+                // It can be the boat or floor the streamer is on.
+                if (RedeemerTagHelper.TryResolve(customRewardEvent, out string redeemerId, out string rawTitle))
+                    DeathCreditHelper.AnnounceDestroyed(prefab, new RedeemCredit(redeemerId, rawTitle));
+
                 ZNetViewHelper.Destroy(prefab);
 
                 yield return new WaitForSeconds(DelayBetweenDetonations);

@@ -41,13 +41,9 @@ namespace WizshBoneTwitchIntegration.Components
         // is still loading can freeze the object again first.
         private const float ResumeGrace = 2f;
 
-        // Every game notes a boat this close to running out, so the streamer's game has it before the owner removes it.
-        private const long ExpiringNoticeMs = 1000L;
-
         private ZNetView m_netView;
         private bool m_ticking;
         private bool m_registered;
-        private bool m_notedExpiring;
         private float m_unfrozenSince = -1f;
 
         // MIGRATION(1.0.3): 1.0.2 timed objects.
@@ -221,13 +217,6 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
                 }
 
-                // A redeem boat running out under the streamer: if they end up swimming, its redeemer is the cause.
-                if (left <= ExpiringNoticeMs && !m_notedExpiring)
-                {
-                    m_notedExpiring = true;
-                    DeathCreditHelper.NoteBoatExpiring(gameObject);
-                }
-
                 if (left <= 0L && isOwner)
                     Expire(zdo);
             }
@@ -252,7 +241,6 @@ namespace WizshBoneTwitchIntegration.Components
                 return;
 
             m_unfrozenSince = -1f;
-            m_notedExpiring = false;
             zdo.Set(s_endAtHash, NowMs + pausedLeft);
             zdo.Set(s_pausedLeftHash, 0L);
         }
@@ -262,6 +250,9 @@ namespace WizshBoneTwitchIntegration.Components
         {
             CancelInvoke(nameof(Tick));
             m_ticking = false;
+
+            // A redeem boat or piece running out under the streamer: a fall or swim after it is its redeemer's doing.
+            DeathCreditHelper.AnnounceDestroyedByItself(gameObject);
 
             WearNTear wearNTear = zdo.GetBool(s_breakOnDestroyHash, false) ? gameObject.GetComponent<WearNTear>() : null;
 

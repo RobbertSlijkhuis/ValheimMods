@@ -151,7 +151,8 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         /// <summary>
         /// Counts one death of the streamer in the current world, whether or not a viewer gets the
-        /// credit (see <see cref="DeathCreditHelper"/>, which calls it for every local player death).
+        /// credit (see <see cref="DeathCreditHelper"/>, which calls it for every local player death
+        /// except one by a fake viewer).
         /// </summary>
         public static void RecordStreamerDeath()
         {

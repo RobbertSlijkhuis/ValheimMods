@@ -442,6 +442,7 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new TestSettingsCommand());
             CommandManager.Instance.AddConsoleCommand(new TestHistoryCommand());
             CommandManager.Instance.AddConsoleCommand(new TestClaimsCommand());
+            CommandManager.Instance.AddConsoleCommand(new TestDeathCreditCommand());
             CommandManager.Instance.AddConsoleCommand(new TestViewerColorsCommand());
         }
 

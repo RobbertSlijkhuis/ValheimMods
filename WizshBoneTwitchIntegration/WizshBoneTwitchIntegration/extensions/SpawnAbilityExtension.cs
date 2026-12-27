@@ -211,7 +211,10 @@ namespace WizshBoneTwitchIntegration.Extensions
                 CreatureHelper.ApplyInheritedScaling(gameObject, prefab, parentCreatureData, redeemerName, redeemTitle, redeemId, ignoreWard, spawner);
             };
 
-            return SpawnLoop(spawnAbility, toSpawn, selectPrefab, null, onInstantiated, randomRotation: true, createSpawnEffect: true, batchSize: 1, checkSafeZone: false);
+            // Anything else it spawns (an area, a projectile) gets the summoner's settings while it is created.
+            return RedeemSourceHelper.RunAs(
+                RedeemSourceHelper.FromCreature(owner),
+                SpawnLoop(spawnAbility, toSpawn, selectPrefab, null, onInstantiated, randomRotation: true, createSpawnEffect: true, batchSize: 1, checkSafeZone: false));
         }
 
         // Shared core of vanilla SpawnAbility.Spawn(): target-finding, spawn-point computation/

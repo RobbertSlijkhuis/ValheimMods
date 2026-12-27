@@ -1,91 +1,22 @@
 using HarmonyLib;
 using System;
+using System.Collections.Generic;
+using System.Reflection;
 using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Harmony
 {
     /// <summary>
     /// Patch methods only - all state and logic lives in <see cref="DeathCreditHelper"/>. Together
-    /// they credit a death of the streamer to the viewer/redeem that caused it (see that class).
+    /// they credit a death of the streamer to the viewer/redeem that caused it (see that class). Who
+    /// dealt a hit is noted by RedeemSourcePatchesWBTI.
     /// Every patch swallows its own exceptions (logged) so a bug here can never break the damage
     /// path of the game.
     /// </summary>
     [HarmonyPatch]
     public class DeathCreditPatchesWBTI
     {
-        // ── hazard damage calls: note whose hazard it is around each Damage call ──────────────
-        // Prefix sets the note, finalizer clears it (a finalizer, so an exception in the hazard's own
-        // code can't leave a stale note). The finalizers are void on purpose: they don't swallow anything.
-
-        [HarmonyPrefix]
-        [HarmonyPatch(typeof(Aoe), "OnHit")]
-        public static void AoeOnHit_Prefix(Aoe __instance) => BeginHazard(__instance);
-
-        [HarmonyFinalizer]
-        [HarmonyPatch(typeof(Aoe), "OnHit")]
-        public static void AoeOnHit_Finalizer() => DeathCreditHelper.EndHazard();
-
-        [HarmonyPrefix]
-        [HarmonyPatch(typeof(Projectile), "OnHit")]
-        public static void ProjectileOnHit_Prefix(Projectile __instance) => BeginHazard(__instance);
-
-        [HarmonyFinalizer]
-        [HarmonyPatch(typeof(Projectile), "OnHit")]
-        public static void ProjectileOnHit_Finalizer() => DeathCreditHelper.EndHazard();
-
-        [HarmonyPrefix]
-        [HarmonyPatch(typeof(Projectile), "DoAOE")]
-        public static void ProjectileDoAOE_Prefix(Projectile __instance) => BeginHazard(__instance);
-
-        [HarmonyFinalizer]
-        [HarmonyPatch(typeof(Projectile), "DoAOE")]
-        public static void ProjectileDoAOE_Finalizer() => DeathCreditHelper.EndHazard();
-
-        [HarmonyPrefix]
-        [HarmonyPatch(typeof(ImpactEffect), "OnCollisionEnter")]
-        public static void ImpactEffectOnCollisionEnter_Prefix(ImpactEffect __instance) => BeginHazard(__instance);
-
-        [HarmonyFinalizer]
-        [HarmonyPatch(typeof(ImpactEffect), "OnCollisionEnter")]
-        public static void ImpactEffectOnCollisionEnter_Finalizer() => DeathCreditHelper.EndHazard();
-
-        [HarmonyPrefix]
-        [HarmonyPatch(typeof(Fire), "DoDamage")]
-        public static void FireDoDamage_NotePrefix(Fire __instance) => BeginHazard(__instance);
-
-        [HarmonyFinalizer]
-        [HarmonyPatch(typeof(Fire), "DoDamage")]
-        public static void FireDoDamage_Finalizer() => DeathCreditHelper.EndHazard();
-
-        private static void BeginHazard(UnityEngine.Component source)
-        {
-            try
-            {
-                DeathCreditHelper.BeginHazard(source);
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit BeginHazard: " + e);
-            }
-        }
-
         // ── damage reaching a player ──────────────────────────────────────────────────────────
-
-        // Last, so it runs after CharacterDamage_Prefix (DamagePatchesWBTI) - which may still scale the hit.
-        [HarmonyPrefix]
-        [HarmonyPriority(Priority.Last)]
-        [HarmonyPatch(typeof(Character), "Damage")]
-        public static void CharacterDamage_NotePrefix(Character __instance, HitData hit)
-        {
-            try
-            {
-                DeathCreditHelper.NoteHazardHit(__instance, hit);
-            }
-            catch (Exception e)
-            {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit Character.Damage prefix: " + e);
-            }
-        }
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(Character), "RPC_Damage")]
@@ -93,16 +24,15 @@ namespace WizshBoneTwitchIntegration.Harmony
         {
             try
             {
-                DeathCreditHelper.MatchHazard(__instance, hit);
-                DeathCreditHelper.NoteIncomingDot(__instance, hit);
+                DeathCreditHelper.NoteIncomingHit(__instance, hit);
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit RPC_Damage prefix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditRPC_Damage prefix: " + e);
             }
         }
 
-        // After vanilla has turned the hit's fire/poison damage into burning/poison status effects.
+        // After vanilla has turned the hit's fire damage into a burning status effect.
         [HarmonyPostfix]
         [HarmonyPatch(typeof(Character), "RPC_Damage")]
         public static void CharacterRPCDamage_Postfix(Character __instance, HitData hit)
@@ -113,7 +43,7 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit RPC_Damage postfix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditRPC_Damage postfix: " + e);
             }
         }
 
@@ -127,7 +57,7 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit ApplyDamage prefix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditApplyDamage prefix: " + e);
             }
         }
 
@@ -141,11 +71,26 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit ApplyDamage postfix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditApplyDamage postfix: " + e);
             }
         }
 
-        // ── the death itself and swimming ─────────────────────────────────────────────────────
+        // Before vanilla overwrites what is left of the old poison.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(SE_Poison), "AddDamage")]
+        public static void PoisonAddDamage_Prefix(SE_Poison __instance, float damage)
+        {
+            try
+            {
+                DeathCreditHelper.NotePoisonAdded(__instance, damage);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditSE_Poison.AddDamage prefix: " + e);
+            }
+        }
+
+        // ── the death itself, swimming, lava and being thrown away ────────────────────────────
 
         // Only acts for the local player (the owning client). A prefix rather than a postfix because
         // vanilla shows the "You died" message inside OnDeath, which needs the killer's name first.
@@ -159,7 +104,7 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit Player.OnDeath prefix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditPlayer.OnDeath prefix: " + e);
             }
         }
 
@@ -174,7 +119,7 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit Player.Message prefix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditPlayer.Message prefix: " + e);
             }
         }
 
@@ -189,41 +134,95 @@ namespace WizshBoneTwitchIntegration.Harmony
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit Player.OnSwimming postfix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditPlayer.OnSwimming postfix: " + e);
             }
         }
 
-        // ── boats: who destroyed the streamer's boat ──────────────────────────────────────────
-
-        // First, so an earlier prefix returning false (e.g. WearNTearDamage_Prefix) can't skip it.
-        [HarmonyPrefix]
-        [HarmonyPriority(Priority.First)]
-        [HarmonyPatch(typeof(WearNTear), "Damage")]
-        public static void WearNTearDamage_NotePrefix(WearNTear __instance, HitData hit)
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Character), "UpdateLava")]
+        public static void CharacterUpdateLava_Postfix(Character __instance)
         {
             try
             {
-                DeathCreditHelper.NoteShipHit(__instance, hit);
+                if (__instance == Player.m_localPlayer && __instance.InLava())
+                    DeathCreditHelper.NoteLava();
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit WearNTear.Damage prefix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditCharacter.UpdateLava postfix: " + e);
             }
         }
 
-        // Private Destroy(HitData, bool): reached both when damage destroys the piece and through RPC_Remove.
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Character), "ForceJump")]
+        public static void CharacterForceJump_Postfix(Character __instance)
+        {
+            try
+            {
+                DeathCreditHelper.NoteLaunch(__instance);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditCharacter.ForceJump postfix: " + e);
+            }
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Character), "ApplyPushback", new Type[] { typeof(UnityEngine.Vector3), typeof(float) })]
+        public static void CharacterApplyPushback_Postfix(Character __instance, float pushForce)
+        {
+            try
+            {
+                if (pushForce != 0f)
+                    DeathCreditHelper.NoteLaunch(__instance);
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditCharacter.ApplyPushback postfix: " + e);
+            }
+        }
+
+        // ── boats and floors destroyed under the streamer ─────────────────────────────────────
+
+        // Private Destroy(HitData, bool), only on the game that owns the piece: with the destroying hit when damage
+        // destroys it, without one for wear, a collapse, or a removal (RPC_Remove).
         [HarmonyPrefix]
         [HarmonyPatch(typeof(WearNTear), "Destroy", new Type[] { typeof(HitData), typeof(bool) })]
-        public static void WearNTearDestroy_Prefix(WearNTear __instance)
+        public static void WearNTearDestroy_Prefix(WearNTear __instance, HitData hitData)
         {
             try
             {
-                DeathCreditHelper.NoteShipDestroyed(__instance);
+                DeathCreditHelper.AnnounceDestroyed(__instance.gameObject, RedeemSourceHelper.CreditOf(hitData));
             }
             catch (Exception e)
             {
-                Jotunn.Logger.LogError("Something went wrong in DeathCredit WearNTear.Destroy prefix: " + e);
+                Jotunn.Logger.LogError("[WBTI] Something went wrong in DeathCreditWearNTear.Destroy prefix: " + e);
             }
         }
+    }
+
+    /// <summary>
+    /// Every status effect that deals damage itself: notes which one is being updated, so its damage is credited to that
+    /// very effect. SE_Wet's update calls SE_Stats', so the outer one is given back afterwards (__state).
+    /// </summary>
+    [HarmonyPatch]
+    public static class DeathCreditEffectTickPatches
+    {
+        public static IEnumerable<MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(SE_Burning), "UpdateStatusEffect");
+            yield return AccessTools.Method(typeof(SE_Poison), "UpdateStatusEffect");
+            yield return AccessTools.Method(typeof(SE_Smoke), "UpdateStatusEffect");
+            yield return AccessTools.Method(typeof(SE_Stats), "UpdateStatusEffect");
+            yield return AccessTools.Method(typeof(SE_Wet), "UpdateStatusEffect");
+        }
+
+        [HarmonyPriority(Priority.First)]
+        public static void Prefix(StatusEffect __instance, out StatusEffect __state)
+        {
+            __state = DeathCreditHelper.BeginEffectTick(__instance);
+        }
+
+        public static void Finalizer(StatusEffect __state) => DeathCreditHelper.EndEffectTick(__state);
     }
 }

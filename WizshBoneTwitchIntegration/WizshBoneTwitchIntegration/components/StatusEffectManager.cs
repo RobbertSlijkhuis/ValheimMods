@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Components
 {
@@ -7,6 +8,9 @@ namespace WizshBoneTwitchIntegration.Components
     {
         public string name;
         public float  remainingTime;
+
+        // Whose the effect is, null for nobody. It belongs to one effect instance, and a respawn makes a new one.
+        public DeathCreditHelper.EffectCredit credit;
     }
 
     internal class StatusEffectManager : MonoBehaviour
@@ -32,10 +36,10 @@ namespace WizshBoneTwitchIntegration.Components
             return m_trackedHashes.Contains(nameHash);
         }
 
-        public void SnapshotForRespawn(int nameHash, string name, float remainingTime)
+        public void SnapshotForRespawn(int nameHash, string name, float remainingTime, DeathCreditHelper.EffectCredit credit)
         {
             m_trackedHashes.Remove(nameHash);
-            m_pending.Add(new PersistentSERecord { name = name, remainingTime = remainingTime });
+            m_pending.Add(new PersistentSERecord { name = name, remainingTime = remainingTime, credit = credit });
         }
 
         public void ClearAll()
@@ -70,6 +74,7 @@ namespace WizshBoneTwitchIntegration.Components
                 {
                     active.m_ttl  = record.remainingTime;
                     active.m_time = 0f;
+                    DeathCreditHelper.RestoreEffectCredit(active, record.credit);
                 }
 
                 m_trackedHashes.Add(hash);

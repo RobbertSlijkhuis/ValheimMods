@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Helpers;
@@ -8,8 +7,8 @@ using WizshBoneTwitchIntegration.Models;
 namespace WizshBoneTwitchIntegration.Components
 {
     /// <summary>
-    /// The damage of an object from a redeem (a trap, a shower object, an explosion, a fire it lit), kept in its ZDO as
-    /// YAML, so every game applies the same damage, also without the redeem. The game that controls the object deals
+    /// The damage of an object from a redeem (a trap, a shower object, an explosion, what those leave behind), kept in its
+    /// ZDO as YAML, so every game applies the same damage, also without the redeem. The game that controls the object deals
     /// the damage (ImpactEffect, Aoe and Fire only hit as the owner), which can be any player's.
     /// </summary>
     internal class TwitchPersistentDamage : MonoBehaviour
@@ -27,9 +26,6 @@ namespace WizshBoneTwitchIntegration.Components
         // The damage as saved: damage based on max health and armor is already worked out (see Resolve).
         private DamageData m_damageData;
 
-        // The damage this instance uses now: the saved one, or for an old object not migrated yet this client's own.
-        private DamageData m_appliedData;
-
         // MIGRATION(1.0.3): 1.0.2 objects with damage.
         // An object from 1.0.2: its redeem's damage, null when this client doesn't have the redeem.
         private DamageData m_oldDamageData;
@@ -39,29 +35,23 @@ namespace WizshBoneTwitchIntegration.Components
         public bool m_damageStructures = true;
         public bool m_damageBosses = false;
 
-        private struct HazardHit { public Vector3 pos; public bool protectBosses; public float time; }
-        private static readonly List<HazardHit> s_recentHits = new List<HazardHit>();
+        public RedeemProtection Protection => new RedeemProtection(m_damageStructures, m_damageShips, m_damageBosses);
 
-        public void RegisterHitPosition(Vector3 pos)
+        /// <summary>The damage as saved, "" without one. For handing it down to what the object creates.</summary>
+        public static string ReadSaved(ZDO zdo)
         {
-            float now = Time.time;
-            for (int i = s_recentHits.Count - 1; i >= 0; i--)
-            {
-                if (now - s_recentHits[i].time > 60f)
-                    s_recentHits.RemoveAt(i);
-            }
-            s_recentHits.Add(new HazardHit { pos = pos, protectBosses = !m_damageBosses, time = now });
+            return zdo.GetString(s_dataHash, "");
         }
 
-        public static bool IsNearRecentHit(Vector3 pos, float radius = 5f)
+        /// <summary>
+        /// On an object that a redeem's object just created (RedeemSourceHelper.HandDown), owned by this game and with
+        /// none of its other components awake yet: TwitchBasePersistentData then adds this component, which applies it.
+        /// </summary>
+        public static void WriteHandedDown(ZDO zdo, string savedDamage, string redeemId)
         {
-            float now = Time.time;
-            foreach (HazardHit hit in s_recentHits)
-            {
-                if (now - hit.time <= 60f && hit.protectBosses && Vector3.Distance(hit.pos, pos) <= radius)
-                    return true;
-            }
-            return false;
+            zdo.Set(s_dataHash, savedDamage);
+            TwitchBasePersistentData.WriteRedeemId(zdo, redeemId);
+            TwitchBasePersistentData.SetFlag(zdo, PersistentComponentFlags.HazardDamage, true);
         }
 
         public void Awake()
@@ -118,32 +108,6 @@ namespace WizshBoneTwitchIntegration.Components
             baseData?.SetRedeemId(customRewardEvent.RedeemId);
 
             ApplyDamageData(m_damageData);
-        }
-
-        // A fire lit by this object deals the same damage. The callers pass every fire near the hit; only one this game
-        // owns is taken. A fire this game just lit is always its own (Projectile.OnHit and Fire.HitTerrain create it
-        // here), while one that already burned there, or another player's, is not this redeem's and isn't ours to write.
-        public void PropagateToFire(Fire fire)
-        {
-            if (m_appliedData == null || fire.gameObject.GetComponent<TwitchPersistentDamage>() != null)
-                return;
-
-            ZNetView fireNetView = fire.gameObject.GetComponent<ZNetView>();
-
-            if (fireNetView == null || !fireNetView.IsValid() || !fireNetView.IsOwner())
-                return;
-
-            fireNetView.GetZDO().Set(s_dataHash, DataYamlHelper.ToYaml(m_appliedData));
-
-            TwitchBasePersistentData baseData = fire.gameObject.GetComponent<TwitchBasePersistentData>();
-            baseData?.SetFlag(PersistentComponentFlags.HazardDamage, true);
-            baseData?.SetRedeemId(gameObject.GetComponent<TwitchBasePersistentData>()?.RedeemId);
-
-            // Its Awake reads the damage just written.
-            fire.gameObject.AddComponent<TwitchPersistentDamage>();
-
-            // The lingering fire credits the same redeemer as the hazard that lit it.
-            RedeemerTagHelper.Copy(gameObject, fire.gameObject);
         }
 
         private void LoadDamageData(ZDO zdo)
@@ -241,7 +205,6 @@ namespace WizshBoneTwitchIntegration.Components
 
         private void ApplyDamageData(DamageData damageData)
         {
-            m_appliedData = damageData;
             m_damageShips = damageData.damageShips;
             m_damageStructures = damageData.damageStructures;
             m_damageBosses = damageData.damageBosses;

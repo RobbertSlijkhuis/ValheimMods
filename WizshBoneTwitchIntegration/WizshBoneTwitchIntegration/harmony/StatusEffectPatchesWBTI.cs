@@ -1,6 +1,7 @@
 using HarmonyLib;
 using System;
 using WizshBoneTwitchIntegration.Components;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Harmony
 {
@@ -73,7 +74,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                 else
                 {
                     // Stopped prematurely (player died) — snapshot remaining time for respawn
-                    manager.SnapshotForRespawn(__instance.NameHash(), __instance.name, __instance.GetRemaningTime());
+                    manager.SnapshotForRespawn(__instance.NameHash(), __instance.name, __instance.GetRemaningTime(), DeathCreditHelper.GetEffectCredit(__instance));
                     Jotunn.Logger.LogInfo($"StatusEffect '{__instance.name}' snapshotted with {__instance.GetRemaningTime():F1}s remaining.");
                 }
             }

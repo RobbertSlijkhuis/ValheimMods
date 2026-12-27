@@ -49,7 +49,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             return true;
         }
 
-        /// <summary>Copies a tag from one object to another (children, propagated fires).</summary>
+        /// <summary>Copies a tag from one object to another (creatures summoned by a redeem creature).</summary>
         public static void Copy(GameObject from, GameObject to)
         {
             if (from == null || to == null)

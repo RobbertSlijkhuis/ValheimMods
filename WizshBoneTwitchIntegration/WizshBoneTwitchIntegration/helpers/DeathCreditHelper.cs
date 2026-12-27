@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -14,79 +15,49 @@ namespace WizshBoneTwitchIntegration.Helpers
     /// Credits a death of the streamer to the viewer and redeem that caused it (counted by
     /// <see cref="LeaderboardHelper.RecordDeath"/>). Only the killing blow counts, and only what
     /// can be matched exactly is credited - everything else (vanilla kills, other players,
-    /// drowning with no redeem cause, hazards owned by another co-op client) stays uncredited.
+    /// drowning with no redeem cause) stays uncredited.
     ///
     /// Every damage that reaches the local player gets its credit resolved in
     /// <c>Character.ApplyDamage</c>'s prefix (<see cref="OnApplyDamagePrefix"/>) and committed in
     /// its postfix only if that hit became <c>m_lastHit</c> (<see cref="OnApplyDamagePostfix"/>) -
     /// so the committed credit always belongs to the last damage that landed, and
-    /// <see cref="OnLocalPlayerDeath"/> just reads it. Sources, first match wins: a redeem
-    /// creature that attacked, a drowning cause, a hazard that hit the player, an active status
-    /// effect, a redeem weather zone (freezing), a terrain edit/reset (fall).
+    /// <see cref="OnLocalPlayerDeath"/> just reads it.
     ///
-    /// Everything here runs on the streamer's own client only (never an RPC). Redeem objects carry
-    /// their redeemer in the ZDO (<see cref="TwitchBasePersistentData.SetRedeemer"/>), so the data
-    /// is available to every client regardless of who owns the object.
+    /// Where the credit comes from (see <see cref="Resolve"/>):
+    /// - a status effect's own damage: the credit stored on that one effect;
+    /// - any other hit: the redeemer it carries, put in by the game that dealt it, whichever game that is
+    ///   (<see cref="RedeemSourceHelper.WriteHitCredit"/>);
+    /// - damage nobody deals (a fall, drowning, lava): the redeem that got the player into it shortly before - a terrain
+    ///   edit or its reset, a knockback, or a boat or floor destroyed under them.
+    ///
+    /// The causes are noted on the streamer's own game. A destroyed boat or floor is the only one another game has to tell
+    /// it about (<see cref="AnnounceDestroyed"/>).
     /// </summary>
     internal static class DeathCreditHelper
     {
-        internal readonly struct Credit
+        internal class TimedCredit
         {
-            public readonly string Id;
-            public readonly string Title;
-
-            public Credit(string id, string title)
-            {
-                Id = id;
-                Title = title;
-            }
-
-            public override string ToString() => $"{Id} / '{Title}'";
-        }
-
-        private class TimedCredit
-        {
-            public Credit Credit;
-            public float Time;
-            public bool FallEligible;
-        }
-
-        private class PendingHazardHit
-        {
-            public Vector3 Point;
-            public Vector3 Dir;
-            public HitData.HitType Type;
-            public Credit Credit;
+            public RedeemCredit Credit;
             public float Time;
         }
 
-        private class SeTag
-        {
-            public Credit Credit;
-            public HitData.HitType? HitType;
-            public bool DrainsStamina;
-            public float Time;
-        }
+        // A fall within this long of its cause (terrain edit/reset, knockback, destroyed floor) is credited to it. Edits
+        // are capped at 8 m, so any fall they cause happens within a couple of seconds.
+        internal const float FallCauseWindow = 5f;
 
-        private class ShipHit
-        {
-            public Credit? Credit;
-            public float Time;
-        }
+        // Getting into water or lava only takes a redeem cause from this long before it - running
+        // 8 s first and then jumping in is not a cause.
+        internal const float SpellCauseWindow = 3f;
 
-        // A fall within this long of a terrain edit/reset is credited to it (edits are capped at
-        // 8 m, so any fall they cause happens within a couple of seconds).
-        private const float TerrainFallWindow = 5f;
-
-        // A swim spell only takes a redeem cause (terrain edit, knockback, boat lost) from this
-        // long before the swimming started - running 8 s first and then jumping in is not a cause.
-        private const float SwimCauseWindow = 3f;
-
-        // Swimming counts as one continuous spell while ticks keep coming within this long.
-        private const float SwimGap = 1f;
+        // Swimming (or lava) counts as one continuous spell while ticks keep coming within this long.
+        private const float SpellGap = 1f;
         private const float SpellActiveWindow = 1.5f;
 
-        private const float PendingHazardLifetime = 2f;
+        // A destroyed boat or piece is only announced with a player this close to its middle, who could be on it. Keeps a
+        // redeem that breaks a whole base from sending a message for every piece.
+        private const float AnnounceRadiusShip = 20f;
+        private const float AnnounceRadiusPiece = 10f;
+        private const string DestroyedRpcName = "WBTI_DeathCredit_Destroyed";
 
         // How long the "You died / Killed by" message stays fully visible, then its fade-out.
         private const float DeathMessageHold = 6f;
@@ -97,222 +68,87 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         private static readonly FieldInfo s_envZoneTriggeredField = AccessTools.Field(typeof(EnvZone), "s_triggered");
 
-        // Hazards (Aoe/Projectile/ImpactEffect/Fire) wrap their Damage call in Begin/EndHazard.
-        private static readonly Stack<Credit?> s_hazardStack = new Stack<Credit?>();
-        private static readonly List<PendingHazardHit> s_pending = new List<PendingHazardHit>();
-        private static HitData s_matchedHit;
-        private static Credit? s_matchedCredit;
-
         private static HitData s_candidateHit;
-        private static Credit? s_candidate;
+        private static RedeemCredit? s_candidate;
         private static string s_candidateSource;
 
         private static HitData s_committedHit;
-        private static Credit? s_committed;
+        private static RedeemCredit? s_committed;
         private static string s_committedSource;
 
         // Set when the death was recorded on a viewer, consumed by the "You died" message.
         private static string s_killerName;
 
-        private static readonly Dictionary<int, SeTag> s_seTags = new Dictionary<int, SeTag>();
-        private static readonly Dictionary<ZDOID, ShipHit> s_shipLastHit = new Dictionary<ZDOID, ShipHit>();
-
-        private class EffectCredit
+        /// <summary>Whose a status effect on the streamer is. See <see cref="s_effectCredits"/>.</summary>
+        internal class EffectCredit
         {
-            public Credit Credit;
+            public RedeemCredit Credit;
         }
 
-        // Who started a vanilla burning/poison status effect, stored on that effect instance (so it
-        // lives and dies with the effect). Absent = nobody.
+        // Stored on the effect instance itself, so it lives and dies with the effect: a later effect of the same kind
+        // that has nothing to do with the redeem is another instance. Absent = nobody.
         private static readonly ConditionalWeakTable<StatusEffect, EffectCredit> s_effectCredits =
             new ConditionalWeakTable<StatusEffect, EffectCredit>();
 
-        // The hit currently inside RPC_Damage that carries fire/spirit and/or poison damage - vanilla
-        // zeroes those before ApplyDamage and turns them into status effects afterwards.
-        private static HitData s_incomingDotHit;
+        // The status effect of the local player that is being updated now: any damage meanwhile is its own.
+        private static StatusEffect s_tickingEffect;
+
+        // The hit currently inside RPC_Damage that can start a status effect - vanilla zeroes its fire/spirit/poison
+        // damage before ApplyDamage and turns that into status effects afterwards.
+        private static HitData s_incomingHit;
         private static bool s_incomingBurns;
-        private static bool s_incomingPoisons;
 
+        // The latest redeem cause of each kind.
         private static TimedCredit s_terrain;
+        private static bool s_terrainFallEligible;
         private static TimedCredit s_knockback;
-        private static TimedCredit s_boatLoss;
+        private static TimedCredit s_destroyed;
 
-        private static float s_lastSwimTick = -100f;
-        private static TimedCredit s_spellCause;
+        /// <summary>
+        /// One stay in the water or in lava. It takes the redeem that got the player in when it starts, and keeps it until
+        /// they have been out for <see cref="SpellGap"/>.
+        /// </summary>
+        internal class CauseSpell
+        {
+            private float m_lastTick = -100f;
+            private TimedCredit m_cause;
+
+            /// <summary>Every tick inside. True when a new stay starts, with the cause it took.</summary>
+            public bool Tick(float now, TimedCredit terrain, TimedCredit knockback, TimedCredit destroyed, out TimedCredit cause)
+            {
+                bool started = now - m_lastTick > SpellGap;
+
+                if (started)
+                    m_cause = LatestWithin(now, SpellCauseWindow, terrain, knockback, destroyed);
+
+                m_lastTick = now;
+                cause = m_cause;
+                return started;
+            }
+
+            /// <summary>The cause of the stay that is still going on, null for none.</summary>
+            public TimedCredit ActiveCause(float now) => now - m_lastTick <= SpellActiveWindow ? m_cause : null;
+        }
+
+        private static CauseSpell s_swim = new CauseSpell();
+        private static CauseSpell s_lava = new CauseSpell();
 
         /// <summary>Called on every Game.Awake so a fresh world/relog starts clean.</summary>
         public static void Reset()
         {
-            s_hazardStack.Clear();
-            s_pending.Clear();
-            s_matchedHit = null;
-            s_matchedCredit = null;
+            RedeemSourceHelper.Reset();
             s_candidateHit = null;
             s_candidate = null;
             s_committedHit = null;
             s_committed = null;
             s_killerName = null;
-            s_seTags.Clear();
-            s_shipLastHit.Clear();
-            s_incomingDotHit = null;
+            s_tickingEffect = null;
+            s_incomingHit = null;
             s_terrain = null;
             s_knockback = null;
-            s_boatLoss = null;
-            s_lastSwimTick = -100f;
-            s_spellCause = null;
-        }
-
-        // ── hazards ──────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Called by a prefix on every hazard method that deals damage: notes whose hazard this is
-        /// (read from the hazard's own tag) for the <c>Character.Damage</c> calls inside it.
-        /// </summary>
-        public static void BeginHazard(Component source)
-        {
-            Credit? credit = null;
-            TwitchBasePersistentData tag = source != null ? source.GetComponentInParent<TwitchBasePersistentData>() : null;
-
-            if (tag != null && tag.HasRedeemer)
-                credit = new Credit(tag.RedeemerId, tag.RedeemerRawTitle);
-
-            s_hazardStack.Push(credit);
-        }
-
-        /// <summary>Paired finalizer, so an exception inside the hazard method can't leave a stale note.</summary>
-        public static void EndHazard()
-        {
-            if (s_hazardStack.Count > 0)
-                s_hazardStack.Pop();
-        }
-
-        private static Credit? CurrentHazard => s_hazardStack.Count > 0 ? s_hazardStack.Peek() : null;
-
-        /// <summary>
-        /// <c>Character.Damage</c> (the caller side, before the RPC): records the hazard's redeemer
-        /// together with the hit's point/direction/type, which survive the network call exactly, so
-        /// <see cref="MatchHazard"/> can pair them up on the receiving side.
-        /// </summary>
-        public static void NoteHazardHit(Character target, HitData hit)
-        {
-            if (hit == null || !(target is Player))
-                return;
-
-            Credit? hazard = CurrentHazard;
-            if (!hazard.HasValue)
-                return;
-
-            float now = Time.time;
-            s_pending.RemoveAll(p => now - p.Time > PendingHazardLifetime);
-            s_pending.Add(new PendingHazardHit { Point = hit.m_point, Dir = hit.m_dir, Type = hit.m_hitType, Credit = hazard.Value, Time = now });
-        }
-
-        /// <summary>
-        /// <c>Character.RPC_Damage</c> on the local player (before the hit is modified): pairs the
-        /// incoming hit with a pending hazard record. Hazards owned by another co-op client never
-        /// left a record here, so those hits simply stay uncredited.
-        /// </summary>
-        public static void MatchHazard(Character target, HitData hit)
-        {
-            if (hit == null || target != Player.m_localPlayer)
-                return;
-
-            s_matchedHit = null;
-            s_matchedCredit = null;
-
-            float now = Time.time;
-
-            for (int i = s_pending.Count - 1; i >= 0; i--)
-            {
-                PendingHazardHit pending = s_pending[i];
-
-                if (now - pending.Time > PendingHazardLifetime)
-                    continue;
-
-                if (pending.Type == hit.m_hitType && pending.Point == hit.m_point && pending.Dir == hit.m_dir)
-                {
-                    s_matchedHit = hit;
-                    s_matchedCredit = pending.Credit;
-                    s_pending.RemoveAt(i);
-                    return;
-                }
-            }
-        }
-
-        /// <summary>
-        /// <c>Character.RPC_Damage</c> on the local player (prefix, before the hit is modified):
-        /// vanilla zeroes a hit's fire/spirit/poison damage before <c>ApplyDamage</c> and turns it
-        /// into a burning/poison status effect afterwards, so it has to be noted here.
-        /// </summary>
-        public static void NoteIncomingDot(Character target, HitData hit)
-        {
-            if (hit == null || target != Player.m_localPlayer)
-                return;
-
-            s_incomingBurns = hit.m_damage.m_fire > 0f || hit.m_damage.m_spirit > 0f;
-            s_incomingPoisons = hit.m_damage.m_poison > 0f;
-            s_incomingDotHit = s_incomingBurns || s_incomingPoisons ? hit : null;
-        }
-
-        /// <summary>
-        /// <c>Character.RPC_Damage</c> on the local player (postfix, the effects now exist): puts
-        /// the hit's credit on the burning/poison effect it started or topped up - or removes the
-        /// old credit if the hit is credited to nobody, since the effect now (partly) belongs to it.
-        /// </summary>
-        public static void TagStartedEffects(Character target, HitData hit)
-        {
-            if (hit == null || target != Player.m_localPlayer || !ReferenceEquals(hit, s_incomingDotHit))
-                return;
-
-            s_incomingDotHit = null;
-
-            // ApplyDamage never ran for this hit (early return in vanilla): no effect was started.
-            if (!ReferenceEquals(hit, s_candidateHit))
-                return;
-
-            SEMan seman = target.GetSEMan();
-
-            Jotunn.Logger.LogWarning($"[WBTI] Death credit: fire/poison hit (burns {s_incomingBurns}, poisons {s_incomingPoisons}) type {hit.m_hitType}, "
-                + $"credit {(s_candidate.HasValue ? s_candidate.Value.ToString() : "nobody")} via {s_candidateSource ?? "none"}, attacker {(hit.GetAttacker() != null ? hit.GetAttacker().name : "none")}.");
-
-            if (s_incomingBurns)
-            {
-                TagEffect(seman.GetStatusEffect(SEMan.s_statusEffectBurning), s_candidate);
-                TagEffect(seman.GetStatusEffect(SEMan.s_statusEffectSpirit), s_candidate);
-            }
-
-            if (s_incomingPoisons)
-                TagEffect(seman.GetStatusEffect(SEMan.s_statusEffectPoison), s_candidate);
-        }
-
-        private static void TagEffect(StatusEffect effect, Credit? credit)
-        {
-            if (effect == null)
-                return;
-
-            s_effectCredits.Remove(effect);
-
-            if (credit.HasValue)
-                s_effectCredits.Add(effect, new EffectCredit { Credit = credit.Value });
-        }
-
-        /// <summary>A damage-over-time tick: the credit stored on the active effect that produced it.</summary>
-        private static Credit? EffectTagCredit(HitData.HitType type)
-        {
-            Player player = Player.m_localPlayer;
-            SEMan seman = player != null ? player.GetSEMan() : null;
-
-            if (seman == null)
-                return null;
-
-            StatusEffect effect = null;
-
-            if (type == HitData.HitType.Burning)
-                effect = seman.GetStatusEffect(SEMan.s_statusEffectBurning) ?? seman.GetStatusEffect(SEMan.s_statusEffectSpirit);
-            else if (type == HitData.HitType.Poisoned)
-                effect = seman.GetStatusEffect(SEMan.s_statusEffectPoison);
-
-            return effect != null && s_effectCredits.TryGetValue(effect, out EffectCredit tag) ? tag.Credit : (Credit?)null;
+            s_destroyed = null;
+            s_swim = new CauseSpell();
+            s_lava = new CauseSpell();
         }
 
         // ── resolving each hit ───────────────────────────────────────────────
@@ -331,6 +167,13 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (hit == null || target != Player.m_localPlayer || !ReferenceEquals(hit, s_candidateHit))
                 return;
 
+            // The game gives a drowning hit a push too, but straight down, which moves nobody (Character.ApplyPushback).
+            bool pushes = hit.m_pushForce > 0f && hit.m_hitType != HitData.HitType.Drowning;
+
+            // The push of a hit doesn't need its damage: one with only fire or poison deals none here.
+            if (pushes && s_candidate.HasValue)
+                s_knockback = NewCause(s_candidate.Value);
+
             // Only damage that actually landed (became m_lastHit) counts; zero-damage or post-death
             // hits never do.
             if (!ReferenceEquals(s_lastHitRef(target), hit))
@@ -340,313 +183,363 @@ namespace WizshBoneTwitchIntegration.Helpers
             s_committed = s_candidate;
             s_committedSource = s_candidateSource;
 
-            // A knockback is only a cause for a following swim if a redeem delivered it; a later
+            // A knockback is only a cause for a following fall or swim if a redeem delivered it; a later
             // vanilla knockback replaces it as the latest.
-            if (hit.m_pushForce > 0f)
-                s_knockback = s_candidate.HasValue ? new TimedCredit { Credit = s_candidate.Value, Time = Time.time } : null;
+            if (pushes && !s_candidate.HasValue)
+                s_knockback = null;
         }
 
-        private static Credit? Resolve(HitData hit, out string source)
+        private static TimedCredit NewCause(RedeemCredit credit)
+        {
+            return new TimedCredit { Credit = credit, Time = Time.time };
+        }
+
+        private static RedeemCredit? Resolve(HitData hit, out string source)
         {
             source = null;
 
-            Credit? credit = CreatureCredit(hit);
+            // A status effect's own damage: whoever is on that effect, and nobody else.
+            if (s_tickingEffect != null)
+            {
+                if (s_effectCredits.TryGetValue(s_tickingEffect, out EffectCredit effect))
+                {
+                    source = $"status effect {s_tickingEffect.name}";
+                    return effect.Credit;
+                }
+
+                // The game's own Freezing effect, from a redeem's weather.
+                RedeemCredit? weather = hit.m_hitType == HitData.HitType.Freezing ? WeatherCredit() : null;
+                source = weather.HasValue ? "weather" : null;
+                return weather;
+            }
+
+            RedeemCredit? credit = RedeemSourceHelper.CreditOf(hit);
             if (credit.HasValue)
             {
-                source = "creature";
+                source = hit.GetAttacker() != null ? "creature" : "hazard";
                 return credit;
             }
 
-            HitData.HitType type = hit.m_hitType;
+            float now = Time.time;
 
-            if (type == HitData.HitType.Drowning)
-                return DrowningCredit(out source);
-
-            if (ReferenceEquals(hit, s_matchedHit) && s_matchedCredit.HasValue)
+            switch (hit.m_hitType)
             {
-                source = "hazard";
-                return s_matchedCredit;
-            }
+                // Only to who put the streamer in the water, not to an effect that costs stamina (decided).
+                case HitData.HitType.Drowning:
+                    return CauseCredit(s_swim.ActiveCause(now), "drowning", out source);
 
-            if (type == HitData.HitType.Burning || type == HitData.HitType.Poisoned)
-            {
-                credit = EffectTagCredit(type);
-                if (credit.HasValue)
-                {
-                    source = type == HitData.HitType.Burning ? "burning (hit)" : "poison (hit)";
-                    return credit;
-                }
-            }
+                case HitData.HitType.Fall:
+                    return CauseCredit(LatestWithin(now, FallCauseWindow, s_terrainFallEligible ? s_terrain : null, s_knockback, s_destroyed), "fall", out source);
 
-            credit = StatusEffectCredit(type);
-            if (credit.HasValue)
-            {
-                source = "status effect";
-                return credit;
-            }
+                case HitData.HitType.AshlandsLava:
+                    return CauseCredit(s_lava.ActiveCause(now), "lava", out source);
 
-            if (type == HitData.HitType.Freezing)
-            {
-                credit = WeatherCredit();
-                if (credit.HasValue)
-                {
-                    source = "weather";
-                    return credit;
-                }
-            }
+                // The boiling sea: only while swimming in it.
+                case HitData.HitType.AshlandsOcean:
+                    return CauseCredit(s_swim.ActiveCause(now), "boiling water", out source);
 
-            if (type == HitData.HitType.Fall && s_terrain != null && s_terrain.FallEligible && Time.time - s_terrain.Time <= TerrainFallWindow)
-            {
-                source = "terrain edit";
-                return s_terrain.Credit;
+                default:
+                    return null;
             }
-
-            return null;
         }
 
-        /// <summary>
-        /// A creature a redeem spawned (never a chat-claimed wild one) landed the hit. The attacker
-        /// id travels inside the hit, so this holds whoever owns the creature.
-        /// </summary>
-        private static Credit? CreatureCredit(HitData hit)
+        private static RedeemCredit? CauseCredit(TimedCredit cause, string name, out string source)
         {
-            Character attacker = hit.GetAttacker();
-
-            if (attacker == null || attacker is Player)
-                return null;
-
-            TwitchCreatureClaim claim = attacker.GetComponent<TwitchCreatureClaim>();
-            if (claim == null || !claim.m_isSpawn)
-                return null;
-
-            TwitchBasePersistentData tag = attacker.GetComponent<TwitchBasePersistentData>();
-            if (tag == null || !tag.HasRedeemer)
-                return null;
-
-            return new Credit(tag.RedeemerId, tag.RedeemerRawTitle);
+            source = cause != null ? name : null;
+            return cause?.Credit;
         }
 
-        private static Credit? WeatherCredit()
+        private static RedeemCredit? WeatherCredit()
         {
             EnvZone zone = s_envZoneTriggeredField?.GetValue(null) as EnvZone;
             TwitchBasePersistentData tag = zone != null ? zone.GetComponent<TwitchBasePersistentData>() : null;
 
-            return tag != null && tag.HasRedeemer ? new Credit(tag.RedeemerId, tag.RedeemerRawTitle) : (Credit?)null;
+            return CreditOf(tag);
+        }
+
+        private static RedeemCredit? CreditOf(TwitchBasePersistentData tag)
+        {
+            return tag != null && tag.HasRedeemer ? new RedeemCredit(tag.RedeemerId, tag.RedeemerRawTitle) : (RedeemCredit?)null;
         }
 
         // ── status effects ───────────────────────────────────────────────────
 
         /// <summary>
-        /// A redeem applied a status effect: remembers whose it is, for the damage it deals
-        /// (poison, burning, ...) and for stamina drain while swimming. A newer application by the
-        /// streamer or a test event drops the old tag.
+        /// Around <c>UpdateStatusEffect</c> of every effect that can deal damage. Returns what to give back to
+        /// <see cref="EndEffectTick"/>: an effect's update calls its base class's, which is patched too.
         /// </summary>
-        public static void NoteStatusEffect(StatusEffect source, int hash, CustomRewardEvent customRewardEvent)
+        public static StatusEffect BeginEffectTick(StatusEffect effect)
         {
-            if (!RedeemerTagHelper.TryResolve(customRewardEvent, out string id, out string title))
-            {
-                s_seTags.Remove(hash);
+            StatusEffect outer = s_tickingEffect;
+            s_tickingEffect = effect.m_character != null && effect.m_character == Player.m_localPlayer ? effect : null;
+            return outer;
+        }
+
+        public static void EndEffectTick(StatusEffect outer) => s_tickingEffect = outer;
+
+        /// <summary>
+        /// A redeem applied a status effect to the streamer: it is the redeemer's until it ends, for the damage it deals
+        /// (poison, burning, ...). A newer application of an effect that is still going on replaces it, also one that can't
+        /// be credited to anyone.
+        /// </summary>
+        public static void NoteStatusEffect(StatusEffect active, CustomRewardEvent customRewardEvent)
+        {
+            if (active == null)
                 return;
-            }
 
-            HitData.HitType? hitType = null;
+            bool known = RedeemerTagHelper.TryResolve(customRewardEvent, out string id, out string title);
+            SetEffectCredit(active, known ? new RedeemCredit(id, title) : (RedeemCredit?)null);
+        }
 
-            if (source is SE_Poison)
-                hitType = HitData.HitType.Poisoned;
-            else if (source is SE_Burning)
-                hitType = HitData.HitType.Burning;
-            else if (source is SE_Stats generic && generic.m_hitType != HitData.HitType.Undefined)
-                hitType = generic.m_hitType;
+        /// <summary>For an effect that is put back after a respawn, as a new instance (StatusEffectManager).</summary>
+        public static EffectCredit GetEffectCredit(StatusEffect effect)
+        {
+            return effect != null && s_effectCredits.TryGetValue(effect, out EffectCredit credit) ? credit : null;
+        }
 
-            bool drainsStamina = source is SE_Stats stats
-                && (stats.m_staminaOverTime < 0f || stats.m_swimStaminaUseModifier > 0f || stats.m_staminaRegenMultiplier < 1f);
-
-            if (hitType == null && !drainsStamina)
-            {
-                s_seTags.Remove(hash);
+        /// <summary>Null leaves the effect without a credit.</summary>
+        public static void RestoreEffectCredit(StatusEffect effect, EffectCredit credit)
+        {
+            if (effect == null)
                 return;
-            }
 
-            s_seTags[hash] = new SeTag { Credit = new Credit(id, title), HitType = hitType, DrainsStamina = drainsStamina, Time = Time.time };
+            s_effectCredits.Remove(effect);
+
+            if (credit != null)
+                s_effectCredits.Add(effect, credit);
         }
 
-        private static bool IsActive(int hash)
+        private static void SetEffectCredit(StatusEffect effect, RedeemCredit? credit)
         {
-            Player player = Player.m_localPlayer;
-            return player != null && player.GetSEMan().HaveStatusEffect(hash);
+            RestoreEffectCredit(effect, credit.HasValue ? new EffectCredit { Credit = credit.Value } : null);
         }
 
-        private static Credit? StatusEffectCredit(HitData.HitType type)
+        /// <summary>
+        /// <c>Character.RPC_Damage</c> on the local player (prefix, before the hit is modified):
+        /// vanilla zeroes a hit's fire/spirit/poison damage before <c>ApplyDamage</c> and turns it
+        /// into a burning/poison status effect afterwards, so it has to be noted here.
+        /// </summary>
+        public static void NoteIncomingHit(Character target, HitData hit)
         {
-            SeTag best = null;
+            if (hit == null || target != Player.m_localPlayer)
+                return;
 
-            foreach (KeyValuePair<int, SeTag> entry in s_seTags)
+            s_incomingBurns = hit.m_damage.m_fire > 0f || hit.m_damage.m_spirit > 0f;
+            bool startsEffect = s_incomingBurns || hit.m_damage.m_poison > 0f || hit.m_statusEffectHash != 0;
+            s_incomingHit = startsEffect ? hit : null;
+        }
+
+        /// <summary>
+        /// <c>SE_Poison.AddDamage</c> (prefix): poison doesn't add up. A hit at least as strong as what is left replaces the
+        /// poison, so from then on it is that hit's, or nobody's; a weaker one changes nothing.
+        /// </summary>
+        public static void NotePoisonAdded(SE_Poison poison, float damage)
+        {
+            if (s_incomingHit == null || poison.m_character != Player.m_localPlayer || !ReferenceEquals(s_incomingHit, s_candidateHit))
+                return;
+
+            if (ReplacesPoison(damage, poison.m_damageLeft))
+                SetEffectCredit(poison, s_candidate);
+        }
+
+        /// <summary>The game's own rule in SE_Poison.AddDamage. Pure, for TestDeathCreditCommand.</summary>
+        internal static bool ReplacesPoison(float damage, float damageLeft) => damage >= damageLeft;
+
+        /// <summary>
+        /// <c>Character.RPC_Damage</c> on the local player (postfix, the effects now exist): puts the hit's credit on the
+        /// burning effect it started or added to, and on the effect the hit itself applies. Fire damage adds up, so a hit
+        /// that is credited to nobody (a campfire) leaves the redeemer's credit until the burning stops (decided).
+        /// </summary>
+        public static void TagStartedEffects(Character target, HitData hit)
+        {
+            if (hit == null || target != Player.m_localPlayer || !ReferenceEquals(hit, s_incomingHit))
+                return;
+
+            s_incomingHit = null;
+
+            // ApplyDamage never ran for this hit (early return in vanilla): no effect was started.
+            if (!ReferenceEquals(hit, s_candidateHit) || !s_candidate.HasValue)
+                return;
+
+            SEMan seman = target.GetSEMan();
+
+            if (s_incomingBurns)
             {
-                if (entry.Value.HitType != type || !IsActive(entry.Key))
-                    continue;
-
-                if (best == null || entry.Value.Time > best.Time)
-                    best = entry.Value;
+                SetEffectCredit(seman.GetStatusEffect(SEMan.s_statusEffectBurning), s_candidate);
+                SetEffectCredit(seman.GetStatusEffect(SEMan.s_statusEffectSpirit), s_candidate);
             }
 
-            return best != null ? best.Credit : (Credit?)null;
-        }
+            // Not the game's poison: that follows NotePoisonAdded.
+            if (hit.m_statusEffectHash != 0 && hit.m_statusEffectHash != SEMan.s_statusEffectPoison)
+                SetEffectCredit(seman.GetStatusEffect(hit.m_statusEffectHash), s_candidate);
 
-        private static SeTag ActiveStaminaDrainTag()
-        {
-            SeTag best = null;
-
-            foreach (KeyValuePair<int, SeTag> entry in s_seTags)
-            {
-                if (!entry.Value.DrainsStamina || !IsActive(entry.Key))
-                    continue;
-
-                if (best == null || entry.Value.Time > best.Time)
-                    best = entry.Value;
-            }
-
-            return best;
+            Jotunn.Logger.LogWarning($"[WBTI] Death credit: hit with an effect (burns {s_incomingBurns}, effect {hit.m_statusEffectHash}) type {hit.m_hitType}, "
+                + $"credit {s_candidate.Value} via {s_candidateSource}.");
         }
 
         // ── terrain ──────────────────────────────────────────────────────────
 
         /// <summary>
         /// A terrain edit was applied. A fall right after is credited to it unless the redeem gave
-        /// no-fall-damage; a dip into water right after is a swim cause either way. Any newer edit
+        /// no-fall-damage; a dip into water or lava right after is credited either way. Any newer edit
         /// replaces the previous one (including a test redeem while logged out, which can't credit anyone).
         /// </summary>
         public static void NoteTerrainEdit(CustomRewardEvent customRewardEvent, bool noFallDamage)
         {
-            if (!RedeemerTagHelper.TryResolve(customRewardEvent, out string id, out string title))
-            {
-                s_terrain = null;
-                return;
-            }
+            bool known = RedeemerTagHelper.TryResolve(customRewardEvent, out string id, out string title);
 
-            s_terrain = new TimedCredit { Credit = new Credit(id, title), Time = Time.time, FallEligible = !noFallDamage };
+            s_terrain = known ? NewCause(new RedeemCredit(id, title)) : null;
+            s_terrainFallEligible = !noFallDamage;
         }
 
         /// <summary>
-        /// The timed undo of a terrain edit (it can drop the streamer off raised ground, and no
-        /// no-fall-damage effect is applied for it), credited to the marker's redeemer.
+        /// The undo of a terrain edit (it can drop the streamer off raised ground, and no no-fall-damage effect is applied
+        /// for it), credited to the marker's redeemer. Every game notes it from its own copy of the marker, and only for a
+        /// player who is inside the area.
         /// </summary>
-        public static void NoteTerrainReset(GameObject marker)
-        {
-            TwitchBasePersistentData tag = marker != null ? marker.GetComponent<TwitchBasePersistentData>() : null;
-
-            if (tag == null || !tag.HasRedeemer)
-            {
-                s_terrain = null;
-                return;
-            }
-
-            s_terrain = new TimedCredit { Credit = new Credit(tag.RedeemerId, tag.RedeemerRawTitle), Time = Time.time, FallEligible = true };
-        }
-
-        // ── boats ────────────────────────────────────────────────────────────
-
-        private static bool IsLocalPlayerAboard(Ship ship)
+        public static void NoteTerrainReset(GameObject marker, Vector3 center, float radius)
         {
             Player player = Player.m_localPlayer;
-            return player != null && ship != null && (ship.IsPlayerInBoat(player) || player.GetStandingOnShip() == ship);
+
+            if (player == null || Utils.DistanceXZ(player.transform.position, center) > radius)
+                return;
+
+            RedeemCredit? credit = CreditOf(marker.GetComponent<TwitchBasePersistentData>());
+
+            s_terrain = credit.HasValue ? NewCause(credit.Value) : null;
+            s_terrainFallEligible = true;
         }
 
-        private static ZDOID ShipId(Ship ship)
+        // ── knockback ────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// <c>Character.ForceJump</c> / <c>ApplyPushback</c>: a redeem's object throws the streamer away. Some do that
+        /// without any push in the hit itself (Aoe.m_launchCharacters, m_knockBackForce).
+        /// </summary>
+        public static void NoteLaunch(Character target)
         {
-            ZNetView view = ship.GetComponent<ZNetView>();
-            return view != null && view.IsValid() ? view.GetZDO().m_uid : ZDOID.None;
+            if (target == null || target != Player.m_localPlayer)
+                return;
+
+            RedeemCredit? credit = RedeemSourceHelper.Current?.Credit;
+
+            if (credit.HasValue)
+                s_knockback = NewCause(credit.Value);
+        }
+
+        // ── a boat or floor destroyed under the streamer ─────────────────────
+
+        // See FlashBangHelper.RegisterRpc - ZRoutedRpc.Register throws on a duplicate name and the
+        // instance is recreated per session.
+        private static ZRoutedRpc s_registeredRpc;
+
+        public static void RegisterRpc()
+        {
+            ZRoutedRpc rpc = ZRoutedRpc.instance;
+
+            if (rpc == null || ReferenceEquals(rpc, s_registeredRpc))
+                return;
+
+            try
+            {
+                rpc.Register<ZDOID, string, string>(DestroyedRpcName, RPC_Destroyed);
+                s_registeredRpc = rpc;
+            }
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] Could not register the death credit RPC: " + e);
+            }
         }
 
         /// <summary>
-        /// <c>WearNTear.Damage</c> (caller side, where the hazard/creature is known): remembers who
-        /// last hit each ship - overwriting with "nobody" for any other hit, so when it breaks the
-        /// stored value is the destroying blow.
+        /// Call right before a boat or piece is destroyed because of a redeem, on the game that destroys it: tells every
+        /// game who is to blame, so the streamer's can note it if they are on it. The removal itself is a later message
+        /// over the same route (ZDOMan's DestroyZDO), so the object is still there when this arrives.
         /// </summary>
-        public static void NoteShipHit(WearNTear wearNTear, HitData hit)
+        public static void AnnounceDestroyed(GameObject target, RedeemCredit? credit)
         {
-            Ship ship = wearNTear != null ? wearNTear.GetComponent<Ship>() : null;
-            if (ship == null || hit == null)
+            if (!credit.HasValue || target == null || target.GetComponent<WearNTear>() == null || ZRoutedRpc.instance == null)
                 return;
 
-            ZDOID id = ShipId(ship);
-            if (id == ZDOID.None)
+            ZNetView view = target.GetComponent<ZNetView>();
+
+            float radius = target.GetComponent<Ship>() != null ? AnnounceRadiusShip : AnnounceRadiusPiece;
+
+            if (view == null || !view.IsValid() || !IsAnyPlayerNear(target.transform.position, radius))
                 return;
 
-            float now = Time.time;
+            ZRoutedRpc.instance.InvokeRoutedRPC(ZNetView.Everybody, DestroyedRpcName, view.GetZDO().m_uid, credit.Value.Id, credit.Value.Title);
+        }
 
-            if (s_shipLastHit.Count > 32)
+        /// <summary>The object's own redeemer is to blame, e.g. a redeem boat whose time runs out.</summary>
+        public static void AnnounceDestroyedByItself(GameObject target)
+        {
+            AnnounceDestroyed(target, target != null ? CreditOf(target.GetComponent<TwitchBasePersistentData>()) : null);
+        }
+
+        private static bool IsAnyPlayerNear(Vector3 position, float radius)
+        {
+            foreach (Player player in Player.GetAllPlayers())
             {
-                foreach (ZDOID stale in new List<ZDOID>(s_shipLastHit.Keys))
-                {
-                    if (now - s_shipLastHit[stale].Time > 300f)
-                        s_shipLastHit.Remove(stale);
-                }
+                if (player != null && Vector3.Distance(player.transform.position, position) <= radius)
+                    return true;
             }
 
-            s_shipLastHit[id] = new ShipHit { Credit = CreatureCredit(hit) ?? CurrentHazard, Time = now };
+            return false;
         }
 
-        /// <summary>
-        /// A ship is being destroyed (<c>WearNTear.Destroy</c>). If the streamer was aboard and a
-        /// redeem landed the destroying hit, that redeemer is the cause of whatever swimming follows.
-        /// </summary>
-        public static void NoteShipDestroyed(WearNTear wearNTear)
+        private static void RPC_Destroyed(long sender, ZDOID id, string redeemerId, string title)
         {
-            Ship ship = wearNTear != null ? wearNTear.GetComponent<Ship>() : null;
-            if (ship == null)
-                return;
-
-            ZDOID id = ShipId(ship);
-
-            if (id == ZDOID.None || !s_shipLastHit.TryGetValue(id, out ShipHit last))
-                return;
-
-            s_shipLastHit.Remove(id);
-
-            if (last.Credit.HasValue && IsLocalPlayerAboard(ship))
-                s_boatLoss = new TimedCredit { Credit = last.Credit.Value, Time = Time.time };
-        }
-
-        /// <summary>
-        /// A redeem boat's own timer ran out (<c>TwitchPersistentDestruction</c>) with the streamer
-        /// aboard: the boat's redeemer is the cause of whatever swimming follows.
-        /// </summary>
-        public static void NoteBoatExpiring(GameObject boat)
-        {
-            Ship ship = boat != null ? boat.GetComponent<Ship>() : null;
-            if (ship == null || !IsLocalPlayerAboard(ship))
-                return;
-
-            TwitchBasePersistentData tag = boat.GetComponent<TwitchBasePersistentData>();
-            if (tag == null || !tag.HasRedeemer)
-                return;
-
-            s_boatLoss = new TimedCredit { Credit = new Credit(tag.RedeemerId, tag.RedeemerRawTitle), Time = Time.time };
-        }
-
-        // ── swimming / drowning ──────────────────────────────────────────────
-
-        /// <summary>
-        /// Called on every swim tick of the local player. A swim spell starts when the previous
-        /// tick was more than <see cref="SwimGap"/> ago; it takes the most recent redeem cause from
-        /// the last <see cref="SwimCauseWindow"/> seconds (or none) and keeps it until it ends.
-        /// </summary>
-        public static void NoteSwimming()
-        {
-            float now = Time.time;
-
-            if (now - s_lastSwimTick > SwimGap)
+            try
             {
-                s_spellCause = LatestWithin(now, SwimCauseWindow, s_terrain, s_knockback, s_boatLoss);
+                Player player = Player.m_localPlayer;
+                GameObject target = player != null && ZNetScene.instance != null ? ZNetScene.instance.FindInstance(id) : null;
 
-                if (s_spellCause != null)
-                    Jotunn.Logger.LogWarning($"[WBTI] Death credit: swim spell started, cause {s_spellCause.Credit}");
+                if (target == null || !IsOn(player, target))
+                    return;
+
+                s_destroyed = NewCause(new RedeemCredit(redeemerId, title));
+                Jotunn.Logger.LogWarning($"[WBTI] Death credit: '{target.name}' is destroyed under the player, cause {s_destroyed.Credit}.");
             }
-
-            s_lastSwimTick = now;
+            catch (Exception e)
+            {
+                Jotunn.Logger.LogError("[WBTI] DeathCreditHelper.RPC_Destroyed failed: " + e);
+            }
         }
 
-        private static TimedCredit LatestWithin(float now, float window, params TimedCredit[] candidates)
+        // Aboard this ship, or standing on exactly this piece.
+        private static bool IsOn(Player player, GameObject target)
+        {
+            Ship ship = target.GetComponent<Ship>();
+
+            if (ship != null && (ship.IsPlayerInBoat(player) || player.GetStandingOnShip() == ship))
+                return true;
+
+            if (!player.IsOnGround())
+                return false;
+
+            Collider ground = player.GetLastGroundCollider();
+            WearNTear standingOn = ground != null ? ground.GetComponentInParent<WearNTear>() : null;
+
+            return standingOn != null && standingOn.gameObject == target;
+        }
+
+        // ── swimming / drowning / lava ───────────────────────────────────────
+
+        /// <summary>Called on every swim tick of the local player.</summary>
+        public static void NoteSwimming() => NoteSpell(s_swim, "swimming");
+
+        /// <summary>Called on every tick of the local player in (or right above) lava.</summary>
+        public static void NoteLava() => NoteSpell(s_lava, "lava");
+
+        private static void NoteSpell(CauseSpell spell, string name)
+        {
+            if (spell.Tick(Time.time, s_terrain, s_knockback, s_destroyed, out TimedCredit cause) && cause != null)
+                Jotunn.Logger.LogWarning($"[WBTI] Death credit: {name} started, cause {cause.Credit}");
+        }
+
+        /// <summary>The most recent of these that isn't older than the window, null for none.</summary>
+        internal static TimedCredit LatestWithin(float now, float window, params TimedCredit[] candidates)
         {
             TimedCredit best = null;
 
@@ -660,33 +553,6 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
 
             return best;
-        }
-
-        /// <summary>
-        /// A drowning hit: credited to the swim spell's cause or to an active stamina-draining
-        /// status effect, whichever is more recent. Never to anything else.
-        /// </summary>
-        private static Credit? DrowningCredit(out string source)
-        {
-            source = null;
-
-            float now = Time.time;
-            TimedCredit spell = now - s_lastSwimTick <= SpellActiveWindow ? s_spellCause : null;
-            SeTag drain = ActiveStaminaDrainTag();
-
-            if (spell != null && (drain == null || spell.Time >= drain.Time))
-            {
-                source = "drowning (swim cause)";
-                return spell.Credit;
-            }
-
-            if (drain != null)
-            {
-                source = "drowning (stamina drain)";
-                return drain.Credit;
-            }
-
-            return null;
         }
 
         // ── death ────────────────────────────────────────────────────────────
@@ -704,24 +570,31 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             s_killerName = null;
 
-            LeaderboardHelper.RecordStreamerDeath();
-
             HitData lastHit = s_lastHitRef(player);
+            bool hasCredit = lastHit != null && ReferenceEquals(lastHit, s_committedHit) && s_committed.HasValue;
 
-            if (lastHit == null || !ReferenceEquals(lastHit, s_committedHit) || !s_committed.HasValue)
+            // A death by a fake viewer (WBTIFakeRedeemer) is only on that viewer, never in the streamer's own total:
+            // nothing of it is left after WBTILeaderboardClear.
+            bool isFakeViewer = hasCredit && s_committed.Value.Id.StartsWith(LeaderboardHelper.SeedIdPrefix, StringComparison.Ordinal);
+
+            if (!isFakeViewer)
+                LeaderboardHelper.RecordStreamerDeath();
+
+            if (!hasCredit)
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Death credit: nobody credited for this death. {DescribeKillingBlow(player, lastHit)}");
                 return;
             }
 
-            Credit credit = s_committed.Value;
+            RedeemCredit credit = s_committed.Value;
 
             s_committedHit = null;
             s_committed = null;
 
             // Only while logged in to Twitch: no redeems come in otherwise, so nothing to credit (decided 2026-12-16).
-            // The streamer's own redeems are credited like a viewer's.
-            if (TwitchAuth.GetLoggedInUser() == null)
+            // The streamer's own redeems are credited like a viewer's. A fake viewer is always credited, so the credit can
+            // be tested while logged out.
+            if (!isFakeViewer && TwitchAuth.GetLoggedInUser() == null)
             {
                 Jotunn.Logger.LogWarning($"[WBTI] Death credit: nobody credited for this death, not logged in to Twitch ({credit} via {s_committedSource}).");
                 return;
