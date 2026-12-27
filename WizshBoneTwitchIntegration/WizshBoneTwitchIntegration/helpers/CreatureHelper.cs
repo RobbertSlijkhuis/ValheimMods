@@ -408,6 +408,10 @@ namespace WizshBoneTwitchIntegration.Helpers
             hit.m_damage.m_poison *= scale;
             hit.m_damage.m_spirit *= scale;
 
+            // These don't hurt a player's health, but the magic shield (SE_Shield) counts them too.
+            hit.m_damage.m_chop *= scale;
+            hit.m_damage.m_pickaxe *= scale;
+
         }
 
         /// <summary>
