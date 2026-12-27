@@ -7,7 +7,7 @@ namespace WizshBoneTwitchIntegration.Helpers
     /// <summary>
     /// The redeem history: Twitch's request queue for the rewards this app created, plus the redemptions that were
     /// completed or refunded during this login. Filled from Twitch only (the queue read, the redemption and status
-    /// change notifications); test redeems are never in it.
+    /// change notifications); test redeems are never in it, except the fake ones the WBTIHistorySeed command adds.
     ///
     /// Holds one <see cref="CustomRewardEvent"/> per redemption id. A redemption that comes in again (from a read and
     /// from a notification) is merged into the instance that is already here, so everything that works with an entry

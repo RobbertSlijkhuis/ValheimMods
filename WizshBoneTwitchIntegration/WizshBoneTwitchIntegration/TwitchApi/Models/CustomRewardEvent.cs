@@ -9,7 +9,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi.Models
     /// </summary>
     public class CustomRewardEvent
     {
-        /// <summary>The redemption's own id; Guid.Empty marks a test redeem that never existed on Twitch.</summary>
+        /// <summary>The redemption's own id; one made up in the game for a test redeem (<see cref="IsTest"/>).</summary>
         public string RedemptionId;
 
         public string BroadcasterId;
@@ -30,7 +30,13 @@ namespace WizshBoneTwitchIntegration.TwitchApi.Models
 
         public string RedeemedAt;
 
-        // What follows is local state kept by TwitchCustomRewards; nothing of it comes from Twitch.
+        // What follows is local state kept by the mod; nothing of it comes from Twitch.
+
+        /// <summary>
+        /// A test redeem (TestRedeemEventHelper): it exists only in the game, so completing or refunding it sends nothing to
+        /// Twitch.
+        /// </summary>
+        public bool IsTest;
 
         /// <summary>The id of the <c>RedeemData</c> this redemption runs; set by HandleRedeem, empty on an event built elsewhere.</summary>
         public string RedeemId;

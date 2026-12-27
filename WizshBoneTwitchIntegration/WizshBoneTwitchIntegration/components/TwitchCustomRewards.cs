@@ -173,10 +173,11 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
         /// <summary>
         /// Called by TwitchAuth when redemptions stop for the login (after it stopped the EventSub connection). The login
-        /// is over, so the history it built is dropped too.
+        /// is over, so the history it built is dropped too, and a running Complete All / Refund All of it stops.
         /// </summary>
         public void OnLoginEnded()
         {
+            m_bulkResolveHelper.Stop();
             m_redeemHistory.Clear();
             m_queueReadRewardIds.Clear();
             m_ownRewardIds.Clear();
@@ -250,11 +251,28 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 string warning = $"Redeem history is getting full ({RedeemHistory.WarnSize}/{RedeemHistory.MaxSize})";
                 Jotunn.Logger.LogWarning($"[WBTI] {warning}");
 
+                // Both: the open window covers the center message, and a toast only shows in the open window.
+                ToastNotifications.Show(warning, ToastType.Warning);
+
                 if (Player.m_localPlayer != null)
                     Player.m_localPlayer.Message(MessageHud.MessageType.Center, warning);
             }
 
             return entry;
+        }
+
+        /// <summary>
+        /// Adds up to <paramref name="count"/> fake waiting redemptions to the history, the same way real ones get in
+        /// (WBTIHistorySeed). Returns how many were added.
+        /// </summary>
+        public int SeedHistory(int count)
+        {
+            List<CustomRewardEvent> seeds = TestRedeemEventHelper.CreateSeeds(count, m_redeemHistory.Count);
+
+            foreach (CustomRewardEvent seed in seeds)
+                AddToHistory(seed);
+
+            return seeds.Count;
         }
 
         // A reward of ours: linked to a redeem by the last sync, or confirmed by Twitch.
@@ -411,7 +429,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
                 // From here on the history's own instance is used, so the state set below is what the history shows. A test
                 // redeem exists only in the game and is not in the history.
-                if (!TestRedeemEventHelper.IsTestRedeem(customRewardEvent))
+                if (!customRewardEvent.IsTest)
                     customRewardEvent = AddToHistory(customRewardEvent);
 
                 // Resolved already, on Twitch or here: nothing left to run.
@@ -697,9 +715,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         /// </summary>
         public async Task<bool> ResolveAsync(CustomRewardEvent entry, CustomRewardRedemptionState state, bool toastOnFailure = true, bool willRetry = false)
         {
-            if (TestRedeemEventHelper.IsTestRedeem(entry))
+            if (entry.IsTest)
             {
-                entry.Status = state;
+                m_redeemHistory.ApplyStatus(entry, state);
                 return true;
             }
 

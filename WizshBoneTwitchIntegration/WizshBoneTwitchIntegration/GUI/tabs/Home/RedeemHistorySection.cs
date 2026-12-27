@@ -45,6 +45,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private Button m_nextButton;
         private Button m_completeAllButton;
         private Button m_refundAllButton;
+        private Button m_stopButton;
 
         private string m_searchText = "";
         private int m_currentPage = 0;
@@ -281,6 +282,12 @@ namespace WizshBoneTwitchIntegration.Gui
             if (m_refundAllButton != null)
                 m_refundAllButton.interactable = !bulkRunning;
 
+            if (m_stopButton != null)
+            {
+                m_stopButton.gameObject.SetActive(bulkRunning);
+                m_stopButton.interactable = bulkRunning && !customRewards.m_bulkResolveHelper.IsStopping;
+            }
+
             if (m_pendingCountText != null)
             {
                 int pending = CountUnresolved(filtered);
@@ -403,7 +410,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 color: GUIManager.Instance.ValheimBeige,
                 outline: true,
                 outlineColor: Color.black,
-                width: 180f,
+                width: 150f,   // the space between the two arrow buttons
                 height: 32f,
                 addContentSizeFitter: false
             ).GetComponent<Text>();
@@ -421,6 +428,23 @@ namespace WizshBoneTwitchIntegration.Gui
             nextBtnObj.SetActive(true);
             m_nextButton = nextBtnObj.GetComponent<Button>();
             m_nextButton.onClick.AddListener(NextPage);
+
+            // Only shown while Complete All / Refund All runs (see RefreshPage). Not in the place of those buttons, so a
+            // double click on one of them doesn't stop the run it just started.
+            GameObject stopBtnObj = GuiHelper.CreateButton(
+                text: "Stop",
+                parent: m_root.transform,
+                anchorMin: new Vector2(0.5f, 0f),
+                anchorMax: new Vector2(0.5f, 0f),
+                position: new Vector2(184f, PaginationY),
+                width: 90f,
+                height: 32f
+            );
+            stopBtnObj.GetComponentInChildren<Text>(true).color = Color.red;
+            GuiHelper.AddBorder(stopBtnObj, Color.red);
+            stopBtnObj.SetActive(false);
+            m_stopButton = stopBtnObj.GetComponent<Button>();
+            m_stopButton.onClick.AddListener(StopBulkResolve);
         }
 
         private void BuildActionRow()
@@ -490,6 +514,14 @@ namespace WizshBoneTwitchIntegration.Gui
             RefreshPage();
         }
 
+        private void StopBulkResolve()
+        {
+            GetCustomRewards()?.m_bulkResolveHelper.Stop();
+
+            // Shows "Stopping..." and disables the Stop button until OnBulkResolveFinished.
+            RefreshPage();
+        }
+
         private void OnBulkResolveProgress()
         {
             // Cheap label-only update - do NOT call the full RefreshPage() here, it tears down and rebuilds every row several times a
@@ -514,6 +546,10 @@ namespace WizshBoneTwitchIntegration.Gui
                 return "";
 
             BulkRedeemResolveHelper resolver = customRewards.m_bulkResolveHelper;
+
+            if (resolver.IsStopping)
+                return "Stopping...";
+
             string verb = resolver.TargetState == CustomRewardRedemptionState.Fulfilled ? "Completing" : "Refunding";
             return $"{verb} {resolver.Completed}/{resolver.Total}...";
         }

@@ -34,6 +34,10 @@ namespace WizshBoneTwitchIntegration.Helpers
         private readonly Queue<CustomRewardEvent> m_queue = new Queue<CustomRewardEvent>();
 
         public bool IsRunning { get; private set; }
+
+        /// <summary>Stop was asked for, but the entry already sent to Twitch is still being waited for.</summary>
+        public bool IsStopping { get; private set; }
+
         public int Total { get; private set; }
         public int Completed { get; private set; }
         public CustomRewardRedemptionState TargetState { get; private set; }
@@ -67,10 +71,24 @@ namespace WizshBoneTwitchIntegration.Helpers
             host.StartCoroutine(ProcessQueue(host, onProgress, onFinished));
         }
 
+        /// <summary>
+        /// Drops every entry that was not sent to Twitch yet; those stay unfulfilled in the history. The one already
+        /// sent can't be taken back, so the run only ends (IsRunning, onFinished) once Twitch has answered it.
+        /// </summary>
+        public void Stop()
+        {
+            if (!IsRunning)
+                return;
+
+            m_queue.Clear();
+            IsStopping = true;
+        }
+
         private IEnumerator ProcessQueue(TwitchCustomRewards host, Action onProgress, Action onFinished)
         {
             IsRunning = true;
             int failed = 0;
+            int generation = host.m_redeemHistory.Generation;
 
             try
             {
@@ -114,11 +132,13 @@ namespace WizshBoneTwitchIntegration.Helpers
             finally
             {
                 IsRunning = false;
+                IsStopping = false;
                 Total = 0;
                 Completed = 0;
                 onFinished?.Invoke();
 
-                if (failed > 0)
+                // Not after the login ended: the history, and the failed entries in it, are gone.
+                if (failed > 0 && generation == host.m_redeemHistory.Generation)
                     ToastNotifications.Show($"{failed} redeems could not be {(TargetState == CustomRewardRedemptionState.Fulfilled ? "completed" : "refunded")} on Twitch. They stay in the history.", ToastType.Warning);
             }
         }

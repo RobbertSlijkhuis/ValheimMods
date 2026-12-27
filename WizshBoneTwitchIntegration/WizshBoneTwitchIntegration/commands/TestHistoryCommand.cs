@@ -31,6 +31,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 TestMarkRewardRemoved();
                 TestTrim();
                 TestClear();
+                TestSeed();
                 TestKeptDropOrder();
             }
             catch (Exception e)
@@ -174,6 +175,23 @@ namespace WizshBoneTwitchIntegration.Commands
 
             m_report.Check(history.Count == 0 && history.Find("c1") == null, "Clear: empties the history");
             m_report.Check(history.Generation != generation, "Clear: a new generation, so reads of the ended login are dropped");
+        }
+
+        // The fake redemptions of WBTIHistorySeed (TestRedeemEventHelper.CreateSeeds).
+        private void TestSeed()
+        {
+            RedeemHistory history = new RedeemHistory();
+            List<CustomRewardEvent> seeds = TestRedeemEventHelper.CreateSeeds(5, 0);
+
+            foreach (CustomRewardEvent seed in seeds)
+                history.AddOrGet(seed, out _);
+
+            m_report.Check(seeds.Count == 5 && history.Count == 5 && history.CountUnfulfilled() == 5, "Seed: that many separate waiting redemptions");
+            m_report.Check(seeds.TrueForAll(seed => seed.IsTest), "Seed: every one is a test redeem, so nothing is sent to Twitch for it");
+
+            int max = TestRedeemEventHelper.MaxSeededHistory;
+            m_report.Check(TestRedeemEventHelper.CreateSeeds(10, max - 3).Count == 3, "Seed: stops at MaxSeededHistory entries in the history");
+            m_report.Check(TestRedeemEventHelper.CreateSeeds(10, max + 1).Count == 0, "Seed: none when the history already holds more");
         }
 
         // Which rewards kept disabled on Twitch go first when a sync needs their slots (helpers/KeptDisabledRewardHelper.cs).
