@@ -88,7 +88,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "your own builds or vanilla creatures." +
                 "\n\nMost commands remove everything within 100 meters of you. Add a number to change the radius, for example " +
                 "\"WBTIRemoveCreatures 30\"." +
-                "\n\n- WBTIRemoveCreatures" +
+                "\n\n- WBTIRemoveAll" +
+                "\n- WBTIRemoveCreatures" +
                 "\n- WBTIRemoveBoats" +
                 "\n- WBTIRemoveChests" +
                 "\n- WBTIRemoveDoors" +
@@ -99,7 +100,8 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "\n- WBTIRemoveWeather" +
                 "\n- WBTIRemoveTimeStop" +
                 "\n- WBTIRemoveTerrainEdit" +
-                "\n\n- WBTIRemoveWeather also restores the normal weather." +
+                "\n\n- WBTIRemoveAll does all of these at once, creatures and terrain edits included. Dropped items stay." +
+                "\n- WBTIRemoveWeather also restores the normal weather." +
                 "\n- WBTIRemoveTimeStop also unfreezes what the time stop zones froze." +
                 "\n- WBTIRemoveTerrainEdit restores the original terrain, also for permanent edits. Permanent terrain edits " +
                 "made before version 1.0.3 can't be undone.",

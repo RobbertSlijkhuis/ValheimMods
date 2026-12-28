@@ -421,6 +421,7 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new RemoveWindmillsCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveLogsCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveBoatsCommand());
+            CommandManager.Instance.AddConsoleCommand(new RemoveAllCommand());
 
             CommandManager.Instance.AddConsoleCommand(new LeaderboardSeedCommand());
             CommandManager.Instance.AddConsoleCommand(new LeaderboardClearCommand());

@@ -64,6 +64,41 @@ namespace WizshBoneTwitchIntegration.Helpers
                 || IsProtectedObject(GetProtection(source), target);
         }
 
+        /// <summary>
+        /// Whether this is (part of) an object a redeem spawned: a door, windmill, trap, log, boat, ... Never a creature.
+        /// </summary>
+        public static bool IsRedeemObject(GameObject gameObject)
+        {
+            return gameObject != null && IsRedeemObject(gameObject.GetComponentInParent<ZNetView>());
+        }
+
+        private static bool IsRedeemObject(ZNetView netView)
+        {
+            return netView != null && netView.IsValid()
+                && TwitchBasePersistentData.HasRedeemSpawnMark(netView.GetZDO())
+                && netView.GetComponent<Character>() == null;
+        }
+
+        /// <summary>
+        /// Whether this is a redeem's windmill, drawbridge or trap hitting another redeem object. That does no damage:
+        /// hundreds of them close together would keep hitting each other, with effects, damage numbers and a health update
+        /// for every player each time. Not for other areas from a redeem (Smite, an explosion). Logs and boats follow the
+        /// same rule in TwitchImpactSettings.SkipsHit.
+        /// </summary>
+        public static bool IsRedeemPieceHittingRedeemObject(GameObject source, GameObject target)
+        {
+            ZNetView sourceView = source != null ? source.GetComponentInParent<ZNetView>() : null;
+
+            if (!IsRedeemObject(sourceView))
+                return false;
+
+            bool isHazardPiece = sourceView.GetComponent<TwitchWindmillPersistentData>() != null
+                || sourceView.GetComponent<Door>() != null
+                || sourceView.GetComponent<Trap>() != null;
+
+            return isHazardPiece && IsRedeemObject(target);
+        }
+
         // The projectile whose area hit (Projectile.DoAOE) is running now, null outside of one.
         private static Projectile s_areaHitProjectile;
 

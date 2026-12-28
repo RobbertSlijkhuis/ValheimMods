@@ -172,7 +172,8 @@ namespace WizshBoneTwitchIntegration.Harmony
 
                 GameObject gameObject = Projectile.FindHitObject(collider);
 
-                if (DamageHelper.IsProtectedTarget(__instance.gameObject, gameObject))
+                if (DamageHelper.IsRedeemPieceHittingRedeemObject(__instance.gameObject, gameObject)
+                    || DamageHelper.IsProtectedTarget(__instance.gameObject, gameObject))
                     __result = false;
             }
             catch (Exception e)
@@ -183,8 +184,12 @@ namespace WizshBoneTwitchIntegration.Harmony
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(ImpactEffect), "OnCollisionEnter")]
-        public static bool OnCollisionEnter_Prefix(ImpactEffect __instance, Collision info)
+        public static bool OnCollisionEnter_Prefix(ImpactEffect __instance, Collision info, bool __runOriginal)
         {
+            // Already skipped (ImpactPatchesWBTI).
+            if (!__runOriginal)
+                return true;
+
             try
             {
                 ContactPoint contactPoint = info.contacts[0];

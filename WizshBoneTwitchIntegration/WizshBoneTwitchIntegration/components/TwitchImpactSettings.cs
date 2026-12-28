@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using WizshBoneTwitchIntegration.Helpers;
 
 namespace WizshBoneTwitchIntegration.Components
 {
@@ -8,6 +9,7 @@ namespace WizshBoneTwitchIntegration.Components
     /// deals the redeem's damage, scaled by speed up to <see cref="FallingMaxVelocity"/>. Its first real impact lands it:
     /// from then on it acts like a normal object of its prefab (the prefab's damage and max velocity). The landing is kept
     /// in its ZDO, so it holds after a relog and on every game; only the game that controls the object deals the damage.
+    /// It never damages other redeem objects, falling or landed (<see cref="SkipsHit"/>).
     /// The impact itself is seen by ImpactPatchesWBTI on ImpactEffect.OnCollisionEnter.
     /// </summary>
     internal class TwitchImpactSettings : MonoBehaviour
@@ -94,6 +96,17 @@ namespace WizshBoneTwitchIntegration.Components
 
             if (m_netView.GetZDO().GetBool(s_landedHash, false))
                 Land();
+        }
+
+        /// <summary>
+        /// Whether this hit must not happen: the object hits another redeem object (a door, a windmill, another log or
+        /// boat), falling or landed. A shower on a field of them would otherwise keep damaging everything, itself included,
+        /// with effects, damage numbers and a health update for every player each time. Creatures are still hit, and so is
+        /// everything that isn't from a redeem. A skipped hit does count as the landing (<see cref="AfterImpact"/>).
+        /// </summary>
+        public bool SkipsHit(Collision info)
+        {
+            return info.collider != null && DamageHelper.IsRedeemObject(info.collider.gameObject);
         }
 
         /// <summary>

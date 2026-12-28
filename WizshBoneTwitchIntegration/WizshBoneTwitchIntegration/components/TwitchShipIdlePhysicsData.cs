@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Configs;
 
@@ -9,7 +10,8 @@ namespace WizshBoneTwitchIntegration.Components
     // is a no-op for them. Throttles Ship.CustomFixedUpdate to every Nth physics tick while nobody is
     // actively steering, since vanilla runs its full buoyancy simulation (5-point water sampling, up to
     // 6 AddForceAtPosition impulses, unconditional Rigidbody.WakeUp()) every tick regardless of
-    // occupancy - expensive with many boats piled up at once (e.g. Boatpocalypse).
+    // occupancy - expensive with many boats piled up at once (e.g. Boatpocalypse). High above the water or
+    // over dry land it doesn't run at all, and the sail and ropes stop too (UpdateRigging).
     //
     // Purely local, per-client bookkeeping - no ZDO state. Every client decides its own cadence
     // independently; the only cross-client-sensitive input (ShipControlls.HaveValidUser()) is already
@@ -35,9 +37,24 @@ namespace WizshBoneTwitchIntegration.Components
         private float m_accumulatedDeltaTime;
         private int m_skippedTicks;
 
+        // How long a boat must be out of the water before its sail and ropes stop: so waves at the waterline don't keep
+        // switching them, and the ropes of a new boat have reached their position first.
+        private const float RiggingOffDelay = 2f;
+
+        // Read as a Behaviour: the project doesn't reference the game's cloth library.
+        private static readonly FieldInfo s_sailClothField = typeof(Ship).GetField("m_sailCloth");
+
+        private Behaviour m_sailCloth;
+        private LineAttach[] m_ropes;
+        private bool m_riggingOn = true;
+        private float m_lastRiggingNeeded;
+
         public void Awake()
         {
             m_ship = GetComponent<Ship>();
+            m_sailCloth = s_sailClothField?.GetValue(m_ship) as Behaviour;
+            m_ropes = GetComponentsInChildren<LineAttach>(true);
+            m_lastRiggingNeeded = Time.time;
         }
 
         // Called from ShipPatchesWBTI.Ship_CustomFixedUpdate_Prefix. Returns true to let the original
@@ -61,6 +78,7 @@ namespace WizshBoneTwitchIntegration.Components
                 {
                     m_accumulatedDeltaTime = 0f;
                     m_skippedTicks = 0;
+                    UpdateRigging(needed: true);
                     return true;
                 }
 
@@ -69,13 +87,23 @@ namespace WizshBoneTwitchIntegration.Components
                 {
                     m_distanceCheckTimer = DistanceCheckInterval;
 
-                    float waterLevel = Floating.GetWaterLevel(m_ship.transform.position, ref m_waterVolumeCache);
-                    float heightAboveWater = m_ship.transform.position.y - waterLevel - m_ship.m_waterLevelOffset;
-                    m_nearWater = heightAboveWater <= m_ship.m_disableLevel + FarAboveWaterMargin;
+                    // The center of mass, as in Ship.CustomFixedUpdate.
+                    Vector3 center = m_ship.m_body.worldCenterOfMass;
+                    float waterLevel = Floating.GetWaterLevel(center, ref m_waterVolumeCache);
+                    float heightAboveWater = center.y - waterLevel - m_ship.m_waterLevelOffset;
+
+                    // Low above the water, but over dry land (a beach): it can't float there either.
+                    m_nearWater = heightAboveWater <= m_ship.m_disableLevel + FarAboveWaterMargin
+                        && !(Heightmap.GetHeight(center, out float groundHeight) && groundHeight > waterLevel);
                 }
 
+                UpdateRigging(needed: m_nearWater);
+
                 if (!m_nearWater)
+                {
+                    TakeUpsideDownDamage(fixedDeltaTime);
                     return false;
+                }
 
                 int throttle = Mathf.Max(1, PluginConfig.configShipIdlePhysicsThrottle.Value);
 
@@ -93,6 +121,41 @@ namespace WizshBoneTwitchIntegration.Components
             {
                 Jotunn.Logger.LogError("TwitchShipIdlePhysicsData.ShouldRunTick failed: " + e);
                 return true;
+            }
+        }
+
+        // The game damages a boat that lies upside down inside Ship.CustomFixedUpdate, so a skipped tick has to do it here,
+        // or such a boat on land never breaks. Only the owner, as in the game. Not in a time stop: its own prefix skips the
+        // tick too, but this one still runs then (HarmonyX runs every prefix).
+        private void TakeUpsideDownDamage(float fixedDeltaTime)
+        {
+            if (m_ship.IsOwner() && !TwitchPhysicsFreezeData.BlocksPhysics(m_ship))
+                m_ship.UpdateUpsideDmg(fixedDeltaTime);
+        }
+
+        // The sail's cloth simulation and the ropes run every frame for every boat. Out of the water with nobody at the helm
+        // nothing moves them (the sail only changes in the ticks skipped above), so they stop. Every game decides this for its
+        // own copy. The cloth can be switched like this at any time, also while it is still being built (MagicaCloth keeps
+        // track of it itself), and the ropes keep their last position on the boat.
+        private void UpdateRigging(bool needed)
+        {
+            if (needed)
+                m_lastRiggingNeeded = Time.time;
+
+            bool on = needed || Time.time - m_lastRiggingNeeded < RiggingOffDelay;
+
+            if (on == m_riggingOn)
+                return;
+
+            m_riggingOn = on;
+
+            if (m_sailCloth != null)
+                m_sailCloth.enabled = on;
+
+            foreach (LineAttach rope in m_ropes)
+            {
+                if (rope != null)
+                    rope.enabled = on;
             }
         }
     }

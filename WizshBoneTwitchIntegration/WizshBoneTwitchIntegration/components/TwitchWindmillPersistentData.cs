@@ -15,13 +15,11 @@ namespace WizshBoneTwitchIntegration.Components
         // to default/null on every actual spawn instead of inheriting the template's configured
         // value, even though ConfigurePrefab() only ever runs once on the template itself.
         [SerializeField] private Transform m_propeller;
-        [SerializeField] private Transform m_grindstone;
         [SerializeField] private Transform m_bom;
         [SerializeField] private AudioSource[] m_sfxLoops;
         [SerializeField] private GameObject m_propellerAOE;
         [SerializeField] private Aoe m_propellerAoe;
         [SerializeField] private float m_prefabPropSpeed;
-        [SerializeField] private float m_prefabGrindSpeed;
         [SerializeField] private float m_maxPitch;
         [SerializeField] private float m_maxVol;
         [SerializeField] private float m_audioChangeSpeed;
@@ -29,10 +27,13 @@ namespace WizshBoneTwitchIntegration.Components
         private float m_rotationSpeed;
         private float m_seed;
         private float m_propAngle;
-        private float m_grindAngle;
         private bool m_active;
         private float m_aoeResetTimer;
         private bool m_audioRamped;
+        private bool m_isFar;
+        private float m_nextFarCheck;
+
+        private const float FarCheckInterval = 0.5f;
 
         private static readonly int s_speedHash = "WBTI_Windmill_Speed".GetStableHashCode();
         private static readonly int s_seedHash  = "WBTI_Windmill_Seed".GetStableHashCode();
@@ -43,12 +44,10 @@ namespace WizshBoneTwitchIntegration.Components
         public void ConfigurePrefab(Windmill vanillaWindmill)
         {
             m_propeller        = vanillaWindmill.m_propeller;
-            m_grindstone       = vanillaWindmill.m_grindstone;
             m_bom              = vanillaWindmill.m_bom;
             m_sfxLoops         = vanillaWindmill.m_sfxLoops;
             m_propellerAOE     = vanillaWindmill.m_propellerAOE;
             m_prefabPropSpeed  = vanillaWindmill.m_propellerRotationSpeed;
-            m_prefabGrindSpeed = vanillaWindmill.m_grindstoneRotationSpeed;
             m_maxPitch         = vanillaWindmill.m_maxPitch;
             m_maxVol           = vanillaWindmill.m_maxVol;
             m_audioChangeSpeed = vanillaWindmill.m_audioChangeSpeed;
@@ -117,8 +116,6 @@ namespace WizshBoneTwitchIntegration.Components
 
             if (m_propeller == null)
                 Jotunn.Logger.LogWarning("[WBTI] TwitchWindmillPersistentData: m_propeller is null on this prefab.");
-            if (m_grindstone == null)
-                Jotunn.Logger.LogWarning("[WBTI] TwitchWindmillPersistentData: m_grindstone is null on this prefab.");
 
             // AOE damage always active, regardless of wind speed - set once here rather than every
             // frame in LateUpdate(), since nothing ever turns it back off afterward.
@@ -126,9 +123,24 @@ namespace WizshBoneTwitchIntegration.Components
                 m_propellerAOE.SetActive(true);
         }
 
+        // Too far from this game's player to turn: beyond the range in which the game hands out ownership (about 96 m).
+        // Every game decides this for its own copy, so a player next to it still sees it turn and gets hit by it. The head
+        // is right again at once when it continues (its angle comes from world time).
+        private bool IsFar()
+        {
+            if (Time.time >= m_nextFarCheck)
+            {
+                m_nextFarCheck = Time.time + FarCheckInterval;
+                m_isFar = !ZNetScene.InActiveArea(transform.position, ZNet.instance.GetReferencePosition());
+            }
+
+            return m_isFar;
+        }
+
+        // The grindstone doesn't turn, on purpose: it only costs performance.
         private void LateUpdate()
         {
-            if (!m_active)
+            if (!m_active || IsFar())
                 return;
 
             float t  = (float)(ZNet.instance.GetTimeSeconds() % 10000.0);
@@ -155,12 +167,6 @@ namespace WizshBoneTwitchIntegration.Components
             {
                 m_propAngle += m_prefabPropSpeed * (m_rotationSpeed / 10f) * dt;
                 m_propeller.localRotation = Quaternion.Euler(0f, 0f, m_propAngle);
-            }
-
-            if (m_grindstone != null)
-            {
-                m_grindAngle += m_prefabGrindSpeed * (m_rotationSpeed / 10f) * dt;
-                m_grindstone.localRotation = Quaternion.Euler(0f, m_grindAngle, 0f);
             }
 
             // Ramp audio toward max volume/pitch - same MoveTowards smoothing vanilla

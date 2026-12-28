@@ -41,6 +41,18 @@ namespace WizshBoneTwitchIntegration.Components
         // is still loading can freeze the object again first.
         private const float ResumeGrace = 2f;
 
+        // At most this many expired objects are removed per frame, so hundreds that run out together don't freeze the
+        // game. One that finds no room tries again on its next Tick.
+        private const int MaxRemovalsPerFrame = 5;
+
+        // Boats go first (their physics cost the most): others wait until no boat was turned away for this long. Longer
+        // than TickInterval, so a waiting boat is turned away again before it ends.
+        private const float BoatPriorityTime = 0.5f;
+
+        private static int s_removalFrame = -1;
+        private static int s_removalsThisFrame;
+        private static float s_boatTurnedAwayAt = float.NegativeInfinity;
+
         private ZNetView m_netView;
         private bool m_ticking;
         private bool m_registered;
@@ -57,6 +69,16 @@ namespace WizshBoneTwitchIntegration.Components
         public static long ReadEndAtMs(ZDO zdo)
         {
             return zdo != null ? zdo.GetLong(s_endAtHash, 0L) : 0L;
+        }
+
+        /// <summary>
+        /// Whether its time is up, straight from the ZDO, for a server that may not have the object loaded. A paused one
+        /// isn't: its old end time stays saved while it is paused.
+        /// </summary>
+        public static bool IsExpired(ZDO zdo)
+        {
+            long endAt = ReadEndAtMs(zdo);
+            return endAt != 0L && NowMs >= endAt && zdo.GetLong(s_pausedLeftHash, 0L) == 0L;
         }
 
         public void Awake()
@@ -217,7 +239,7 @@ namespace WizshBoneTwitchIntegration.Components
                     return;
                 }
 
-                if (left <= 0L && isOwner)
+                if (left <= 0L && isOwner && TryTakeRemoval())
                     Expire(zdo);
             }
             catch (Exception e)
@@ -245,7 +267,40 @@ namespace WizshBoneTwitchIntegration.Components
             zdo.Set(s_pausedLeftHash, 0L);
         }
 
-        // Owner only: the effect, then the object is broken (a piece set to break) or removed, for everyone.
+        // Whether this object may be removed in this frame. Only what showers spawn in large numbers is limited (the same
+        // three kinds that get a timer in SpawnAbilityExtension.Spawn2); weather, mist and time stop zones always may.
+        private bool TryTakeRemoval()
+        {
+            if (gameObject.GetComponentInChildren<Piece>() == null
+                && gameObject.GetComponentInChildren<Trap>() == null
+                && gameObject.GetComponentInChildren<ImpactEffect>(true) == null)
+                return true;
+
+            bool isBoat = gameObject.GetComponent<Ship>() != null;
+
+            if (!isBoat && Time.time - s_boatTurnedAwayAt < BoatPriorityTime)
+                return false;
+
+            if (s_removalFrame != Time.frameCount)
+            {
+                s_removalFrame = Time.frameCount;
+                s_removalsThisFrame = 0;
+            }
+
+            if (s_removalsThisFrame >= MaxRemovalsPerFrame)
+            {
+                if (isBoat)
+                    s_boatTurnedAwayAt = Time.time;
+
+                return false;
+            }
+
+            s_removalsThisFrame++;
+            return true;
+        }
+
+        // Owner only: the effect, then the object is broken (a piece set to break) or removed, for everyone. Beyond the
+        // game's own ownership range (ExpiredObjectHelper gives it to this game there) nobody sees it: no effects then.
         private void Expire(ZDO zdo)
         {
             CancelInvoke(nameof(Tick));
@@ -254,16 +309,26 @@ namespace WizshBoneTwitchIntegration.Components
             // A redeem boat or piece running out under the streamer: a fall or swim after it is its redeemer's doing.
             DeathCreditHelper.AnnounceDestroyedByItself(gameObject);
 
+            bool isFar = !ZNetScene.InActiveArea(transform.position, ZNet.instance.GetReferencePosition());
             WearNTear wearNTear = zdo.GetBool(s_breakOnDestroyHash, false) ? gameObject.GetComponent<WearNTear>() : null;
 
-            if (wearNTear != null)
+            if (wearNTear != null && !isFar)
             {
                 // A breaking piece shows its own break effect.
                 wearNTear.Destroy();
                 return;
             }
 
-            GetEffect((DestructionEffect)zdo.GetInt(s_effectHash, 0))?.Create(transform.position, transform.rotation);
+            if (wearNTear != null)
+            {
+                // What vanilla WearNTear.Destroy drops, without its effects and debris: the materials, then what is in
+                // its storage (Container.OnDestroyed listens to m_onDestroyed).
+                gameObject.GetComponent<Piece>()?.DropResources();
+                wearNTear.m_onDestroyed?.Invoke();
+            }
+            else if (!isFar)
+                GetEffect((DestructionEffect)zdo.GetInt(s_effectHash, 0))?.Create(transform.position, transform.rotation);
+
             ZNetViewHelper.Destroy(gameObject);
         }
 

@@ -31,10 +31,15 @@ namespace WizshBoneTwitchIntegration.Harmony
             yield return AccessTools.Method(typeof(Character), "OnDeath");
         }
 
+        // __runOriginal is only false for a touch the game ignores (ImpactPatchesWBTI, the one prefix before this): nothing
+        // acts then.
         [HarmonyPriority(Priority.First)]
-        public static void Prefix(Component __instance, out bool __state)
+        public static void Prefix(Component __instance, bool __runOriginal, out bool __state)
         {
             __state = false;
+
+            if (!__runOriginal)
+                return;
 
             try
             {

@@ -129,7 +129,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                     if (spawnAbilityData.duration > 0)
                     {
                         TwitchPersistentDestruction persistentDestruction = gameObject.GetComponent<TwitchPersistentDestruction>() ?? gameObject.AddComponent<TwitchPersistentDestruction>();
-                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? DestructionEffect.None : DestructionEffect.Small);
+                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? DestructionEffect.None : DestructionEffect.Small, spawnAbilityData.breakOnDestroy);
                     }
 
                     trap.StartCoroutine(trap.ArmTrapAfterDelay(1f));

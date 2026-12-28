@@ -104,6 +104,14 @@
 - Damage based on max health and armor is now worked out once, when the object spawns, from the streamer's stats at that moment. Before, every player's game worked it out from its own player, and it could be skipped after a relog. With only chop or pickaxe damage (or none) there is nothing to scale: the damage is now used as it is, with a warning in the log, instead of becoming invalid.
 - Timers of redeem objects (boats, traps, pieces, falling objects, weather zones, mist, time stop zones and timed terrain edits) now count in world time, which is the same for every player. Every player sees the same time left, and only one game removes the object. Before, each game counted from the spawner's PC clock, so a player in another time zone could make an object disappear at once. Sleeping now skips the timer ahead, and timers stand still while the game is paused in single player.
 - The despawn effect of a timed redeem object now also plays after a relog.
+- Redeem objects whose time ran out while you were away (after dying, for example) are now removed as soon as they load, at any simulation distance. Before, they stayed until you were within about 96 meters, and could cause a lot of lag until then. They still drop their materials when "Allow drops" is on.
+- When many redeem objects run out at the same time, they are now removed a few per frame, boats first, instead of all at once.
+- Traps from a redeem now break when their time runs out if the redeem has "Break on destroy" on, and drop their materials if "Allow drops" is on too. Before, they always just disappeared.
+- Windmills from a redeem now stop turning when you are more than about 96 meters away, and their grindstone no longer turns.
+- Logs, boats, windmills, drawbridges and traps from a redeem no longer damage other redeem objects (doors, windmills, traps, logs and boats), which saves a lot of performance when there are many close together. They still hit players, creatures and everything that isn't from a redeem.
+- Traps from a redeem are no longer set off by logs, boats and windmills from a redeem, only by players and creatures.
+- Redeem boats that lie upside down on land now take damage and break, like normal boats. Before, they stayed until their time was up.
+- The sail and ropes of a redeem boat on land no longer move while nobody is at the helm, which saves performance with many boats.
 - Only the newest weather zone is kept, for every player, also after a relog and when several streamers share a world. Before, every second replacement failed and a relog forgot the active zone, so weather zones stacked up.
 - A weather redeem with an empty weather list now gives clear weather without writing "Clear" into the redeem.
 - Weather zones from an older version, which lost their weather on a relog and did nothing anymore, are removed when they load.
@@ -116,6 +124,7 @@
 - Added the `WBTIRemoveTimeStop` console command to remove Twitch time stop zones and unfreeze what they froze.
 - The remove commands with a radius now all use 100 meters by default (was 30 meters for creatures, boats, chests, doors, traps, windmills and logs).
 - The remove commands now find every redeem object by its position within the radius, whatever its collider or layer. Before, an object counted as soon as any of its colliders touched the radius (so a big boat could be removed while its centre was further away), and an object on an unexpected layer was never found.
+- Added the `WBTIRemoveAll` console command to remove everything from redeems within the radius at once, creatures included. It also undoes terrain edits. Dropped items stay.
 - `WBTIRemoveLogs` no longer removes boats from a redeem; use `WBTIRemoveBoats` for those.
 - Added the `WBTIRemoveTerrainEdit` console command to undo Twitch terrain edits and restore the original terrain. Permanent terrain edits (no duration) can now be undone too, but only edits made from this version on. Timed terrain edits now also reset their whole area for Rectangle and Chevron shapes.
 - Fixed redeems showing up on Twitch but not being handled in the game after a Twitch session dropped. The connection for redemptions is now closed on every logout (including a lost game-server connection) and opened fresh on login, so logging out and back in fixes it.

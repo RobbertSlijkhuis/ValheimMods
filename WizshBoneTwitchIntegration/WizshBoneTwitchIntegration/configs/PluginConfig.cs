@@ -49,7 +49,7 @@ namespace WizshBoneTwitchIntegration.Configs
 
 
             configShipIdlePhysicsThrottle = WizshBoneTwitchIntegration.Instance.Config.Bind(sectionPerformance, "Idle boat physics throttle", 4,
-                new ConfigDescription("Redeem-spawned boats with nobody at the helm only run their full buoyancy physics every Nth physics tick instead of every tick (e.g. 4 = ~12.5Hz instead of 50Hz). Reduces the performance cost of large boat piles (e.g. Boatpocalypse). Set to 1 to disable throttling. Boats being actively steered always run at full rate regardless of this setting.", null,
+                new ConfigDescription("Redeem-spawned boats with nobody at the helm only run their full buoyancy physics every Nth physics tick instead of every tick (e.g. 4 = ~12.5Hz instead of 50Hz). Reduces the performance cost of large boat piles (e.g. Boatpocalypse). Set to 1 to run them every tick. Boats on land don't run it at all, whatever this setting is. Boats being actively steered always run at full rate regardless of this setting.", null,
                 new ConfigurationManagerAttributes { IsAdminOnly = false, Order = HandleOrder() }));
         }
 
