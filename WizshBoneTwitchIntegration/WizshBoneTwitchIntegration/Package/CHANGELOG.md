@@ -111,7 +111,8 @@
 - Logs, boats, windmills, drawbridges and traps from a redeem no longer damage other redeem objects (doors, windmills, traps, logs and boats), which saves a lot of performance when there are many close together. They still hit players, creatures and everything that isn't from a redeem.
 - Traps from a redeem are no longer set off by logs, boats and windmills from a redeem, only by players and creatures.
 - Redeem boats that lie upside down on land now take damage and break, like normal boats. Before, they stayed until their time was up.
-- The sail and ropes of a redeem boat on land no longer move while nobody is at the helm, which saves performance with many boats.
+- The sail and ropes of a redeem boat on land no longer move while nobody is at the helm, and its splashes, wake and water sounds stop, which saves performance with many boats. They come back in the water or when someone takes the helm.
+- The puff of smoke when a redeem object appears or disappears is no longer hidden under the ground, like it was for windmills. Logs now disappear with the same small puff as other redeem objects.
 - Only the newest weather zone is kept, for every player, also after a relog and when several streamers share a world. Before, every second replacement failed and a relog forgot the active zone, so weather zones stacked up.
 - A weather redeem with an empty weather list now gives clear weather without writing "Clear" into the redeem.
 - Weather zones from an older version, which lost their weather on a relog and did nothing anymore, are removed when they load.
@@ -124,7 +125,7 @@
 - Added the `WBTIRemoveTimeStop` console command to remove Twitch time stop zones and unfreeze what they froze.
 - The remove commands with a radius now all use 100 meters by default (was 30 meters for creatures, boats, chests, doors, traps, windmills and logs).
 - The remove commands now find every redeem object by its position within the radius, whatever its collider or layer. Before, an object counted as soon as any of its colliders touched the radius (so a big boat could be removed while its centre was further away), and an object on an unexpected layer was never found.
-- Added the `WBTIRemoveAll` console command to remove everything from redeems within the radius at once, creatures included. It also undoes terrain edits. Dropped items stay.
+- Added the `WBTIRemoveAll` console command to remove everything from redeems within the radius at once, creatures included. Weather and time stop zones are removed at any distance. It also undoes terrain edits. Dropped items stay.
 - `WBTIRemoveLogs` no longer removes boats from a redeem; use `WBTIRemoveBoats` for those.
 - Added the `WBTIRemoveTerrainEdit` console command to undo Twitch terrain edits and restore the original terrain. Permanent terrain edits (no duration) can now be undone too, but only edits made from this version on. Timed terrain edits now also reset their whole area for Rectangle and Chevron shapes.
 - Fixed redeems showing up on Twitch but not being handled in the game after a Twitch session dropped. The connection for redemptions is now closed on every logout (including a lost game-server connection) and opened fresh on login, so logging out and back in fixes it.
