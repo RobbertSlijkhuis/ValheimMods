@@ -115,7 +115,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                     if (spawnAbilityData.duration > 0)
                     {
                         TwitchPersistentDestruction persistentDestruction = gameObject.GetComponent<TwitchPersistentDestruction>() ?? gameObject.AddComponent<TwitchPersistentDestruction>();
-                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? DestructionEffect.None : DestructionEffect.Medium, spawnAbilityData.breakOnDestroy);
+                        persistentDestruction.SetStarted(spawnAbilityData.duration, spawnAbilityData.noSpawnEffect ? DestructionEffect.None : DestructionEffect.Small, spawnAbilityData.breakOnDestroy);
                     }
 
                     // Can hurt players, and its damage drops once it has landed; saved, so it holds everywhere.
@@ -421,7 +421,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                 spawnAbility.SetupAoe(gameObject.GetComponent<Character>(), spawnPoint);
 
                 if (createSpawnEffect)
-                    spawnAbility.m_spawnEffects.Create(spawnPoint, Quaternion.identity);
+                    spawnAbility.m_spawnEffects.Create(TransformHelper.NotBelowGround(spawnPoint), Quaternion.identity);
 
                 if (spawnAbility.m_spawnDelay > 0f && (i + 1) % batchSize == 0)
                     yield return new WaitForSeconds(spawnAbility.m_spawnDelay);

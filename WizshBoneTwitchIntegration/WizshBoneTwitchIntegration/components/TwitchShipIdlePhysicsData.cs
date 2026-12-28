@@ -11,7 +11,7 @@ namespace WizshBoneTwitchIntegration.Components
     // actively steering, since vanilla runs its full buoyancy simulation (5-point water sampling, up to
     // 6 AddForceAtPosition impulses, unconditional Rigidbody.WakeUp()) every tick regardless of
     // occupancy - expensive with many boats piled up at once (e.g. Boatpocalypse). High above the water or
-    // over dry land it doesn't run at all, and the sail and ropes stop too (UpdateRigging).
+    // over dry land it doesn't run at all, and the sail, ropes and water effects stop too (UpdateIdleParts).
     //
     // Purely local, per-client bookkeeping - no ZDO state. Every client decides its own cadence
     // independently; the only cross-client-sensitive input (ShipControlls.HaveValidUser()) is already
@@ -37,24 +37,31 @@ namespace WizshBoneTwitchIntegration.Components
         private float m_accumulatedDeltaTime;
         private int m_skippedTicks;
 
-        // How long a boat must be out of the water before its sail and ropes stop: so waves at the waterline don't keep
+        // How long a boat must be out of the water before its idle parts stop: so waves at the waterline don't keep
         // switching them, and the ropes of a new boat have reached their position first.
-        private const float RiggingOffDelay = 2f;
+        private const float PartsOffDelay = 2f;
+
+        // Any time step longer than the fades of ShipEffects: its sounds stop at once.
+        private const float SkipFade = 1000f;
 
         // Read as a Behaviour: the project doesn't reference the game's cloth library.
         private static readonly FieldInfo s_sailClothField = typeof(Ship).GetField("m_sailCloth");
 
         private Behaviour m_sailCloth;
         private LineAttach[] m_ropes;
-        private bool m_riggingOn = true;
-        private float m_lastRiggingNeeded;
+        private WaterTrigger[] m_waterTriggers;
+        private ShipEffects m_shipEffects;
+        private bool m_partsOn = true;
+        private float m_lastPartsNeeded;
 
         public void Awake()
         {
             m_ship = GetComponent<Ship>();
             m_sailCloth = s_sailClothField?.GetValue(m_ship) as Behaviour;
             m_ropes = GetComponentsInChildren<LineAttach>(true);
-            m_lastRiggingNeeded = Time.time;
+            m_waterTriggers = GetComponentsInChildren<WaterTrigger>(true);
+            m_shipEffects = GetComponentInChildren<ShipEffects>(true);
+            m_lastPartsNeeded = Time.time;
         }
 
         // Called from ShipPatchesWBTI.Ship_CustomFixedUpdate_Prefix. Returns true to let the original
@@ -78,7 +85,7 @@ namespace WizshBoneTwitchIntegration.Components
                 {
                     m_accumulatedDeltaTime = 0f;
                     m_skippedTicks = 0;
-                    UpdateRigging(needed: true);
+                    UpdateIdleParts(needed: true);
                     return true;
                 }
 
@@ -97,7 +104,7 @@ namespace WizshBoneTwitchIntegration.Components
                         && !(Heightmap.GetHeight(center, out float groundHeight) && groundHeight > waterLevel);
                 }
 
-                UpdateRigging(needed: m_nearWater);
+                UpdateIdleParts(needed: m_nearWater);
 
                 if (!m_nearWater)
                 {
@@ -133,21 +140,22 @@ namespace WizshBoneTwitchIntegration.Components
                 m_ship.UpdateUpsideDmg(fixedDeltaTime);
         }
 
-        // The sail's cloth simulation and the ropes run every frame for every boat. Out of the water with nobody at the helm
-        // nothing moves them (the sail only changes in the ticks skipped above), so they stop. Every game decides this for its
-        // own copy. The cloth can be switched like this at any time, also while it is still being built (MagicaCloth keeps
-        // track of it itself), and the ropes keep their last position on the boat.
-        private void UpdateRigging(bool needed)
+        // The sail's cloth simulation, the ropes, the splashes (WaterTrigger) and the wake, shadow and water sounds
+        // (ShipEffects) run every frame for every boat. Out of the water with nobody at the helm nothing moves the sail and
+        // ropes (the sail only changes in the ticks skipped above) and the water effects only keep looking for water, so they
+        // stop. Every game decides this for its own copy. The cloth can be switched like this at any time, also while it is
+        // still being built (MagicaCloth keeps track of it itself), and the ropes keep their last position on the boat.
+        private void UpdateIdleParts(bool needed)
         {
             if (needed)
-                m_lastRiggingNeeded = Time.time;
+                m_lastPartsNeeded = Time.time;
 
-            bool on = needed || Time.time - m_lastRiggingNeeded < RiggingOffDelay;
+            bool on = needed || Time.time - m_lastPartsNeeded < PartsOffDelay;
 
-            if (on == m_riggingOn)
+            if (on == m_partsOn)
                 return;
 
-            m_riggingOn = on;
+            m_partsOn = on;
 
             if (m_sailCloth != null)
                 m_sailCloth.enabled = on;
@@ -157,6 +165,37 @@ namespace WizshBoneTwitchIntegration.Components
                 if (rope != null)
                     rope.enabled = on;
             }
+
+            foreach (WaterTrigger waterTrigger in m_waterTriggers)
+            {
+                if (waterTrigger != null)
+                    waterTrigger.enabled = on;
+            }
+
+            if (m_shipEffects != null)
+            {
+                if (!on)
+                    StopShipEffects();
+
+                m_shipEffects.enabled = on;
+            }
+        }
+
+        // What ShipEffects.CustomLateUpdate does itself out of the water, but without fading, plus the sail's sound and the
+        // splashes (shown while a player is on board), which it only updates in the water. The land check looks at the middle
+        // of the boat, so its stern can still be in the water: what is on then would stay on forever. It sets all of this
+        // again itself once it runs.
+        private void StopShipEffects()
+        {
+            m_shipEffects.m_shadow.gameObject.SetActive(false);
+            m_shipEffects.SetWake(false, SkipFade);
+            m_shipEffects.FadeSounds(m_shipEffects.m_inWaterSounds, false, SkipFade);
+
+            if (m_shipEffects.m_sailSound != null)
+                ShipEffects.FadeSound(m_shipEffects.m_sailSound, 0f, m_shipEffects.m_sailFadeDuration, SkipFade);
+
+            if (m_shipEffects.m_splashEffects != null)
+                m_shipEffects.m_splashEffects.SetActive(false);
         }
     }
 }

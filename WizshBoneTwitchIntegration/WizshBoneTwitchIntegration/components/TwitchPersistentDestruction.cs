@@ -7,9 +7,8 @@ namespace WizshBoneTwitchIntegration.Components
     /// <summary>The effect played when a timed redeem object runs out. Saved as a number: append, never renumber.</summary>
     internal enum DestructionEffect
     {
-        None   = 0,
-        Small  = 1,
-        Medium = 2,
+        None  = 0,
+        Small = 1,
     }
 
     /// <summary>
@@ -327,7 +326,7 @@ namespace WizshBoneTwitchIntegration.Components
                 wearNTear.m_onDestroyed?.Invoke();
             }
             else if (!isFar)
-                GetEffect((DestructionEffect)zdo.GetInt(s_effectHash, 0))?.Create(transform.position, transform.rotation);
+                GetEffect((DestructionEffect)zdo.GetInt(s_effectHash, 0))?.Create(TransformHelper.NotBelowGround(transform.position), transform.rotation);
 
             ZNetViewHelper.Destroy(gameObject);
         }
@@ -338,8 +337,6 @@ namespace WizshBoneTwitchIntegration.Components
             {
                 case DestructionEffect.Small:
                     return WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectSmall;
-                case DestructionEffect.Medium:
-                    return WizshBoneTwitchIntegration.Instance.effectLists.SpawnEffectMedium;
                 default:
                     return null;
             }

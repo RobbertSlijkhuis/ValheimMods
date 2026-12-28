@@ -27,7 +27,12 @@ namespace WizshBoneTwitchIntegration.Commands
                 if (Player.m_localPlayer == null)
                     throw new Exception("Player is null");
 
-                foreach (GameObject spawned in RedeemSpawnHelper.Find(Player.m_localPlayer.transform.position, scanRadius, IsFromRedeem))
+                Vector3 center = Player.m_localPlayer.transform.position;
+
+                // Weather and time stop zones at any distance, as in their own commands: the player can be inside one whose
+                // center is further away.
+                foreach (GameObject spawned in RedeemSpawnHelper.Find((zdo, go) =>
+                    (IsZone(go) || Vector3.Distance(go.transform.position, center) <= scanRadius) && IsFromRedeem(zdo, go)))
                 {
                     TwitchTerrainReset terrainReset = spawned.GetComponent<TwitchTerrainReset>();
 
@@ -42,6 +47,11 @@ namespace WizshBoneTwitchIntegration.Commands
             {
                 Jotunn.Logger.LogError($"[WBTI] {Name}: {e}");
             }
+        }
+
+        private static bool IsZone(GameObject gameObject)
+        {
+            return gameObject.GetComponent<EnvZone>() != null || gameObject.GetComponent<TwitchTimeStopZone>() != null;
         }
 
         // The redeem's id is on what a redeem's object created itself (an explosion, for example), which has no redeem marker.

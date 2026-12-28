@@ -121,6 +121,18 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
+        /// The position, or the terrain above it when it lies below ground. For the puff of an object that stands in the
+        /// ground (a windmill): at the object's own position nobody would see it.
+        /// </summary>
+        public static Vector3 NotBelowGround(Vector3 position)
+        {
+            if (Heightmap.GetHeight(position, out float height))
+                position.y = Mathf.Max(position.y, height);
+
+            return position;
+        }
+
+        /// <summary>
         /// Finds the ground height for a candidate XZ position and verifies the resulting
         /// spot isn't obstructed by a wall/rock. Indoors, ground is found via a local
         /// downward raycast from near the player's height (ZoneSystem.GetSolidHeight raycasts
