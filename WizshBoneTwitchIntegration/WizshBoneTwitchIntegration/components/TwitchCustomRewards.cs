@@ -449,6 +449,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 }
 
                 customRewardEvent.RedeemId = redeem.id;
+                PerformanceRecorder.OnRedeemReceived(redeem.title);
 
                 if (m_bannedUsers.Contains(customRewardEvent.RedeemerName.ToLower()))
                     throw new RedeemException($"{customRewardEvent.RedeemerName} is banned", ExceptionType.Warning);
@@ -647,6 +648,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
         private void HandleRedeemException(RedeemException e, CustomRewardEvent customRewardEvent)
         {
+            PerformanceRecorder.OnRedeemRejected(customRewardEvent.CustomRewardTitle, e.Message);
+
             if (e.type == ExceptionType.Error)
                 Jotunn.Logger.LogError("Something went wrong while handling the redeem: " + e);
             else

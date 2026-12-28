@@ -63,6 +63,7 @@ namespace WizshBoneTwitchIntegration
             InitInputs();
             InitCommands();
             harmony.PatchAll(Assembly.GetExecutingAssembly());
+            gameObject.AddComponent<PerformanceRecorderInput>();
 
             PrefabManager.OnVanillaPrefabsAvailable += InitExtraConfigFiles;
             PrefabManager.OnVanillaPrefabsAvailable += SetupPieces;
@@ -452,6 +453,10 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new TestClaimsCommand());
             CommandManager.Instance.AddConsoleCommand(new TestDeathCreditCommand());
             CommandManager.Instance.AddConsoleCommand(new TestViewerColorsCommand());
+
+            // Performance recorder (also F6 and F7).
+            CommandManager.Instance.AddConsoleCommand(new RecordStartCommand());
+            CommandManager.Instance.AddConsoleCommand(new RecordStopCommand());
         }
 
         // A prefab missing from the bundle (e.g. the bundle wasn't rebuilt alongside the plugin) would
