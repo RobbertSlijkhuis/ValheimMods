@@ -57,9 +57,6 @@ namespace WizshBoneTwitchIntegration.Gui
         private float m_listHeight;
         private float m_formHeight;
 
-        // A header (caller rows above the toggle) puts the list far down the page, so switching
-        // entries must keep the current scroll position instead of jumping back to the very top.
-        private bool m_hasHeader;
         private float m_totalContentHeight;
 
         // Once the page scrolls past the Add/Delete row, that row pins to the top of the viewport
@@ -134,7 +131,6 @@ namespace WizshBoneTwitchIntegration.Gui
         {
             m_itemLabel = itemLabel;
             m_buildEntryForm = buildEntryForm;
-            m_hasHeader = buildHeader != null;
 
             // One outer scroll view holds everything (toggle, buttons, list, card) - everything
             // below is laid out inside it at natural height, so the Step2RowLayout defaults (width
@@ -144,7 +140,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 backgroundColor: Color.clear, autoHideScrollbar: true);
             float contentWidth = RedeemWizard.Step2FieldWidth - ScrollableList.ScrollbarWidth;
 
-            float toggleTopY = m_hasHeader ? buildHeader(m_scrollContent, contentWidth) : 0f;
+            float toggleTopY = buildHeader != null ? buildHeader(m_scrollContent, contentWidth) : 0f;
             var toggleLayout = new Step2RowLayout(m_scrollContent, toggleTopY, contentWidth);
             m_randomToggle = toggleLayout.ToggleRow(
                 randomLabel ?? "Pick one at random",
@@ -358,7 +354,7 @@ namespace WizshBoneTwitchIntegration.Gui
             SetCardContentHeight(m_tabHeights[m_selectedTab]);
 
             // A shorter tab could leave the page scrolled past its own content.
-            ResetScroll();
+            ClampScroll();
         }
 
         private void RecolorTabs()
@@ -450,22 +446,18 @@ namespace WizshBoneTwitchIntegration.Gui
             list.anchoredPosition = new Vector2(list.anchoredPosition.x, Mathf.Round(-m_panelsTopOffset) - Mathf.Min(pinned, m_listTravel));
         }
 
-        // Jump back to the top when the shown entry changes - otherwise a shorter form could
-        // leave the page scrolled past its own content.
-        private void ResetScroll(bool forceTop = false)
+        // Keeps the scroll position when the shown entry or tab changes, so the same setting stays in
+        // view. Only pulls it back when the new content is shorter, so the page can't be left
+        // scrolled past its own end.
+        private void ClampScroll()
+        {
+            float maxScroll = Mathf.Max(0f, m_totalContentHeight - RedeemWizard.Step2ContentHeight);
+            SetScroll(Mathf.Clamp(((RectTransform)m_scrollContent.transform).anchoredPosition.y, 0f, maxScroll));
+        }
+
+        private void SetScroll(float y)
         {
             var rt = (RectTransform)m_scrollContent.transform;
-
-            // With a header, only pull the scroll back inside the (possibly shorter) new content
-            // range - the user is working on the list far below the top, so don't yank them up.
-            // (A fresh Populate still starts from the top.)
-            float y = 0f;
-            if (m_hasHeader && !forceTop)
-            {
-                float maxScroll = Mathf.Max(0f, m_totalContentHeight - RedeemWizard.Step2ContentHeight);
-                y = Mathf.Clamp(rt.anchoredPosition.y, 0f, maxScroll);
-            }
-
             rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, y);
             UpdatePins();
         }
@@ -487,7 +479,7 @@ namespace WizshBoneTwitchIntegration.Gui
 
             RefreshList();
             RefreshCard();
-            ResetScroll(forceTop: true);
+            SetScroll(0f);
         }
 
         private void OnAddClicked()
@@ -497,7 +489,7 @@ namespace WizshBoneTwitchIntegration.Gui
             RefreshList();
             RefreshCard();
             ScrollListToSelected();
-            ResetScroll();
+            ClampScroll();
         }
 
         private void OnDeleteClicked()
@@ -509,7 +501,7 @@ namespace WizshBoneTwitchIntegration.Gui
             m_selectedIndex = m_entries.Count > 0 ? Mathf.Clamp(m_selectedIndex, 0, m_entries.Count - 1) : 0;
             RefreshList();
             RefreshCard();
-            ResetScroll();
+            ClampScroll();
         }
 
         private void OnEntryClicked(string key)
@@ -517,7 +509,7 @@ namespace WizshBoneTwitchIntegration.Gui
             m_selectedIndex = int.Parse(key);
             m_selectorList.Select(key);
             RefreshCard();
-            ResetScroll();
+            ClampScroll();
         }
 
         /// <summary>
