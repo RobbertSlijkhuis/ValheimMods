@@ -46,7 +46,6 @@ namespace WizshBoneTwitchIntegration.Components
         {
             m_trackedHashes.Clear();
             m_pending.Clear();
-            Jotunn.Logger.LogInfo("StatusEffectManager: cleared all tracked and pending status effects.");
         }
 
         public void ReApplyPending(Player player)
@@ -78,7 +77,6 @@ namespace WizshBoneTwitchIntegration.Components
                 }
 
                 m_trackedHashes.Add(hash);
-                Jotunn.Logger.LogInfo($"StatusEffectManager: re-applied '{record.name}' with {record.remainingTime:F1}s remaining.");
             }
 
             m_pending.Clear();

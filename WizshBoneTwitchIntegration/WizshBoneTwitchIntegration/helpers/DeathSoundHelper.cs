@@ -110,7 +110,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             s_clips = loaded;
 
-            Jotunn.Logger.LogWarning($"[WBTI] Loaded {loaded.Count} death sound(s) from '{FolderPath}'.");
             OnReloaded?.Invoke();
         }
 

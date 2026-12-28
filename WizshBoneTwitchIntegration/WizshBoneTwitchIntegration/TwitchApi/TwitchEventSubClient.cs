@@ -99,9 +99,6 @@ namespace WizshBoneTwitchIntegration.TwitchApi
         private float m_chatRetryAt;
         private float m_chatRetryDelay = ReconnectMinDelay;
 
-        // The first chat event of a login is logged as Twitch sent it, to check the fields ChatMessageEventParser reads.
-        private bool m_loggedChatEvent;
-
         public bool IsRunning => m_running;
 
         /// <summary>
@@ -163,7 +160,6 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             m_chatRequestFor = null;
             m_chatRetryAt = 0f;
             m_chatRetryDelay = ReconnectMinDelay;
-            m_loggedChatEvent = false;
 
             Jotunn.Logger.LogWarning("[WBTI] Connecting to Twitch EventSub.");
             m_connection = Open();
@@ -389,12 +385,6 @@ namespace WizshBoneTwitchIntegration.TwitchApi
 
         private void ReceiveChat(JToken chatEvent)
         {
-            if (!m_loggedChatEvent)
-            {
-                m_loggedChatEvent = true;
-                Jotunn.Logger.LogWarning($"[WBTI] First chat event of this login, as Twitch sent it: {chatEvent.ToString(Formatting.None)}");
-            }
-
             TwitchChatMessage message = ChatMessageEventParser.FromJson(chatEvent);
 
             if (!string.IsNullOrEmpty(message.messageId) && !RememberChatMessage(message.messageId))

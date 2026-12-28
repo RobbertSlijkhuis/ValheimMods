@@ -463,8 +463,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return;
             }
 
-            Jotunn.Logger.LogWarning($"[WBTI] CreatureGearHelper: remapping '{itemData.m_shared.m_name}' attack animation '{attack.m_attackAnimation}' -> '{monsterTrigger}' for {humanoid.name}.");
-
             attack.m_attackAnimation = monsterTrigger;
             attack.m_attackChainLevels = 1;
             attack.m_attackRandomAnimations = 0;

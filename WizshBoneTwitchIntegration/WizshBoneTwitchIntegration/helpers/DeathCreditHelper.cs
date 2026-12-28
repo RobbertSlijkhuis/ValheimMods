@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
@@ -70,11 +69,9 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         private static HitData s_candidateHit;
         private static RedeemCredit? s_candidate;
-        private static string s_candidateSource;
 
         private static HitData s_committedHit;
         private static RedeemCredit? s_committed;
-        private static string s_committedSource;
 
         // Set when the death was recorded on a viewer, consumed by the "You died" message.
         private static string s_killerName;
@@ -158,7 +155,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (hit == null || target != Player.m_localPlayer)
                 return;
 
-            s_candidate = Resolve(hit, out s_candidateSource);
+            s_candidate = Resolve(hit);
             s_candidateHit = hit;
         }
 
@@ -181,7 +178,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             s_committedHit = hit;
             s_committed = s_candidate;
-            s_committedSource = s_candidateSource;
 
             // A knockback is only a cause for a following fall or swim if a redeem delivered it; a later
             // vanilla knockback replaces it as the latest.
@@ -194,31 +190,21 @@ namespace WizshBoneTwitchIntegration.Helpers
             return new TimedCredit { Credit = credit, Time = Time.time };
         }
 
-        private static RedeemCredit? Resolve(HitData hit, out string source)
+        private static RedeemCredit? Resolve(HitData hit)
         {
-            source = null;
-
             // A status effect's own damage: whoever is on that effect, and nobody else.
             if (s_tickingEffect != null)
             {
                 if (s_effectCredits.TryGetValue(s_tickingEffect, out EffectCredit effect))
-                {
-                    source = $"status effect {s_tickingEffect.name}";
                     return effect.Credit;
-                }
 
                 // The game's own Freezing effect, from a redeem's weather.
-                RedeemCredit? weather = hit.m_hitType == HitData.HitType.Freezing ? WeatherCredit() : null;
-                source = weather.HasValue ? "weather" : null;
-                return weather;
+                return hit.m_hitType == HitData.HitType.Freezing ? WeatherCredit() : null;
             }
 
             RedeemCredit? credit = RedeemSourceHelper.CreditOf(hit);
             if (credit.HasValue)
-            {
-                source = hit.GetAttacker() != null ? "creature" : "hazard";
                 return credit;
-            }
 
             float now = Time.time;
 
@@ -226,27 +212,21 @@ namespace WizshBoneTwitchIntegration.Helpers
             {
                 // Only to who put the streamer in the water, not to an effect that costs stamina (decided).
                 case HitData.HitType.Drowning:
-                    return CauseCredit(s_swim.ActiveCause(now), "drowning", out source);
+                    return s_swim.ActiveCause(now)?.Credit;
 
                 case HitData.HitType.Fall:
-                    return CauseCredit(LatestWithin(now, FallCauseWindow, s_terrainFallEligible ? s_terrain : null, s_knockback, s_destroyed), "fall", out source);
+                    return LatestWithin(now, FallCauseWindow, s_terrainFallEligible ? s_terrain : null, s_knockback, s_destroyed)?.Credit;
 
                 case HitData.HitType.AshlandsLava:
-                    return CauseCredit(s_lava.ActiveCause(now), "lava", out source);
+                    return s_lava.ActiveCause(now)?.Credit;
 
                 // The boiling sea: only while swimming in it.
                 case HitData.HitType.AshlandsOcean:
-                    return CauseCredit(s_swim.ActiveCause(now), "boiling water", out source);
+                    return s_swim.ActiveCause(now)?.Credit;
 
                 default:
                     return null;
             }
-        }
-
-        private static RedeemCredit? CauseCredit(TimedCredit cause, string name, out string source)
-        {
-            source = cause != null ? name : null;
-            return cause?.Credit;
         }
 
         private static RedeemCredit? WeatherCredit()
@@ -372,9 +352,6 @@ namespace WizshBoneTwitchIntegration.Helpers
             // Not the game's poison: that follows NotePoisonAdded.
             if (hit.m_statusEffectHash != 0 && hit.m_statusEffectHash != SEMan.s_statusEffectPoison)
                 SetEffectCredit(seman.GetStatusEffect(hit.m_statusEffectHash), s_candidate);
-
-            Jotunn.Logger.LogWarning($"[WBTI] Death credit: hit with an effect (burns {s_incomingBurns}, effect {hit.m_statusEffectHash}) type {hit.m_hitType}, "
-                + $"credit {s_candidate.Value} via {s_candidateSource}.");
         }
 
         // ── terrain ──────────────────────────────────────────────────────────
@@ -499,7 +476,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                     return;
 
                 s_destroyed = NewCause(new RedeemCredit(redeemerId, title));
-                Jotunn.Logger.LogWarning($"[WBTI] Death credit: '{target.name}' is destroyed under the player, cause {s_destroyed.Credit}.");
             }
             catch (Exception e)
             {
@@ -527,15 +503,14 @@ namespace WizshBoneTwitchIntegration.Helpers
         // ── swimming / drowning / lava ───────────────────────────────────────
 
         /// <summary>Called on every swim tick of the local player.</summary>
-        public static void NoteSwimming() => NoteSpell(s_swim, "swimming");
+        public static void NoteSwimming() => NoteSpell(s_swim);
 
         /// <summary>Called on every tick of the local player in (or right above) lava.</summary>
-        public static void NoteLava() => NoteSpell(s_lava, "lava");
+        public static void NoteLava() => NoteSpell(s_lava);
 
-        private static void NoteSpell(CauseSpell spell, string name)
+        private static void NoteSpell(CauseSpell spell)
         {
-            if (spell.Tick(Time.time, s_terrain, s_knockback, s_destroyed, out TimedCredit cause) && cause != null)
-                Jotunn.Logger.LogWarning($"[WBTI] Death credit: {name} started, cause {cause.Credit}");
+            spell.Tick(Time.time, s_terrain, s_knockback, s_destroyed, out _);
         }
 
         /// <summary>The most recent of these that isn't older than the window, null for none.</summary>
@@ -581,10 +556,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 LeaderboardHelper.RecordStreamerDeath();
 
             if (!hasCredit)
-            {
-                Jotunn.Logger.LogWarning($"[WBTI] Death credit: nobody credited for this death. {DescribeKillingBlow(player, lastHit)}");
                 return;
-            }
 
             RedeemCredit credit = s_committed.Value;
 
@@ -595,31 +567,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             // The streamer's own redeems are credited like a viewer's. A fake viewer is always credited, so the credit can
             // be tested while logged out.
             if (!isFakeViewer && TwitchAuth.GetLoggedInUser() == null)
-            {
-                Jotunn.Logger.LogWarning($"[WBTI] Death credit: nobody credited for this death, not logged in to Twitch ({credit} via {s_committedSource}).");
                 return;
-            }
 
-            Jotunn.Logger.LogWarning($"[WBTI] Death credit: {credit} via {s_committedSource}.");
             s_killerName = LeaderboardHelper.RecordDeath(credit.Id, credit.Title);
-        }
-
-        /// <summary>Debug detail for an uncredited death: the killing hit and the active status effects.</summary>
-        private static string DescribeKillingBlow(Player player, HitData hit)
-        {
-            List<string> effects = new List<string>();
-
-            foreach (StatusEffect effect in player.GetSEMan().GetStatusEffects())
-                effects.Add(effect.name);
-
-            if (hit == null)
-                return $"No last hit. Status effects: [{string.Join(", ", effects)}]";
-
-            Character attacker = hit.GetAttacker();
-
-            return $"Hit: type {hit.m_hitType}, attacker {(attacker != null ? attacker.name : "none")}, "
-                + $"hit status effect hash {hit.m_statusEffectHash}, committed {ReferenceEquals(hit, s_committedHit)}. "
-                + $"Status effects: [{string.Join(", ", effects)}]";
         }
 
         /// <summary>

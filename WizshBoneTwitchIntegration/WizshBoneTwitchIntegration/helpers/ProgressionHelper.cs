@@ -120,9 +120,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                 {
                     Jotunn.Logger.LogWarning($"[WBTI] Condition '{condition.Label}': no creature sets world key '{condition.Id}', the per-player kill will never count.");
                 }
-
-                if (!s_icons.ContainsKey(condition.Id))
-                    Jotunn.Logger.LogWarning($"[WBTI] Condition '{condition.Label}': no icon found, it is shown without one.");
             }
         }
 

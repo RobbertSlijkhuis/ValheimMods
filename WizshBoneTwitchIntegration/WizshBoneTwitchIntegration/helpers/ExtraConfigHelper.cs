@@ -251,7 +251,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             if (existing == null)
             {
-                Jotunn.Logger.LogWarning($"[WBTI] Required viewer '{RequiredViewerName}' missing from viewers config, re-adding it.");
                 viewers.Add(RequiredViewerDefault);
                 return;
             }

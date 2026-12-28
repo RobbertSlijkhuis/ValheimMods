@@ -73,10 +73,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             int   hash  = source.NameHash();
 
             if (!entry.renew && seman.HaveStatusEffect(hash))
-            {
-                Jotunn.Logger.LogInfo($"StatusEffectHelper: '{entry.name}' already active and renew is off, skipping.");
                 return false;
-            }
 
             seman.AddStatusEffect(source, resetTime: entry.renew);
 
@@ -103,10 +100,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                 else
                     Jotunn.Logger.LogWarning("StatusEffectHelper: StatusEffectManager not found on Game instance.");
             }
-
-            Jotunn.Logger.LogInfo($"StatusEffectHelper: applied '{entry.name}'" +
-                                  $"{(entry.duration > 0f ? $" ({entry.duration}s)" : "")}" +
-                                  $"{(entry.persistsThroughDeath ? " [persists]" : "")}.");
 
             return true;
         }

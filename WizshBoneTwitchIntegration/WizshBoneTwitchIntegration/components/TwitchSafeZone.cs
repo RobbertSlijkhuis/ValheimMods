@@ -313,12 +313,6 @@ namespace WizshBoneTwitchIntegration.Components
         {
             try
             {
-                if (m_kind == ZoneKind.Trader && m_collider is CapsuleCollider capsule)
-                {
-                    Vector3 scale = transform.lossyScale;
-                    Jotunn.Logger.LogWarning($"[WBTI] Trader safezone '{transform.parent?.name}': lossyScale={scale}, capsule radius={capsule.radius} height={capsule.height} (direction {capsule.direction}) -> world radius~{capsule.radius * Mathf.Max(scale.x, scale.z):F1} height~{capsule.height * scale.y:F1}");
-                }
-
                 ColliderBoundsHelper.Register(gameObject, ColliderBoundsHelper.SafeZoneColor, IsEnabledBySettings);
             }
             catch (Exception e)

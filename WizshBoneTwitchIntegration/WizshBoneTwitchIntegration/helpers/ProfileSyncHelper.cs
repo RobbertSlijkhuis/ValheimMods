@@ -356,8 +356,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                 s_rpcDeliver.SendPackage(receiver.Key, deliverPkg);
             }
 
-            Jotunn.Logger.LogWarning($"[WBTI] Profile sync '{profileName}' from {senderName} sent on to {receivers.Count} player(s).");
-
             if (s_leftCheck == null)
                 s_leftCheck = ZNet.instance.StartCoroutine(CheckForLeftPlayers());
         }
@@ -586,8 +584,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 throw;
             }
-
-            Jotunn.Logger.LogWarning($"[WBTI] Accepted profile sync '{name}' from {offer.SenderName}.");
 
             if (name != ProfileManager.ActiveProfile)
                 return;

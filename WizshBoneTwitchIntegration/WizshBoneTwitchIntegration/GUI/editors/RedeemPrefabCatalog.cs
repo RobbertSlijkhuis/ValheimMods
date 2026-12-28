@@ -171,7 +171,6 @@ namespace WizshBoneTwitchIntegration.Gui
             var itemMaxStacks = new Dictionary<string, int>();
             var creatureVisEquipment = new Dictionary<string, VisEquipment>();
             var equippableItemDrops = new Dictionary<string, ItemDrop>();
-            string[] playerBoneNames = GetPlayerBoneNames(); // TEMP: remove after in-game check
 
             foreach (string name in ZNetScene.instance.GetPrefabNames())
             {
@@ -221,9 +220,7 @@ namespace WizshBoneTwitchIntegration.Gui
                     if (tameable != null && tameable.m_commandable)
                         commandableCreatures.Add(name);
 
-                    VisEquipment visEquipment = prefab.GetComponent<VisEquipment>();
-                    creatureVisEquipment[name] = visEquipment;
-                    LogCreatureGear(name, humanoid, visEquipment, playerBoneNames); // TEMP: remove after in-game check
+                    creatureVisEquipment[name] = prefab.GetComponent<VisEquipment>();
 
                     // The "_sleeping" variants (Troll_sleeping, Draugr_sleeping, ...) lie asleep where a location
                     // places them, so they aren't offered. A redeem that already uses one still shows it
@@ -424,84 +421,6 @@ namespace WizshBoneTwitchIntegration.Gui
             }
 
             return options;
-        }
-
-        // TEMP: remove after in-game check. The Player's body bone names, to compare creature skeletons with.
-        private static string[] GetPlayerBoneNames()
-        {
-            GameObject player = PrefabManager.Instance.GetPrefab("Player");
-            VisEquipment vis = player != null ? player.GetComponent<VisEquipment>() : null;
-
-            if (vis == null || vis.m_bodyModel == null)
-                return null;
-
-            return vis.m_bodyModel.bones.Select(b => b != null ? b.name : "").ToArray();
-        }
-
-        // TEMP: remove after in-game check. Logs what decides which gear a creature can show and which
-        // attacks it can lend an equipped weapon (CreatureGearHelper.CanShowItem / AdaptAttackAnimation).
-        private static void LogCreatureGear(string name, Humanoid humanoid, VisEquipment vis, string[] playerBoneNames)
-        {
-            string attacks = string.Join(", ", GetOwnItems(humanoid)
-                .Where(item => item.m_itemData.m_shared.m_attack != null && !string.IsNullOrEmpty(item.m_itemData.m_shared.m_attack.m_attackAnimation))
-                .Select(item => $"{item.name}={item.m_itemData.m_shared.m_attack.m_attackAnimation}:{item.m_itemData.m_shared.m_attack.m_attackType}"));
-
-            if (vis == null)
-            {
-                Jotunn.Logger.LogWarning($"[WBTI] Gear: {name} VisEquipment=no attacks=[{attacks}]");
-                return;
-            }
-
-            string skeleton;
-
-            if (vis.m_bodyModel == null || playerBoneNames == null)
-                skeleton = "n/a";
-            else
-                skeleton = vis.m_bodyModel.bones.Select(b => b != null ? b.name : "").SequenceEqual(playerBoneNames) ? "yes" : "no";
-
-            Jotunn.Logger.LogWarning($"[WBTI] Gear: {name} VisEquipment=yes rightHand={SetOrNull(vis.m_rightHand)} leftHand={SetOrNull(vis.m_leftHand)} helmet={SetOrNull(vis.m_helmet)} bodyModel={SetOrNull(vis.m_bodyModel)} skeletonMatchesPlayer={skeleton} attacks=[{attacks}]");
-        }
-
-        // TEMP: remove after in-game check.
-        private static string SetOrNull(UnityEngine.Object obj) => obj != null ? "set" : "null";
-
-        // TEMP: remove after in-game check. Every item the creature's prefab can give it
-        // (Humanoid.GiveDefaultItems picks from these): m_defaultItems, m_randomWeapon, m_randomSets, m_randomItems.
-        private static IEnumerable<ItemDrop> GetOwnItems(Humanoid humanoid)
-        {
-            var prefabs = new List<GameObject>();
-
-            if (humanoid.m_defaultItems != null)
-                prefabs.AddRange(humanoid.m_defaultItems);
-
-            if (humanoid.m_randomWeapon != null)
-                prefabs.AddRange(humanoid.m_randomWeapon);
-
-            if (humanoid.m_randomSets != null)
-            {
-                foreach (Humanoid.ItemSet set in humanoid.m_randomSets)
-                {
-                    if (set?.m_items != null)
-                        prefabs.AddRange(set.m_items);
-                }
-            }
-
-            if (humanoid.m_randomItems != null)
-            {
-                foreach (Humanoid.RandomItem randomItem in humanoid.m_randomItems)
-                {
-                    if (randomItem != null)
-                        prefabs.Add(randomItem.m_prefab);
-                }
-            }
-
-            foreach (GameObject prefab in prefabs)
-            {
-                ItemDrop itemDrop = prefab != null ? prefab.GetComponent<ItemDrop>() : null;
-
-                if (itemDrop != null && itemDrop.m_itemData?.m_shared != null)
-                    yield return itemDrop;
-            }
         }
 
         /// <summary>

@@ -207,9 +207,6 @@ namespace WizshBoneTwitchIntegration.Helpers
             // It applies the damage when it wakes up; it is added to every prefab ZNetScene knows.
             if (withDamage && created.GetComponent<TwitchBasePersistentData>() == null)
                 Jotunn.Logger.LogWarning($"[WBTI] '{created.name}' has no TwitchBasePersistentData, so it keeps its own damage instead of the redeem's.");
-
-            Jotunn.Logger.LogWarning($"[WBTI] Death credit: '{created.name}' comes from {(source.Credit.HasValue ? source.Credit.Value.ToString() : "nobody")}"
-                + $"{(source.CreditUntilMs != 0L ? " (for a while)" : "")}, redeem damage: {withDamage}.");
         }
 
         // Only what can hurt, or create something that can. Never a creature: TwitchCreatureClaim takes the redeemer as

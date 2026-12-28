@@ -98,48 +98,32 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (sender == ZDOMan.GetSessionID())
                     return;
 
-                // No log here: a dedicated server (and anyone dead or loading) has no local player and
-                // would warn on every broadcast.
+                // A dedicated server (and anyone dead or loading) has no local player.
                 Player local = Player.m_localPlayer;
                 if (local == null)
                     return;
 
-                float distance = Vector3.Distance(local.transform.position, origin);
-                if (distance > NearbyPlayerRadius)
-                {
-                    Jotunn.Logger.LogWarning($"[WBTI] Flashbang RPC received from {sender}, out of range ({distance:F1}m > {NearbyPlayerRadius}m), ignoring.");
+                if (Vector3.Distance(local.transform.position, origin) > NearbyPlayerRadius)
                     return;
-                }
 
                 // This player's own rejection settings apply, same as for a redeem of their own.
                 // (Teleporting is already skipped unconditionally by AttachFlashBang.)
                 ProfileSettingsData settings = ProfileSettingsHelper.Current;
 
                 if (settings.rejectWhenPaused && MenuStateHelper.IsInMenu())
-                {
-                    Jotunn.Logger.LogWarning("[WBTI] Flashbang RPC received but the game is paused or a menu is open, ignoring.");
                     return;
-                }
 
                 if (settings.rejectWhenSleeping && local.IsSleeping())
-                {
-                    Jotunn.Logger.LogWarning("[WBTI] Flashbang RPC received but the player is sleeping, ignoring.");
                     return;
-                }
 
                 // No Flashbang in this player's profile = they opted out, don't flash them.
                 RedeemData redeem = RedeemHelper.redeems.Find(item => item.enabled && item.type == RedeemType.Flashbang && item.flashbangData != null);
                 if (redeem == null)
-                {
-                    Jotunn.Logger.LogWarning("[WBTI] Flashbang RPC received but no enabled Flashbang redeem in the active profile, ignoring.");
                     return;
-                }
 
                 TwitchCustomRewards customRewards = Game.instance?.gameObject.GetComponent<TwitchCustomRewards>();
                 if (customRewards == null)
                     return;
-
-                Jotunn.Logger.LogWarning($"[WBTI] Flashbang RPC received from {sender} at {distance:F1}m, flashing with redeem '{redeem.title}'.");
 
                 Enqueue(customRewards, redeem.flashbangData, null, redeem.ignoreWard, remote: true);
             }
@@ -200,7 +184,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
                 // Only the position goes out; each receiver applies NearbyPlayerRadius itself.
                 ZRoutedRpc.instance?.InvokeRoutedRPC(ZRoutedRpc.Everybody, FlashRpcName, origin);
-                Jotunn.Logger.LogWarning($"[WBTI] Flashbang RPC broadcast from {origin}.");
             }
 
             yield return new WaitForSeconds(GroundExplosionLeadTime);

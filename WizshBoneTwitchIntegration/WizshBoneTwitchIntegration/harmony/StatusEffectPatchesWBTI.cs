@@ -69,13 +69,11 @@ namespace WizshBoneTwitchIntegration.Harmony
                 {
                     // Effect expired naturally — remove from tracking
                     manager.UntrackStatusEffect(__instance.NameHash());
-                    Jotunn.Logger.LogInfo($"StatusEffect '{__instance.name}' expired, removed from tracking.");
                 }
                 else
                 {
                     // Stopped prematurely (player died) — snapshot remaining time for respawn
                     manager.SnapshotForRespawn(__instance.NameHash(), __instance.name, __instance.GetRemaningTime(), DeathCreditHelper.GetEffectCredit(__instance));
-                    Jotunn.Logger.LogInfo($"StatusEffect '{__instance.name}' snapshotted with {__instance.GetRemaningTime():F1}s remaining.");
                 }
             }
             catch (Exception e)
