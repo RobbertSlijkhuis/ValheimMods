@@ -7,7 +7,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 {
     /// <summary>
     /// What a viewer's chat message does before it counts as chat: the bans, the blacklist and the chat commands ("!claim",
-    /// "!unclaim", "!color"). <see cref="TwitchChat"/> calls it for every message of the channel's own chat.
+    /// "!unclaim", "!color", "!fireworks"). <see cref="TwitchChat"/> calls it for every message of the channel's own chat.
     /// </summary>
     internal static class ChatCommandHelper
     {
@@ -65,6 +65,12 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (answer != null)
                     reply(answer);
 
+                return true;
+            }
+
+            if (FireworksChatHelper.IsCommand(text))
+            {
+                FireworksChatHelper.Launch(chatMessage.userId, userName, Time.realtimeSinceStartup);
                 return true;
             }
 

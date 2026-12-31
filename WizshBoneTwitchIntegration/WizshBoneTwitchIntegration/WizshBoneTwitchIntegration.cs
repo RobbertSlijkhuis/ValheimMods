@@ -450,6 +450,8 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new TestProfilesCommand());
             CommandManager.Instance.AddConsoleCommand(new TestRedeemsCommand());
             CommandManager.Instance.AddConsoleCommand(new TestRedeemQueueCommand());
+            CommandManager.Instance.AddConsoleCommand(new FireworksCommand());
+            CommandManager.Instance.AddConsoleCommand(new ToggleFireworksCommand());
             CommandManager.Instance.AddConsoleCommand(new TestSettingsCommand());
             CommandManager.Instance.AddConsoleCommand(new TestHistoryCommand());
             CommandManager.Instance.AddConsoleCommand(new TestClaimsCommand());
