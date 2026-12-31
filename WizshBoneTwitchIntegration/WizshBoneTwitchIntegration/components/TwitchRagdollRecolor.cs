@@ -62,7 +62,7 @@ namespace WizshBoneTwitchIntegration.Components
                 string colorOverride = zdo.GetString(s_colorHash, "");
                 string emissionColorOverride = zdo.GetString(s_emissionHash, "");
                 ViewerColors viewerColors = ViewerColors.Read(zdo, s_viewerColorHash, s_viewerEmissionColorHash)
-                    ?? ViewerColors.Lookup(zdo.GetString(s_redeemerHash, "")); // MIGRATION(1.0.3): 1.0.2 ragdolls.
+                    ?? ViewerColors.Lookup("", zdo.GetString(s_redeemerHash, "")); // MIGRATION(1.0.3): 1.0.2 ragdolls.
 
                 RecolorHelper.RecolorRagdoll(
                     creatureKey,

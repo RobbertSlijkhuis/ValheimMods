@@ -7,7 +7,7 @@ using UnityEngine.UI;
 namespace WizshBoneTwitchIntegration.Gui
 {
     /// <summary>
-    /// A reusable modal panel prompting for a viewer's name + colors - the editable
+    /// A reusable modal panel prompting for a viewer's name, colors and ban - the editable
     /// <c>ViewerEntry</c> fields (<see cref="WizshBoneTwitchIntegration.Models.ViewerEntry"/>;
     /// <c>effects</c> isn't editable here, matching RedesignUI.dc.html's viewer-edit modal). Same
     /// panel lifecycle as <see cref="InputDialog"/> (<see cref="Init"/> once, <see cref="Show"/>,
@@ -26,6 +26,9 @@ namespace WizshBoneTwitchIntegration.Gui
         private Text       m_titleText;
         private Text       m_descriptionText;
         private InputField m_nameInput;
+        private Toggle     m_bannedToggle;
+        private Text       m_noColorButtonText;
+        private string     m_resetColor;
         private GameObject m_colorSwatch;
         private GameObject m_emissionSwatch;
         private Text       m_feedbackText;
@@ -48,7 +51,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private const string NoColorLabelText = "Color (none)";
 
         private const float PanelWidth   = 460f;
-        private const float PanelHeight  = 420f;
+        private const float PanelHeight  = 470f;
         private const float TitleY       = -40f;
         private const float DescriptionY = -80f;
         private const float NameLabelY   = -120f;
@@ -57,9 +60,11 @@ namespace WizshBoneTwitchIntegration.Gui
         private const float ColorSwatchY = -225f;
         private const float NoColorBtnY  = -265f;
         private const float NoColorBtnH  = 30f;
-        private const float FeedbackY    = -305f;
+        private const float BannedY      = -315f;
+        private const float BannedLabelInset = 40f;
+        private const float FeedbackY    = -355f;
         private const float FieldWidth   = 360f;
-        private const float ColorGap     = 10f;
+        private const float ColorGap     = 12f;   // makes ColorWidth even (174), so ColorX and EmissionX are whole pixels
         private const float ColorWidth   = (FieldWidth - ColorGap) / 2f;
         private const float ColorX       = -(ColorWidth + ColorGap) / 2f;
         private const float EmissionX    =  (ColorWidth + ColorGap) / 2f;
@@ -112,6 +117,10 @@ namespace WizshBoneTwitchIntegration.Gui
             );
             noColorBtn.SetActive(true);
             noColorBtn.GetComponent<Button>().onClick.AddListener(OnNoColor);
+            m_noColorButtonText = noColorBtn.GetComponentInChildren<Text>();
+
+            m_bannedToggle = GuiFieldBuilder.CreateBoolField(m_panel, new Vector2(0f, BannedY), FieldWidth, false, null);
+            CreateFieldLabel("Banned", BannedY, BannedLabelInset / 2f, FieldWidth - BannedLabelInset);
 
             m_feedbackText = CreateCenteredLabel(FeedbackY, GuiFieldBuilder.FieldFontSize, GUIManager.Instance.ValheimYellow, 30f);
 
@@ -127,9 +136,11 @@ namespace WizshBoneTwitchIntegration.Gui
         /// <summary>
         /// Displays the dialog prefilled with <paramref name="suggestedName"/>/
         /// <paramref name="suggestedColor"/>/<paramref name="suggestedEmissionColor"/> (empty =
-        /// same as the main color). Cancel always closes the panel. Confirm invokes
-        /// <paramref name="onConfirm"/> with the trimmed name, the color hex and the emission color
-        /// hex ("" when it matches the color): a null return closes the panel, a non-null return is
+        /// same as the main color)/<paramref name="suggestedBanned"/>. The name can't be changed with
+        /// <paramref name="nameLocked"/>. With <paramref name="resetColor"/> the "No color" button is a "Reset" button,
+        /// which puts both colors back to it. Cancel always closes the panel. Confirm invokes
+        /// <paramref name="onConfirm"/> with the trimmed name, the color hex, the emission color
+        /// hex ("" when it matches the color) and whether they are banned: a null return closes the panel, a non-null return is
         /// treated as a validation error and shown inline, leaving the panel open.
         /// </summary>
         public void Show(
@@ -138,9 +149,12 @@ namespace WizshBoneTwitchIntegration.Gui
             string suggestedName,
             string suggestedColor,
             string suggestedEmissionColor,
-            Func<string, string, string, string> onConfirm,
+            bool suggestedBanned,
+            bool nameLocked,
+            Func<string, string, string, bool, string> onConfirm,
             string confirmText = "Confirm",
-            string cancelText  = "Cancel")
+            string cancelText  = "Cancel",
+            string resetColor  = null)
         {
             if (m_panel == null)
             {
@@ -153,6 +167,10 @@ namespace WizshBoneTwitchIntegration.Gui
             m_confirmButtonText.text = confirmText;
             m_cancelButton.GetComponentInChildren<Text>().text = cancelText;
             m_nameInput.text         = suggestedName;
+            m_nameInput.interactable = !nameLocked;
+            m_bannedToggle.isOn      = suggestedBanned;
+            m_resetColor             = resetColor;
+            m_noColorButtonText.text = string.IsNullOrEmpty(resetColor) ? "No color" : "Reset";
             m_feedbackText.text      = "";
 
             SetHasColor(!string.IsNullOrEmpty(suggestedColor));
@@ -174,7 +192,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 // An emission color without a main color recolors nothing (ViewerColors.HasColors), so it isn't saved.
                 string savedColor = m_hasColor ? m_currentColor : "";
                 string emission = !m_hasColor || m_emissionLinked || IsSameColor(m_currentEmissionColor, m_currentColor) ? "" : m_currentEmissionColor;
-                string error = onConfirm?.Invoke(name, savedColor, emission);
+                string error = onConfirm?.Invoke(name, savedColor, emission, m_bannedToggle.isOn);
 
                 if (error != null)
                 {
@@ -246,14 +264,19 @@ namespace WizshBoneTwitchIntegration.Gui
             m_colorLabel.text = hasColor ? ColorLabelText : NoColorLabelText;
         }
 
-        // Removes the viewer's color; the swatches go back to white as the picker's start.
+        // "No color": removes the viewer's color; the swatches go back to white as the picker's start.
+        // "Reset" (a viewer with a default color): back to that color, with the emission color following it.
         private void OnNoColor()
         {
             GuiHelper.CloseOpenColorPicker();
-            SetHasColor(false);
+
+            bool hasDefault = !string.IsNullOrEmpty(m_resetColor);
+            string color = hasDefault ? m_resetColor : "#ffffff";
+
+            SetHasColor(hasDefault);
             m_emissionLinked = true;
-            RebuildColorSwatch("#ffffff");
-            RebuildEmissionSwatch("#ffffff");
+            RebuildColorSwatch(color);
+            RebuildEmissionSwatch(color);
         }
 
         private void OnColorPicked(string hex)

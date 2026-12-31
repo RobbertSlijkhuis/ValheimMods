@@ -6,19 +6,24 @@ using WizshBoneTwitchIntegration.TwitchIntegration;
 namespace WizshBoneTwitchIntegration.Helpers
 {
     /// <summary>
-    /// What a viewer's chat message does before it counts as chat: the blacklist and the chat commands ("!claim",
+    /// What a viewer's chat message does before it counts as chat: the bans, the blacklist and the chat commands ("!claim",
     /// "!unclaim", "!color"). <see cref="TwitchChat"/> calls it for every message of the channel's own chat.
     /// </summary>
     internal static class ChatCommandHelper
     {
         /// <summary>
-        /// True when the message is used up here (its chatter is blacklisted, or it was a command): it then does not go
-        /// into the chat history and is not shown by creatures. <paramref name="reply"/> sends a message to chat.
+        /// True when the message is used up here (its chatter is banned or blacklisted, or it was a command): it then does
+        /// not go into the chat history and is not shown by creatures. <paramref name="reply"/> sends a message to chat.
         /// </summary>
         public static bool Handle(TwitchChatMessage chatMessage, TwitchChatting chatting, Action<string> reply)
         {
             string userName = chatMessage.userName;
             string text = chatMessage.message;
+
+            ViewerStore.See(chatMessage.userId, userName, chatMessage.displayName);
+
+            if (ViewerStore.IsBanned(chatMessage.userId, userName, chatMessage.displayName))
+                return true;
 
             if (chatting.GetUserBlacklist().Contains(userName))
                 return true;
@@ -55,7 +60,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (ViewerColorChatHelper.IsCommand(text))
             {
                 // Null: the viewer is on cooldown, no reply.
-                string answer = ViewerColorChatHelper.Apply(userName, text, Time.realtimeSinceStartup);
+                string answer = ViewerColorChatHelper.Apply(chatMessage.userId, userName, text, Time.realtimeSinceStartup);
 
                 if (answer != null)
                     reply(answer);

@@ -5,7 +5,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 {
     /// <summary>
     /// Resolves the effective root directory for this mod's custom config (profiles,
-    /// banned.txt, viewers.yaml) - normally WizshBoneTwitchIntegration.customConfigPath,
+    /// viewers.yaml) - normally WizshBoneTwitchIntegration.customConfigPath,
     /// resolved against Environment.CurrentDirectory (the Valheim install dir for a Steam
     /// launch).
     ///

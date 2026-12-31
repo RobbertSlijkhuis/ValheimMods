@@ -1,5 +1,6 @@
 viewers:
-  - name: deathwizsh
+  - id: "46594581"
+    name: deathwizsh
     color: "#3489EB"
     effects:
       - lightning

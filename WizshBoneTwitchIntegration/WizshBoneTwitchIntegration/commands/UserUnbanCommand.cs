@@ -1,7 +1,7 @@
 ﻿using Jotunn.Entities;
 using System.Collections.Generic;
+using System.Linq;
 using WizshBoneTwitchIntegration.Helpers;
-using WizshBoneTwitchIntegration.TwitchIntegration;
 
 namespace WizshBoneTwitchIntegration.Commands
 {
@@ -13,8 +13,7 @@ namespace WizshBoneTwitchIntegration.Commands
 
         public override List<string> CommandOptionList()
         {
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-            return customRewards.m_bannedUsers;
+            return ViewerStore.GetCopies().Where(viewer => viewer.banned).Select(viewer => viewer.name).ToList();
         }
 
         public override void Run(string[] args)
@@ -24,7 +23,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 return;
             }
 
-            ExtraConfigHelper.UnbanTwitchUser(args[0]);
+            ViewerHelper.Unban(args[0]);
         }
     }
 }

@@ -16,10 +16,13 @@ namespace WizshBoneTwitchIntegration.Models
 
         public bool HasColors => !string.IsNullOrEmpty(color);
 
-        /// <summary>The viewer's colors in this game's viewers file. Never null; without colors when the viewer isn't in it.</summary>
-        public static ViewerColors Lookup(string name)
+        /// <summary>
+        /// The viewer's colors in this game's viewers file, by their Twitch ID, or by name where there is none. Never null;
+        /// without colors when the viewer isn't in it.
+        /// </summary>
+        public static ViewerColors Lookup(string id, string name)
         {
-            ViewerEntry viewer = string.IsNullOrEmpty(name) ? null : ViewerStore.Find(name);
+            ViewerEntry viewer = ViewerStore.Find(id, name);
 
             if (viewer == null)
                 return new ViewerColors();

@@ -96,7 +96,6 @@ namespace WizshBoneTwitchIntegration.Harmony
                             description: "Pending redeems can no longer be completed or refunded. Log out anyway?",
                             onConfirm:   () =>
                             {
-                                ExtraConfigHelper.WriteBannedUsersToFile(auth.m_customRewards.m_bannedUsers);
                                 auth.LogoutBackToMainMenu();
                             },
                             confirmText: "Log Out",
@@ -106,7 +105,6 @@ namespace WizshBoneTwitchIntegration.Harmony
                         return false;
                     }
 
-                    ExtraConfigHelper.WriteBannedUsersToFile(auth.m_customRewards.m_bannedUsers);
                     auth.LogoutBackToMainMenu();
                     return false;
                 }
@@ -144,7 +142,6 @@ namespace WizshBoneTwitchIntegration.Harmony
                             description: "Pending redeems can no longer be completed or refunded. Quit anyway?",
                             onConfirm:   () =>
                             {
-                                ExtraConfigHelper.WriteBannedUsersToFile(auth.m_customRewards.m_bannedUsers);
                                 auth.LogoutQuitApplication();
                             },
                             confirmText: "Quit",
@@ -154,7 +151,6 @@ namespace WizshBoneTwitchIntegration.Harmony
                         return false;
                     }
 
-                    ExtraConfigHelper.WriteBannedUsersToFile(auth.m_customRewards.m_bannedUsers);
                     auth.LogoutQuitApplication();
                     return false;
                 }

@@ -1,5 +1,6 @@
 ﻿using Jotunn.Entities;
-using WizshBoneTwitchIntegration.TwitchIntegration;
+using WizshBoneTwitchIntegration.Helpers;
+using WizshBoneTwitchIntegration.Models;
 
 namespace WizshBoneTwitchIntegration.Commands
 {
@@ -16,15 +17,12 @@ namespace WizshBoneTwitchIntegration.Commands
                 return;
             }
 
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
+            Jotunn.Logger.LogWarning("[WBTI] Banned Twitch users:");
 
-            Jotunn.Logger.LogWarning("Banned Twitch users:");
-            foreach (string user in customRewards.m_bannedUsers)
+            foreach (ViewerEntry viewer in ViewerStore.GetCopies())
             {
-                if (string.IsNullOrEmpty(user))
-                    continue;
-
-                Jotunn.Logger.LogInfo($"- {user}");
+                if (viewer.banned)
+                    Jotunn.Logger.LogWarning($"[WBTI] - {viewer.name} ({(viewer.id == "" ? "not found yet" : "account found")})");
             }
         }
     }

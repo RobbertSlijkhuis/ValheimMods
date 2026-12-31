@@ -332,7 +332,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             creatureClaim.Init(creatureData, customRewardEvent);
 
             TwitchCreaturePersistentData persistentData = creature.AddComponent<TwitchCreaturePersistentData>();
-            persistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId, spawner: spawner, followPlayerName: followPlayerName);
+            persistentData.SetData(customRewardEvent.RedeemerId, customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId, spawner: spawner, followPlayerName: followPlayerName);
             RedeemerTagHelper.Apply(creature, customRewardEvent);
 
             if (force > 0f)
@@ -471,6 +471,9 @@ namespace WizshBoneTwitchIntegration.Helpers
             redeemId = ownerData.RedeemId;
             ignoreWard = ownerData.m_ignoreWard;
             spawner = ownerData.Spawner;
+
+            // A summoner saved without colors: the ones it shows on this game, saved on the child.
+            spawner.viewerColors ??= ownerData.RedeemerColors;
             return true;
         }
 

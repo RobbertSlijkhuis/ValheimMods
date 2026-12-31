@@ -118,7 +118,7 @@ namespace WizshBoneTwitchIntegration.Components
         /// </summary>
         public void Init(SurpriseChestData chestData, CustomRewardEvent customRewardEvent, bool ignoreWard)
         {
-            WriteData(chestData, customRewardEvent.RedeemerName, customRewardEvent.CustomRewardTitle, ignoreWard);
+            WriteData(chestData, customRewardEvent.RedeemerId, customRewardEvent.RedeemerName, customRewardEvent.CustomRewardTitle, ignoreWard);
 
             // The streamer, who is the local player here: a chest that opens by itself has no opener.
             if (Player.m_localPlayer != null)
@@ -132,7 +132,7 @@ namespace WizshBoneTwitchIntegration.Components
         }
 
         // One-time config, written by the chest's owner: the spawner, or whoever migrates an old chest.
-        private void WriteData(SurpriseChestData chestData, string redeemerName, string redeemTitle, bool ignoreWard)
+        private void WriteData(SurpriseChestData chestData, string redeemerId, string redeemerName, string redeemTitle, bool ignoreWard)
         {
             ZDO zdo = m_netView.GetZDO();
 
@@ -141,7 +141,7 @@ namespace WizshBoneTwitchIntegration.Components
             zdo.Set(s_ignoreWardHash, ignoreWard);
 
             // For the creatures that come out: another player's game can be the one that hands out the loot.
-            SpawnerSettings.Local(redeemerName).Write(zdo);
+            SpawnerSettings.Local(redeemerId, redeemerName).Write(zdo);
 
             zdo.Set(s_dataHash, DataYamlHelper.ToYaml(chestData));
         }
@@ -218,7 +218,7 @@ namespace WizshBoneTwitchIntegration.Components
             // A chest saved before ids were stored gets its id written now.
             baseData?.SetRedeemId(redeem.id);
 
-            WriteData(SurpriseChestHelper.RollLoot(redeem.chestData), redeemerName, redeemTitle, redeem.ignoreWard);
+            WriteData(SurpriseChestHelper.RollLoot(redeem.chestData), TwitchBasePersistentData.ReadRedeemerId(m_netView.GetZDO()), redeemerName, redeemTitle, redeem.ignoreWard);
             TryLoad();
         }
 

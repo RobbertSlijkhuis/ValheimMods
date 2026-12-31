@@ -44,7 +44,8 @@ namespace WizshBoneTwitchIntegration
         // Computed lazily (rather than eagerly like customConfigPath above) so they pick up
         // ConfigPathHelper's VirtualStore fallback, which can only be decided once the game has
         // actually started - see ConfigPathHelper.GetEffectiveRoot().
-        public static string bannedPath => ConfigPathHelper.GetEffectiveRoot() + "/banned.txt";
+        // MIGRATION(1.0.3): banned.txt -> "banned" in viewers.yaml, see ViewerStore.
+        public static string oldBannedPath => ConfigPathHelper.GetEffectiveRoot() + "/banned.txt";
         public static string viewersPath => ConfigPathHelper.GetEffectiveRoot() + "/viewers.yaml";
         public static string newsSeenPath => ConfigPathHelper.GetEffectiveRoot() + "/newsSeen.yaml";
 

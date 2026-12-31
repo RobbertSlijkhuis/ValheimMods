@@ -17,6 +17,9 @@ namespace WizshBoneTwitchIntegration.TwitchApi.Models
 
         public string RedeemerId;
 
+        /// <summary>The viewer's login name. Not set on an event built in the game, like a test redeem.</summary>
+        public string RedeemerLogin;
+
         /// <summary>The viewer's display name. Settable: WBTIFakeRedeemer gives a test redeem another viewer.</summary>
         public string RedeemerName;
 

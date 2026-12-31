@@ -16,7 +16,7 @@ namespace WizshBoneTwitchIntegration.Commands
                 return;
             }
 
-            ExtraConfigHelper.BanTwitchUser(args[0]);
+            ViewerHelper.Ban(args[0]);
         }
     }
 }

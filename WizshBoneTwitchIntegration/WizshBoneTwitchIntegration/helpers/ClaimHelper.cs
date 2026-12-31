@@ -54,7 +54,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// <summary>
         /// Asks the owner to give the creature to the viewer with Twitch ID <paramref name="userId"/>, shown as
         /// <paramref name="userName"/> (their display name). False when it isn't sent (an object from a redeem).
-        /// colorsName: the viewer's login, what the viewers file knows them by. permanent: a "claim:" rename, which never
+        /// colorsName: the viewer's login, what the viewers file knows them by without an ID. permanent: a "claim:" rename, which never
         /// expires and isn't stamped with a streamer; a claim accepted from chat is timed and stamped with this streamer's
         /// channel, so only this streamer's game runs its expiry and numbering. The colors are this game's for that viewer;
         /// the claim carries them to every game.
@@ -74,7 +74,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             TwitchChatting chatting = Game.instance != null ? Game.instance.GetComponent<TwitchChatting>() : null;
             string channel = permanent || chatting == null ? "" : chatting.ClaimChannel;
 
-            ClaimRequestHelper.RequestClaim(zdo, userId, userName, channel, permanent, ViewerColors.Lookup(colorsName));
+            ClaimRequestHelper.RequestClaim(zdo, userId, userName, channel, permanent, ViewerColors.Lookup(userId, colorsName));
             return true;
         }
 
@@ -259,7 +259,7 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// <summary>The colors a claim shows: its saved ones, or for a claim saved without them this game's own.</summary>
         public static ViewerColors ShownColors(ClaimData claim)
         {
-            return claim.colors ?? ViewerColors.Lookup(claim.userName);
+            return claim.colors ?? ViewerColors.Lookup(claim.userId, claim.userName);
         }
 
         // MIGRATION(1.0.3): 1.0.2 claims.
@@ -283,7 +283,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return false;
 
             ClaimData claim = ClaimData.Read(zdo);
-            claim.colors ??= ViewerColors.Lookup(claim.userName);
+            claim.colors ??= ViewerColors.Lookup(claim.userId, claim.userName);
             claim.Write(zdo);
             return true;
         }

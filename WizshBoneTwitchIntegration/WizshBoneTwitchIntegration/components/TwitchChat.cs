@@ -131,8 +131,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         }
 
         /// <summary>
-        /// The viewers who chatted lately, one per Twitch ID: each one's latest message, which carries their ID, login and
-        /// current display name.
+        /// The viewers who chatted lately and aren't banned, one per Twitch ID: each one's latest message, which carries
+        /// their ID, login and current display name.
         /// </summary>
         public List<TwitchChatMessage> GetViewersInChatHistory()
         {
@@ -146,6 +146,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     continue;
 
                 if (message.userId == "" || viewers.Any(viewer => viewer.userId == message.userId))
+                    continue;
+
+                // Banned after they chatted: they can't claim, so they aren't offered a creature either.
+                if (ViewerStore.IsBanned(message.userId, message.userName, message.displayName))
                     continue;
 
                 viewers.Add(message);

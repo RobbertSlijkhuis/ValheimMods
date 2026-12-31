@@ -63,8 +63,8 @@ namespace WizshBoneTwitchIntegration.Models
             return ownScale != 0 ? ownScale : generalScale;
         }
 
-        /// <summary>This client's current settings, and its colors for <paramref name="redeemerName"/>.</summary>
-        public static SpawnerSettings Local(string redeemerName)
+        /// <summary>This client's current settings, and its colors for the redeemer (their Twitch ID, "" when unknown, and name).</summary>
+        public static SpawnerSettings Local(string redeemerId, string redeemerName)
         {
             ProfileSettingsData settings = ProfileSettingsHelper.Current;
 
@@ -74,7 +74,7 @@ namespace WizshBoneTwitchIntegration.Models
                 scaling = settings.creaturesScaling,
                 damageScale = settings.creaturesDamageScale,
                 healthScale = settings.creaturesHealthScale,
-                viewerColors = ViewerColors.Lookup(redeemerName),
+                viewerColors = ViewerColors.Lookup(redeemerId, redeemerName),
                 tier = ProgressionHelper.GetPlayerTier(),
                 metConditions = ProgressionHelper.GetMetConditions(),
             };

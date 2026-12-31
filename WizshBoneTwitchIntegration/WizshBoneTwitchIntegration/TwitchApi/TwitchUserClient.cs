@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Text.RegularExpressions;
@@ -67,6 +68,63 @@ namespace WizshBoneTwitchIntegration.TwitchApi
             return new UserLookup { Answered = read, User = user };
         }
 
+        // Twitch's limit for one Get Users request.
+        private const int MaxUsersPerRequest = 100;
+
+        /// <summary>
+        /// The Twitch users with these logins, the ones that exist. A login that isn't in the answer doesn't exist, can't be
+        /// a login, or could not be asked (logged). Needs a login, no scope.
+        /// </summary>
+        public static async Task<List<TwitchUserInfo>> GetUsersByLoginAsync(IEnumerable<string> logins)
+        {
+            List<TwitchUserInfo> users = new List<TwitchUserInfo>();
+            List<string> valid = logins
+                .Select(login => (login ?? "").Trim().ToLowerInvariant())
+                .Where(login => s_loginPattern.IsMatch(login))
+                .Distinct()
+                .ToList();
+
+            for (int i = 0; i < valid.Count; i += MaxUsersPerRequest)
+            {
+                List<string> batch = valid.GetRange(i, Math.Min(MaxUsersPerRequest, valid.Count - i));
+                string query = string.Join("&", batch.Select(login => "login=" + Uri.EscapeDataString(login)));
+                TwitchHelixClient.Response response = await TwitchHelixClient.SendAsync(HttpMethod.Get, "users", query);
+
+                // Twitch refuses the whole request when it calls one of the logins malformed: asks this batch one by one.
+                if (response.Status == 400 && batch.Count > 1)
+                {
+                    foreach (string login in batch)
+                    {
+                        UserLookup lookup = await GetUserByLoginAsync(login);
+
+                        if (lookup.User != null)
+                            users.Add(lookup.User);
+                    }
+
+                    continue;
+                }
+
+                if (!response.IsSuccess)
+                {
+                    Jotunn.Logger.LogWarning($"[WBTI] Could not look up {batch.Count} Twitch user(s): {response}");
+                    return users;
+                }
+
+                try
+                {
+                    if (JObject.Parse(response.Body)["data"] is JArray data)
+                        users.AddRange(data.Select(ReadUser).Where(user => user != null));
+                }
+                catch (Exception e)
+                {
+                    Jotunn.Logger.LogWarning($"[WBTI] Could not read the Twitch users: {e.Message}");
+                    return users;
+                }
+            }
+
+            return users;
+        }
+
         // The first user in a Get Users answer. False (logged) when the answer can't be read; true with a null user for
         // an empty list (no such user).
         private static bool TryReadFirstUser(string body, string what, out TwitchUserInfo user)
@@ -78,17 +136,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 // An empty list (no such user) must give null instead of throwing.
                 JToken data = (JObject.Parse(body)["data"] as JArray)?.FirstOrDefault();
 
-                if (data == null || string.IsNullOrEmpty((string)data["id"]))
-                    return true;
-
-                user = new TwitchUserInfo
-                {
-                    channelId = (string)data["id"],
-                    loginName = (string)data["login"] ?? "",
-                    displayName = (string)data["display_name"] ?? (string)data["login"] ?? "",
-                    broadcasterType = (string)data["broadcaster_type"] ?? ""
-                };
-
+                user = ReadUser(data);
                 return true;
             }
             catch (Exception e)
@@ -96,6 +144,21 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 Jotunn.Logger.LogWarning($"[WBTI] Could not read {what}: {e.Message}");
                 return false;
             }
+        }
+
+        // Null for no user, or one without an id.
+        private static TwitchUserInfo ReadUser(JToken data)
+        {
+            if (data == null || string.IsNullOrEmpty((string)data["id"]))
+                return null;
+
+            return new TwitchUserInfo
+            {
+                channelId = (string)data["id"],
+                loginName = (string)data["login"] ?? "",
+                displayName = (string)data["display_name"] ?? (string)data["login"] ?? "",
+                broadcasterType = (string)data["broadcaster_type"] ?? ""
+            };
         }
     }
 }

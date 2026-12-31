@@ -82,11 +82,14 @@ namespace WizshBoneTwitchIntegration.Components
                 ClaimData claim = ReadManualClaim();
 
                 if (claim != null)
-                    return claim.colors ?? ViewerColors.Lookup(claim.userName);
+                    return ClaimHelper.ShownColors(claim);
 
-                return m_viewerColors ?? ViewerColors.Lookup(m_redeemerName);
+                return m_viewerColors ?? ViewerColors.Lookup(RedeemerId, m_redeemerName);
             }
         }
+
+        // Of the redeem that spawned it, "" when it has none saved. Not set yet during SetData.
+        private string RedeemerId => TwitchBasePersistentData.ReadRedeemerId(m_netView != null ? m_netView.GetZDO() : null);
 
         // The claim in the ZDO when this is a creature claimed by hand, null for a creature from a redeem (the same check
         // ClaimHelper uses, so an unmigrated 1.0.2 creature stays its redeemer's).
@@ -114,7 +117,7 @@ namespace WizshBoneTwitchIntegration.Components
         private string m_followPlayerName;
 
         // The general settings this creature spawned with. One that has none saved uses this client's own.
-        public SpawnerSettings Spawner => SpawnerSettings.Read(m_netView != null ? m_netView.GetZDO() : null) ?? SpawnerSettings.Local(RedeemerName);
+        public SpawnerSettings Spawner => SpawnerSettings.Read(m_netView != null ? m_netView.GetZDO() : null) ?? SpawnerSettings.Local(RedeemerId, RedeemerName);
 
         // Fixed at spawn, like the max health. Only calculated here for a creature that has none saved.
         public float DamageMultiplier
@@ -399,7 +402,7 @@ namespace WizshBoneTwitchIntegration.Components
                 CancelInvoke(nameof(MigrateOldCreature));
 
                 // The general settings and colors it spawned with were never saved, so it gets those of whoever migrates it.
-                SpawnerSettings spawner = SpawnerSettings.Local(m_redeemerName);
+                SpawnerSettings spawner = SpawnerSettings.Local(RedeemerId, m_redeemerName);
                 m_viewerColors = spawner.viewerColors;
                 WriteCreatureData(spawner);
                 ApplySpawnStats();
@@ -435,8 +438,8 @@ namespace WizshBoneTwitchIntegration.Components
             m_ignoreWard   = ignoreWard;
             m_sameFaction  = spawner.sameFaction;
 
-            // A summoner saved without colors: this game's, looked up now and saved on the child. Same for the tier.
-            spawner.viewerColors ??= ViewerColors.Lookup(redeemerName);
+            // The spawner's colors are always set (CreatureHelper.TryResolveParentCreatureData). A summoner saved without a
+            // tier: this game's, looked up now and saved on the child.
             spawner.tier ??= ProgressionHelper.GetPlayerTier();
             m_viewerColors = spawner.viewerColors;
 
@@ -566,12 +569,13 @@ namespace WizshBoneTwitchIntegration.Components
 
         // A creature from a redeem. Without spawner, the creature gets this client's general settings. followPlayerName: the
         // player a commandable or "always follow owner" creature starts out following, null for the local player.
-        public void SetData(string name, CreatureData creatureData, string redeemTitle = "", bool ignoreWard = false, string redeemId = "", SpawnerSettings spawner = null, string followPlayerName = null)
+        // redeemerId: their Twitch ID, passed in because the object is only tagged with it after this (RedeemerTagHelper.Apply).
+        public void SetData(string redeemerId, string name, CreatureData creatureData, string redeemTitle = "", bool ignoreWard = false, string redeemId = "", SpawnerSettings spawner = null, string followPlayerName = null)
         {
-            spawner ??= SpawnerSettings.Local(name);
+            spawner ??= SpawnerSettings.Local(redeemerId, name);
 
             // A chest saved without colors: this game's, looked up now and saved on the creature. Same for the tier.
-            spawner.viewerColors ??= ViewerColors.Lookup(name);
+            spawner.viewerColors ??= ViewerColors.Lookup(redeemerId, name);
             spawner.tier ??= ProgressionHelper.GetPlayerTier();
 
             m_creatureData     = creatureData.DeepClone<CreatureData>();

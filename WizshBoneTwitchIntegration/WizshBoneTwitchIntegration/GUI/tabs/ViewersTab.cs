@@ -10,16 +10,17 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 {
     /// <summary>
     /// Viewers tab content - list/search/sort/create/edit/delete, built directly against
-    /// RedesignUI.dc.html's structure (search+New toolbar, sortable Name/Color/Effects columns,
+    /// RedesignUI.dc.html's structure (search+New toolbar, sortable Name/Color/Emission/Status columns,
     /// hover-revealed Edit + always-visible Delete) the same way <see cref="ProfilesTab"/> was.
     /// Row shell/hover/action-button plumbing is shared via <see cref="ListRow"/> rather than
     /// duplicated, since it's identical to what ProfilesTab already needed.
     ///
-    /// No cached "working list" field - every mutation reads the current viewers fresh via
-    /// <see cref="LoadViewers"/>, edits, and writes straight back through <see cref="Save"/>,
+    /// No cached "working list" field - every mutation runs on the current viewers through
+    /// <see cref="ViewerStore.Change"/>,
     /// matching how <see cref="ProfilesTab"/> has no cached list either and just re-reads
     /// <c>ProfileManager.GetProfiles()</c> each time.
-    /// Viewer identity is the (unique, case-insensitive) name.
+    /// Viewer identity is the Twitch ID, or the (case-insensitive) name while it isn't found yet. The ID itself is never
+    /// shown (privacy). A ban is a setting of the viewer.
     /// </summary>
     internal class ViewersTab : IShellTabView
     {
@@ -32,11 +33,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         private readonly ColumnSortState m_sortState = new ColumnSortState("name");
         private readonly List<(string Text, string SortKey, Text Label)> m_sortableHeaders = new List<(string, string, Text)>();
-
-        // Required entry that can't be deleted from the UI - EnsureRequiredViewers would just
-        // re-add it on the next read/save anyway, so the Delete button is hidden for it rather
-        // than let a delete silently no-op.
-        private const string RequiredViewerName = "deathwizsh";
 
         // ── layout constants (same derived-from-shell-size pattern as ProfilesTab.cs) ──────────
         private const float ContentWidth = WizshBoneShellGUI.PanelWidth - ShellSidebar.Width;   // 980
@@ -58,17 +54,17 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private const float ColNameW     = 280f;
         private const float ColColorW    = 160f;
         private const float ColEmissionW = ColColorW;
-        private const float ColEffectsW  = 150f;
+        private const float ColStatusW   = 150f;
         private const float ColActionsW  = 150f;
 
         // Name is the only column flush with the list's true left edge - inset just its text,
-        // not the column boundary itself, so ColColorX/ColEmissionX/ColEffectsX/ColActionsX (all
+        // not the column boundary itself, so ColColorX/ColEmissionX/ColStatusX/ColActionsX (all
         // derived from ColNameW) don't shift.
         private const float ColNameTextW = ColNameW - ListRow.LeftPadding;
         private const float ColNameX     = LeftEdgeX + ListRow.LeftPadding + ColNameTextW / 2f;
         private const float ColColorX    = LeftEdgeX + ColNameW + ColColorW / 2f;
         private const float ColEmissionX = LeftEdgeX + ColNameW + ColColorW + ColEmissionW / 2f;
-        private const float ColEffectsX  = LeftEdgeX + ColNameW + ColColorW + ColEmissionW + ColEffectsW / 2f;
+        private const float ColStatusX   = LeftEdgeX + ColNameW + ColColorW + ColEmissionW + ColStatusW / 2f;
         private const float ColActionsX  = RightEdgeX - ColActionsW / 2f;
 
         // Color cell = a small swatch square + the hex value, left-aligned within its column
@@ -102,7 +98,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
             GuiHelper.CreateTitle("Viewers", m_root, new Vector2(LeftEdgeX + TitleWidth / 2f, TitleY), width: TitleWidth);
             GuiHelper.CreateTabDescription(
-                "Register Viewers here to give them cosmetics, like a creature color. This will be expanded on in future updates!",
+                "Register viewers here to give them cosmetics, like a creature color, or to ban them from using the mod.",
                 m_root, new Vector2(0f, DescriptionY), width: ContentWidth - 2f * ContentMargin);
 
             BuildToolbar();
@@ -141,7 +137,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             ViewerStore.Changed -= OnViewersChanged;
         }
 
-        // The viewers were saved or reloaded (this tab, a "!color" chat command, WBTIReloadViewers): shows it live while
+        // The viewers changed (this tab, "!color", a ban, a Twitch account that was found, WBTIReloadViewers): shows it live while
         // the tab is showing. A hidden tab re-reads them when it's shown again (Refresh).
         private void OnViewersChanged()
         {
@@ -176,7 +172,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             CreateSortableHeader("Name", ColNameX, ColNameTextW, TextAnchor.MiddleLeft, "name");
             CreateSortableHeader("Color", ColColorHeaderX, ColColorHeaderW, TextAnchor.MiddleLeft, "color");
             CreateSortableHeader("Emission", ColEmissionHeaderX, ColColorHeaderW, TextAnchor.MiddleLeft, "emissionColor");
-            CreateSortableHeader("Effects", ColEffectsX, ColEffectsW, TextAnchor.MiddleLeft, "effects");
+            CreateSortableHeader("Status", ColStatusX, ColStatusW, TextAnchor.MiddleLeft, "status");
             CreateSortableHeader("Actions", ColActionsX, ColActionsW, TextAnchor.MiddleRight, null);
         }
 
@@ -232,8 +228,6 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
 
         // ── row list ─────────────────────────────────────────────────────────
 
-        private static List<ViewerEntry> LoadViewers() => ViewerStore.GetCopies();
-
         private void SortViewers(List<ViewerEntry> viewers)
         {
             Comparison<ViewerEntry> comparison;
@@ -245,8 +239,10 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 case "emissionColor":
                     comparison = (a, b) => CompareByHue(EffectiveEmissionColor(a), EffectiveEmissionColor(b));
                     break;
-                case "effects":
-                    comparison = (a, b) => (a.effects?.Count ?? 0).CompareTo(b.effects?.Count ?? 0);
+                case "status":
+                    comparison = (a, b) => StatusOrder(a) != StatusOrder(b)
+                        ? StatusOrder(a).CompareTo(StatusOrder(b))
+                        : string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
                     break;
                 default:
                     comparison = (a, b) => string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
@@ -256,6 +252,23 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             viewers.Sort(comparison);
             if (!m_sortState.Ascending)
                 viewers.Reverse();
+        }
+
+        // Bans first, then the viewers without a Twitch ID yet.
+        private static int StatusOrder(ViewerEntry viewer)
+        {
+            return viewer.banned ? 0 : viewer.id == "" ? 1 : 2;
+        }
+
+        private static string StatusLabel(ViewerEntry viewer)
+        {
+            string label = viewer.banned ? "Banned" : "";
+
+            // Its tooltip says what it means (BuildRow).
+            if (viewer.id == "")
+                label = (label + " " + Emphasis.Of("(!)")).TrimStart();
+
+            return label;
         }
 
         /// <summary>
@@ -298,7 +311,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             GuiHelper.ClearContainer(m_viewerListContainer);
             RefreshHeaderIndicators();
 
-            List<ViewerEntry> viewers = LoadViewers();
+            List<ViewerEntry> viewers = ViewerStore.GetCopies();
             SortViewers(viewers);
 
             float yOffset = -(ListRow.ListTopPadding + ListRow.ItemHeight / 2f);
@@ -322,7 +335,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         private void BuildRow(ViewerEntry viewer, float yOffset, int rowIndex)
         {
             ViewerEntry captured = viewer;
-            bool isRequired = string.Equals(viewer.name, RequiredViewerName, StringComparison.OrdinalIgnoreCase);
+            bool isRequired = IsRequired(viewer);
 
             var (row, rowBackground) = ListRow.Create(m_viewerListContainer, "ViewerRow", yOffset);
             var revealOnHover = new List<GameObject>();
@@ -351,26 +364,34 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
             BuildColorCell(row, ColEmissionX, hasColor ? EffectiveEmissionColor(viewer) : "",
                 labelOverride: hasColor && string.IsNullOrEmpty(viewer.emissionColor) ? SameAsColorLabel : null);
 
-            string effectsLabel = viewer.effects != null && viewer.effects.Count > 0
-                ? string.Join(", ", viewer.effects)
-                : "-";
-
-            Text effectsText = GUIManager.Instance.CreateText(
-                text: effectsLabel,
+            Text statusText = GUIManager.Instance.CreateText(
+                text: StatusLabel(viewer),
                 parent: row.transform,
                 anchorMin: new Vector2(0.5f, 0.5f),
                 anchorMax: new Vector2(0.5f, 0.5f),
-                position: new Vector2(ColEffectsX, 0f),
+                position: new Vector2(ColStatusX, 0f),
                 font: GUIManager.Instance.AveriaSerifBold,
                 fontSize: GuiFieldBuilder.FieldFontSize,
                 color: GUIManager.Instance.ValheimBeige,
                 outline: true,
                 outlineColor: Color.black,
-                width: ColEffectsW,
+                width: ColStatusW,
                 height: ListRow.ItemHeight,
                 addContentSizeFitter: false
             ).GetComponent<Text>();
-            effectsText.alignment = TextAnchor.MiddleLeft;
+            statusText.alignment = TextAnchor.MiddleLeft;
+
+            if (viewer.id == "")
+            {
+                // Only as wide as the text, so the tooltip doesn't show over the empty part of the column. From its left
+                // edge, so it stays on whole pixels with any width.
+                RectTransform statusRt = statusText.rectTransform;
+                statusRt.pivot = new Vector2(0f, 0.5f);
+                statusRt.anchoredPosition = new Vector2(ColStatusX - ColStatusW / 2f, 0f);
+                statusRt.sizeDelta = new Vector2(Mathf.Min(ColStatusW, Mathf.Ceil(statusText.preferredWidth) + 2f), ListRow.ItemHeight);
+
+                statusText.gameObject.AddComponent<TooltipTrigger>().Init("The Twitch ID has not been recorded yet.");
+            }
 
             // Edit is hover-only (matches the mockup's pencil icon appearing only on row hover);
             // Delete stays permanently visible except for the required entry.
@@ -472,99 +493,168 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
         {
             m_viewerEditDialog.Show(
                 title: "New Viewer",
-                description: "Enter a name and colors for the new viewer.",
+                description: "Enter a Twitch name and colors for the new viewer.",
                 suggestedName: "",
                 suggestedColor: "",
                 suggestedEmissionColor: "",
+                suggestedBanned: false,
+                nameLocked: false,
                 onConfirm: HandleCreateConfirm,
                 confirmText: "+ Add");
         }
 
-        private string HandleCreateConfirm(string name, string color, string emissionColor)
+        private string HandleCreateConfirm(string name, string color, string emissionColor, bool banned)
         {
             if (string.IsNullOrEmpty(name))
                 return "Name is required.";
 
-            name = name.ToLowerInvariant();
+            name = ViewerStore.Normalize(name);
 
-            List<ViewerEntry> viewers = LoadViewers();
-            if (viewers.Exists(v => string.Equals(v.name, name, StringComparison.OrdinalIgnoreCase)))
-                return $"A viewer named '{name}' already exists.";
+            if (banned && ViewerHelper.RefuseSelfBan("", name))
+                return ViewerHelper.SelfBanMessage;
 
-            viewers.Add(new ViewerEntry { name = name, color = color, emissionColor = emissionColor });
-            Save(viewers, $"'{name}' added.");
+            string error = null;
+
+            ViewerStore.ChangeResult result = ViewerStore.Change(viewers =>
+            {
+                if (viewers.Exists(v => ViewerStore.SameName(v.name, name)))
+                {
+                    error = $"A viewer named '{name}' already exists.";
+                    return false;
+                }
+
+                viewers.Add(new ViewerEntry { name = name, color = color, emissionColor = emissionColor, banned = banned });
+                return true;
+            });
+
+            if (error != null)
+                return error;
+
+            if (result == ViewerStore.ChangeResult.Failed)
+                return SaveFailedMessage;
+
+            ViewerHelper.FinishByName(name, banned ? $"'{name}' is banned." : $"'{name}' added.");
             return null;
         }
 
         private void ShowEditDialog(ViewerEntry viewer)
         {
-            string originalName = viewer.name;
+            bool nameLocked = viewer.id != "";
 
             m_viewerEditDialog.Show(
                 title: "Edit Viewer",
-                description: "Update this viewer's name and colors.",
+                description: nameLocked
+                    ? "The name follows this viewer's Twitch account, so it can't be changed here."
+                    : "Update this viewer's name and colors.",
                 suggestedName: viewer.name,
                 suggestedColor: viewer.color,
                 suggestedEmissionColor: viewer.emissionColor,
-                onConfirm: (name, color, emissionColor) => HandleEditConfirm(originalName, name, color, emissionColor),
-                confirmText: "Save");
+                suggestedBanned: viewer.banned,
+                nameLocked: nameLocked,
+                onConfirm: (name, color, emissionColor, banned) => HandleEditConfirm(viewer, name, color, emissionColor, banned),
+                confirmText: "Save",
+                resetColor: IsRequired(viewer) ? ExtraConfigHelper.RequiredViewerDefault.color : null);
         }
 
-        private string HandleEditConfirm(string originalName, string newName, string color, string emissionColor)
+        // Required entry that can't be deleted from the UI - EnsureRequiredViewers would just
+        // re-add it on the next read/save anyway, so the Delete button is hidden for it rather
+        // than let a delete silently no-op.
+        private static bool IsRequired(ViewerEntry viewer)
+        {
+            return viewer.id == ExtraConfigHelper.RequiredViewerId;
+        }
+
+        private string HandleEditConfirm(ViewerEntry shown, string newName, string color, string emissionColor, bool banned)
         {
             if (string.IsNullOrEmpty(newName))
                 return "Name is required.";
 
-            newName = newName.ToLowerInvariant();
+            newName = ViewerStore.Normalize(newName);
 
-            List<ViewerEntry> viewers = LoadViewers();
-            ViewerEntry entry = viewers.Find(v => string.Equals(v.name, originalName, StringComparison.OrdinalIgnoreCase));
-            if (entry == null)
-                return "Viewer no longer exists.";
+            if (banned && ViewerHelper.RefuseSelfBan(shown.id, newName))
+                return ViewerHelper.SelfBanMessage;
 
-            bool nameTaken = !string.Equals(originalName, newName, StringComparison.OrdinalIgnoreCase)
-                && viewers.Exists(v => string.Equals(v.name, newName, StringComparison.OrdinalIgnoreCase));
-            if (nameTaken)
-                return $"A viewer named '{newName}' already exists.";
+            bool renamed = !ViewerStore.SameName(shown.name, newName);
+            string error = null;
 
-            entry.name = newName;
-            entry.color = color;
-            entry.emissionColor = emissionColor;
-            Save(viewers, $"'{newName}' updated.");
+            ViewerStore.ChangeResult result = ViewerStore.Change(viewers =>
+            {
+                ViewerEntry entry = FindShown(viewers, shown);
+
+                if (entry == null)
+                    error = "Viewer no longer exists.";
+                else if (renamed && entry.id != "")
+                    error = "Their Twitch account was just found, so the name can't be changed.";
+                else if (renamed && viewers.Exists(v => v != entry && ViewerStore.SameName(v.name, newName)))
+                    error = $"A viewer named '{newName}' already exists.";
+
+                if (error != null)
+                    return false;
+
+                if (renamed)
+                    entry.name = newName;
+
+                entry.color = color;
+                entry.emissionColor = emissionColor;
+
+                // Only when changed here: a ban made while the window was open stays.
+                if (banned != shown.banned)
+                    entry.banned = banned;
+
+                newName = entry.name;
+                return true;
+            });
+
+            if (error != null)
+                return error;
+
+            if (result == ViewerStore.ChangeResult.Failed)
+                return SaveFailedMessage;
+
+            string done = banned == shown.banned ? $"'{newName}' updated."
+                : banned ? $"'{newName}' is banned."
+                : $"'{newName}' is no longer banned.";
+
+            // A new name is looked up at Twitch; its result shows with the message.
+            if (renamed)
+                ViewerHelper.FinishByName(newName, done);
+            else
+                ToastNotifications.Show(done, ToastType.Success);
+
             return null;
         }
 
         private void OnDeleteViewer(ViewerEntry viewer)
         {
             string name = viewer.name;
+            string unban = viewer.banned ? "\nThis also removes their ban." : "";
 
             m_confirmDialog.Show(
                 title:       "Delete Viewer",
-                description: $"Are you sure you want to delete '{name}'?\nThis cannot be undone.",
+                description: $"Are you sure you want to delete '{name}'?{unban}\nThis cannot be undone.",
                 onConfirm:   () =>
                 {
-                    List<ViewerEntry> viewers = LoadViewers();
-                    viewers.RemoveAll(v => string.Equals(v.name, name, StringComparison.OrdinalIgnoreCase));
-                    Save(viewers, $"'{name}' removed.");
+                    ViewerStore.ChangeResult result = ViewerStore.Change(viewers => viewers.Remove(FindShown(viewers, viewer)));
+
+                    if (result == ViewerStore.ChangeResult.Failed)
+                        ToastNotifications.Show(SaveFailedMessage, ToastType.Error);
+                    else if (result == ViewerStore.ChangeResult.Nothing)
+                        ToastNotifications.Show("Viewer no longer exists.", ToastType.Warning);
+                    else
+                        ToastNotifications.Show($"'{name}' removed.", ToastType.Success);
                 },
                 confirmText: "Delete");
         }
 
-        /// <summary>
-        /// Saves <paramref name="viewers"/> through <see cref="ViewerStore.Save"/> (a failed save leaves the file as it
-        /// was), then shows the result. The list refreshes through <see cref="OnViewersChanged"/> after a save; a failed save
-        /// changed nothing, so the list is still right.
-        /// </summary>
-        private void Save(List<ViewerEntry> viewers, string successMessage)
-        {
-            bool saved = ViewerStore.Save(viewers);
+        private const string SaveFailedMessage = "Save failed! The viewers file was not changed.";
 
-            // After the save: a toast problem must never be mistaken for a failed save (which
-            // would roll back a file that was written fine).
-            if (saved)
-                ToastNotifications.Show(successMessage, ToastType.Success);
-            else
-                ToastNotifications.Show("Save failed! The viewers file was not changed.", ToastType.Error);
+        // The current entry of a viewer the list or dialog showed: by ID, or by name when it was shown without one (it can
+        // have got its ID since). Null when it is gone.
+        private static ViewerEntry FindShown(List<ViewerEntry> viewers, ViewerEntry shown)
+        {
+            return shown.id != ""
+                ? viewers.Find(v => v.id == shown.id)
+                : viewers.Find(v => v.id == "" && ViewerStore.SameName(v.name, shown.name)) ?? viewers.Find(v => ViewerStore.SameName(v.name, shown.name));
         }
     }
 }

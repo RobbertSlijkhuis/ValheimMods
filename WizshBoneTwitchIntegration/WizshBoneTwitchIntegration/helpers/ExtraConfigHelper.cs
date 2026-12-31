@@ -4,7 +4,6 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using WizshBoneTwitchIntegration.Models;
-using WizshBoneTwitchIntegration.TwitchIntegration;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -23,8 +22,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 Jotunn.Logger.LogWarning($"[WBTI] Failed to initialize the default profile: {e}");
             }
 
-            EnsureFileExists(WizshBoneTwitchIntegration.bannedPath, "WizshBoneTwitchIntegration.resources.banned.txt", "banned users");
-            EnsureFileExists(WizshBoneTwitchIntegration.viewersPath, "WizshBoneTwitchIntegration.resources.viewers.yaml", "viewers");
+            ViewerStore.Sync();
         }
 
         /// <summary>
@@ -207,9 +205,15 @@ namespace WizshBoneTwitchIntegration.Helpers
             WriteSettingsConfig(path, new ProfileSettingsData());
         }
 
-        public static List<ViewerEntry> ReadViewersConfig()
+        /// <summary>Creates viewers.yaml from the stock template when there is none. Only ViewerStore calls this.</summary>
+        public static void EnsureViewersFileExists()
         {
             EnsureFileExists(WizshBoneTwitchIntegration.viewersPath, "WizshBoneTwitchIntegration.resources.viewers.yaml", "viewers");
+        }
+
+        /// <summary>The viewers in viewers.yaml. Throws when it can't be read. Only ViewerStore calls this.</summary>
+        public static List<ViewerEntry> ReadViewersConfig()
+        {
             ViewerData data = DeserializeYaml<ViewerData>(WizshBoneTwitchIntegration.viewersPath);
             List<ViewerEntry> viewers = data?.viewers ?? new List<ViewerEntry>();
 
@@ -222,14 +226,17 @@ namespace WizshBoneTwitchIntegration.Helpers
             return viewers;
         }
 
+        // deathwizsh's Twitch ID, what the entry is known by; the name is only for an entry without an ID yet.
+        public const string RequiredViewerId = "46594581";
         private const string RequiredViewerName = "deathwizsh";
 
         // Single source of truth for deathwizsh's required defaults. Both the "entry missing
         // entirely" and "entry exists but a field is blank" paths in EnsureRequiredViewers pull
         // from this, so a new ViewerEntry field only needs to be added here, plus one backfill
         // line below.
-        private static ViewerEntry RequiredViewerDefault => new ViewerEntry
+        public static ViewerEntry RequiredViewerDefault => new ViewerEntry
         {
+            id = RequiredViewerId,
             name = RequiredViewerName,
             color = "#3489EB",
             effects = new List<string> { "lightning" }
@@ -239,15 +246,16 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// Guarantees the "deathwizsh" entry is present in the given viewers list and that every
         /// field on it is at least at its default value, healing whatever was lost - whether the
         /// whole entry was deleted (hand-edited yaml, older save) or it merely predates a newer
-        /// ViewerEntry field. Case-insensitive on name. Never overwrites a field the user has
+        /// ViewerEntry field. Found by Twitch ID, or by name (case-insensitive) without one. Never overwrites a field the user has
         /// already set to something other than that field's default - only blank/default fields
         /// are backfilled. Shared by ReadViewersConfig (every read) and WriteViewersConfig (every
         /// write) so there is one source of truth for this guarantee.
         /// </summary>
         public static void EnsureRequiredViewers(List<ViewerEntry> viewers)
         {
-            ViewerEntry existing = viewers.Find(v =>
-                string.Equals(v.name, RequiredViewerName, System.StringComparison.OrdinalIgnoreCase));
+            ViewerEntry existing = viewers.Find(v => v.id == RequiredViewerId)
+                ?? viewers.Find(v => string.IsNullOrEmpty(v.id)
+                    && string.Equals(v.name, RequiredViewerName, System.StringComparison.OrdinalIgnoreCase));
 
             if (existing == null)
             {
@@ -256,6 +264,8 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
 
             ViewerEntry defaults = RequiredViewerDefault;
+
+            existing.id = defaults.id;
 
             if (string.IsNullOrEmpty(existing.color))
                 existing.color = defaults.color;
@@ -269,7 +279,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         /// <summary>
         /// Serializes viewers to <paramref name="path"/>. Only ViewerStore calls this, through
-        /// FileReplaceHelper.WriteThenSwap: its Save, and writing the file back from the loaded viewers when it went missing.
+        /// FileReplaceHelper.WriteThenSwap: its Change, the bans migration, and writing the file back from the loaded viewers when it went missing.
         /// </summary>
         public static void WriteViewersConfig(List<ViewerEntry> viewers, string path)
         {
@@ -285,43 +295,6 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, serializer.Serialize(output));
-        }
-
-        public static List<string> ReadBannedUsersFromFile()
-        {
-            EnsureFileExists(WizshBoneTwitchIntegration.bannedPath, "WizshBoneTwitchIntegration.resources.banned.txt", "banned users");
-            return File.ReadAllLines(WizshBoneTwitchIntegration.bannedPath).ToList();
-        }
-
-        public static void WriteBannedUsersToFile(List<string> bannedUsers)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(WizshBoneTwitchIntegration.bannedPath));
-            File.WriteAllLines(WizshBoneTwitchIntegration.bannedPath, bannedUsers);
-        }
-
-        public static void BanTwitchUser(string user)
-        {
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-            string userToLower = user.ToLower();
-
-            if (customRewards == null || customRewards.m_bannedUsers.Contains(userToLower))
-                return;
-
-            customRewards.m_bannedUsers.Add(userToLower);
-
-            // Saved at once: a lost game connection skips the logout paths that save the list too.
-            WriteBannedUsersToFile(customRewards.m_bannedUsers);
-        }
-
-        public static void UnbanTwitchUser(string user)
-        {
-            TwitchCustomRewards customRewards = Game.instance.gameObject.GetComponent<TwitchCustomRewards>();
-
-            if (customRewards == null)
-                return;
-
-            if (customRewards.m_bannedUsers.RemoveAll(banned => string.Equals(banned, user, System.StringComparison.OrdinalIgnoreCase)) > 0)
-                WriteBannedUsersToFile(customRewards.m_bannedUsers);
         }
 
         public static void WriteDefaultRedeemsTo(string path)

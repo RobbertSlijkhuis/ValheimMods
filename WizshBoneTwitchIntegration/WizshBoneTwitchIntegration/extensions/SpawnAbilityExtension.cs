@@ -97,7 +97,7 @@ namespace WizshBoneTwitchIntegration.Extensions
                     creatureClaim.ReInit(customRewardEvent.RedeemerId, customRewardEvent.RedeemerName, creatureData);
 
                     TwitchCreaturePersistentData creaturePersistentData = gameObject.GetComponent<TwitchCreaturePersistentData>() ?? gameObject.AddComponent<TwitchCreaturePersistentData>();
-                    creaturePersistentData.SetData(customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId);
+                    creaturePersistentData.SetData(customRewardEvent.RedeemerId, customRewardEvent.RedeemerName, creatureData, customRewardEvent.CustomRewardTitle, ignoreWard, redeemId: customRewardEvent.RedeemId);
                 }
 
                 if (monsterAI == null && impactEffect != null)

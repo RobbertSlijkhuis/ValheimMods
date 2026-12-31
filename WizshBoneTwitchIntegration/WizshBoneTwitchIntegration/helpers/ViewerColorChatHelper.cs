@@ -32,34 +32,30 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Applies the command for <paramref name="userName"/> and returns the reply for chat. Null while the viewer is
+        /// Applies the command for the viewer (their Twitch ID and login) and returns the reply for chat. Null while the viewer is
         /// on cooldown: the command is ignored without a reply. <paramref name="now"/> is Time.realtimeSinceStartup.
         /// </summary>
-        public static string Apply(string userName, string chatMessage, float now)
+        public static string Apply(string userId, string userName, string chatMessage, float now)
         {
-            if (!Cooldown.TryUse(userName, now))
+            // By ID: a new name doesn't get around it.
+            if (!Cooldown.TryUse(string.IsNullOrEmpty(userId) ? userName : userId, now))
                 return null;
 
             if (!TryParse(chatMessage, out string color, out string emissionColor, out bool badHex))
                 return badHex ? $"@{userName} that is not a hex color, {Usage}" : $"@{userName} {Usage}";
 
-            ViewerEntry entry;
+            ViewerEntry entry = null;
 
-            try
+            ViewerStore.ChangeResult result = ViewerStore.Change(viewers =>
             {
-                List<ViewerEntry> viewers = ViewerStore.GetCopies();
-                entry = FindOrAdd(viewers, userName);
+                entry = ViewerStore.FindOrAdd(viewers, userId, userName);
                 SetColors(entry, color, emissionColor);
+                return true;
+            });
 
-                if (!ViewerStore.Save(viewers))
-                    return $"@{userName} your color could not be saved.";
-            }
-            catch (Exception e)
-            {
-                // E.g. a viewers file that can't be read (broken by a hand edit).
-                Jotunn.Logger.LogWarning($"[WBTI] \"!color\" from {userName} failed: {e}");
+            // E.g. a viewers file that can't be read (broken by a hand edit).
+            if (result != ViewerStore.ChangeResult.Saved)
                 return $"@{userName} your color could not be saved.";
-            }
 
             return string.IsNullOrEmpty(entry.emissionColor)
                 ? $"@{userName} your color is now {entry.color}."
@@ -93,24 +89,6 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// The viewer's entry, added (lowercase name, like the Viewers tab saves it) when they aren't in the list.
-        /// Pure, for TestViewerColorsCommand.
-        /// </summary>
-        public static ViewerEntry FindOrAdd(List<ViewerEntry> viewers, string userName)
-        {
-            string name = userName.ToLowerInvariant();
-            ViewerEntry entry = viewers.Find(v => string.Equals(v.name, name, StringComparison.OrdinalIgnoreCase));
-
-            if (entry == null)
-            {
-                entry = new ViewerEntry { name = name };
-                viewers.Add(entry);
-            }
-
-            return entry;
-        }
-
-        /// <summary>
         /// Sets the colors. With an emission color: an emission the same as the color is saved empty, so it follows the
         /// color as normal. Without one (null): an emission that followed the color (empty, or the same as the old color)
         /// keeps following it; an emission of its own is kept. Pure, for TestViewerColorsCommand.
@@ -135,7 +113,7 @@ namespace WizshBoneTwitchIntegration.Helpers
     }
 
     /// <summary>
-    /// How often each chatter may use a chat command: once per <c>seconds</c>, by name (case ignored). Times are
+    /// How often each chatter may use a chat command: once per <c>seconds</c>, by Twitch ID (or name, case ignored). Times are
     /// Time.realtimeSinceStartup, passed in so TestViewerColorsCommand can test it on its own instance.
     /// </summary>
     internal class ChatCooldown

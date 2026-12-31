@@ -62,7 +62,12 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "give them cosmetics, like a creature color. More perks and effects are planned for a later update." +
                 "\n\nRight now you can add viewers manually by name and give them a color. Creatures they claim or spawn will " +
                 "then get that color!\n\nFor now this is the only way. In a future update, viewers will be " +
-                "able to do most of this themselves, and your only job will be to approve them.",
+                "able to do most of this themselves, and your only job will be to approve them." +
+                "\n\nCheck \"Banned\" when you add or edit a viewer to ban them. Their redeems are refunded, and the mod ignores " +
+                "their chat and chat commands. Uncheck it to unban them; they keep their colors." +
+                "\n\nA viewer is linked to their Twitch account, so a name change doesn't cost them their colors or get them " +
+                "past a ban. (!) means their Twitch ID has not been recorded yet: the viewer then counts by name. It is recorded when " +
+                "they chat or redeem, or at your next Twitch login. If the (!) stays, check the spelling.",
             ["Settings"] =
                 "Settings control this profile's overall behavior. They are grouped into:" +
                 "\n- Redeems: enable redeems on login, auto-resolve redeems and the redeem title prefix" +

@@ -7,7 +7,14 @@ namespace WizshBoneTwitchIntegration.Models
 {
     internal class ViewerEntry : CloneableData
     {
+        // The Twitch ID, what the viewer is known by. Empty (and not saved) until it is found: the name counts until then.
+        public string id = "";
+
+        // The login, lowercase; as typed until the ID is known.
         public string name;
+
+        // Their redeems, chat and chat commands do nothing (ViewerStore.IsBanned). Not saved while false.
+        public bool banned;
 
         // Empty: no color chosen, so no recolor (ViewerColors.HasColors). Not saved while empty.
         public string color = "";

@@ -40,6 +40,7 @@ namespace WizshBoneTwitchIntegration.TwitchApi
                 BroadcasterId = (string)(redemption["broadcaster_user_id"] ?? redemption["broadcaster_id"]) ?? "",
                 BroadcasterName = (string)(redemption["broadcaster_user_name"] ?? redemption["broadcaster_name"]) ?? "",
                 RedeemerId = (string)redemption["user_id"] ?? "",
+                RedeemerLogin = (string)redemption["user_login"] ?? "",
                 RedeemerName = (string)redemption["user_name"] ?? "",
                 UserInput = (string)redemption["user_input"] ?? "",
                 Status = ParseStatus((string)redemption["status"]),

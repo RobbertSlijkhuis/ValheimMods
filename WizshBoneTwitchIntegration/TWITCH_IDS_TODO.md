@@ -5,7 +5,9 @@ Noted 2026-12-02. The proposal is not approved in detail.
 **Done (2026-12-04, plan part 4):** the streamer is saved by Twitch ID (`TwitchUserInfo.channelId`) in `WBTI_Claim_ChannelId`.
 
 **Done (2026-12-16):** claims and redeem creatures match viewers by Twitch ID, see "Claims and redeem creatures by
-Twitch ID" below. Still open: the viewers file and the chat blacklist, both still by name.
+Twitch ID" below. Still open: the chat blacklist, still by name.
+
+**Done (2026-12-31):** the viewers file and bans, in one file, by Twitch ID, see "Viewers and bans by Twitch ID" below.
 
 ## Wanted
 
@@ -18,21 +20,15 @@ creatures and viewers file entry. The name is only kept for showing.
 - **Viewer changes name:** fixed (2026-12-16) for claims and redeem creatures, see below.
 - **Streamer changes name:** fixed (2026-12-04). A claim is stamped with the streamer's channel ID (`TwitchChatting.ClaimChannel`, `WBTI_Claim_ChannelId`), so it keeps expiring and getting its number after a name change.
 - **Redeem creatures:** fixed (2026-12-16). They matched chat with `CustomRewardEvent.RedeemerName` (the display name) against the login; now by the redeemer's ID.
-- **Viewers file:** entries are found by name (`ViewerStore.Find`). A viewer who changes their name loses their
-  entry: new creatures and claims get no colors. Colors already on a creature stay, they are saved on it since
-  2026-12-09 (`VIEWER_COLOR_TODO.md`).
+- **Viewers file:** fixed (2026-12-31). Entries were found by name, so a viewer who changed their name lost their entry:
+  new creatures and claims got no colors.
 
 ## Proposal
 
 - **Streamer:** save the channel ID (`TwitchUserInfo.channelId`, known after login) instead of the channel name. Done (2026-12-04).
 - **Viewer, matching, name on the creature, redeem creatures:** done 2026-12-16, see below (the key design differs
   from what this proposal said: `WBTI_Claim_UserName` was kept as the shown name).
-- **Viewers file:** each entry is found by the viewer's ID; the name is only shown in the editor. Entries only have
-  typed names today. Helix "Get Users" by login exists since 2026-12-16 (`TwitchUserClient.GetUserByLoginAsync`). An entry can get
-  its ID from Twitch when it is saved (Helix "Get Users" by login name), or the first time that viewer chats (a chat
-  message carries `TwitchChatMessage.userId`) or redeems something (a redemption carries `user_id`).
-  The `!color` chat command (added 2026-12-16) adds or finds a viewer's entry by login name
-  (`ViewerColorChatHelper.FindOrAdd`); the chat message's ID could be saved on that entry too.
+- **Viewers file:** done 2026-12-31, see below.
 
 ## Getting the viewer ID from chat (done 2026-12-16: EventSub to read, Helix to send, no IRC)
 
@@ -117,6 +113,45 @@ What was built:
   like the streamer's own redeems; logged out they come from "WizshBone" without an ID, as before.
 - **`WBTISetAlias` removed:** only used for testing, and it would have renamed the streamer on the leaderboard.
 
+## Viewers and bans by Twitch ID (done 2026-12-31)
+
+What was built: `ViewerStore` owns `viewers.yaml` (ID, name, colors and `banned` per viewer) and is the only place that finds a
+viewer or checks a ban. `ViewerHelper` bans, unbans and looks up missing IDs. A ban blocks redeems and everything the mod does
+with chat (`ChatCommandHelper.Handle`, `TwitchChat.GetViewersInChatHistory`). Not tested in-game yet.
+
+- **One file for viewers and bans.** Alternative: `banned.yaml` next to `viewers.yaml` (built first, never released). Then a typo in
+  one file doesn't touch the other, but the same viewer is in two lists that each have to learn the ID and follow renames.
+  Cost of one file: a typo made before the game starts also turns off the bans until it is fixed; a toast at login says so.
+- **`banned.txt` is converted** (`MIGRATION(1.0.3)`): its names get `banned: true`.
+- **Missing ID:** filled in when the viewer chats or redeems (`ViewerStore.See`), or by a lookup at the next login, whichever comes
+  first. Until then the name counts. Alternative: only the lookup at login. Less code, but a viewer who renames before that
+  login isn't recognized. Limit (accepted): a rename before any of the three still isn't.
+- **One lookup request for up to 100 names** (`GetUsersByLoginAsync`). Alternative: one request per name, less code, but dozens of
+  requests at the first login. Twitch refuses a whole request over one malformed name, so then that batch is asked one by one.
+- **The name can't be edited once the ID is known.** Alternative: a new name clears the ID and looks up the new one. Not chosen: on
+  a banned viewer that would silently unban them and ban someone else. Cost: a typo that is another real account has to be
+  deleted and added again.
+- **The same account twice** (old and new name) is merged: a ban on either counts, the entry that had the ID keeps its colors.
+  Alternative: remove the entry without the ID, which would lose its ban or colors.
+- **An unban keeps the viewer.** Alternative: remove viewers who were only in the file for the ban. Not chosen: in one list a row
+  should only disappear when it is deleted.
+- **IDs are never shown** in the window or by `WBTIBanList` (privacy), only that there is none yet: a (!)
+  with a tooltip in the Status column, "not found yet" in `WBTIBanList`.
+- **Claims at a ban: left alone.** Alternative: release them. It would only reach creatures loaded at that moment. Cost of
+  leaving them: a permanent claim stays until `WBTIUnclaim`, because the banned viewer can't use `!unclaim`.
+- **A file that can't be read** (a typo in a hand edit) is never written over: the viewers in memory stay active and changes are
+  refused until it is fixed. Alternative: start with an empty list, which the next change would save over everything.
+- **Yourself:** refused with a toast, never a chat message. A ban made while logged out is removed at the next login, and the
+  ban check skips the logged-in streamer in any case.
+- **Known limit:** when a viewer with an ID renames and someone else takes the old name, the list shows the old name until the first
+  one chats or redeems. Until then `WBTIBanUser` with that name bans the first one. Alternative: look up every ID at each
+  login. Not chosen: a check that always runs, also when nothing is missing.
+- **Left out:** the chat blacklist by ID (see below; it is mostly for bots, which rarely rename. Cost: a blacklisted viewer
+  who renames gets through) and a ban button in the redeem history (cost: the name has to be typed).
+- **`deathwizsh`** (the entry that is always there) is found by its Twitch ID, which is in the code
+  (`ExtraConfigHelper.RequiredViewerId`) and in `resources/viewers.yaml`; by name only for an entry without an ID. Alternative: by
+  name only. Not chosen: a rename would add a second entry.
+
 ## Chat blacklist (idea for later, noted 2026-12-17)
 
 Today: one comma-separated text field ("Chatting black list", `ProfileSettingsData.chattingBlackList`, default
@@ -134,5 +169,4 @@ matches (only the login is compared).
 
 ## Keep in mind
 
-- The viewers file (`ViewerColors.Lookup`) and the chat blacklist are still by name: a claim looks up colors by the
-  viewer's login (`ClaimHelper.RequestClaim`'s `colorsName`).
+- The chat blacklist is still by name.

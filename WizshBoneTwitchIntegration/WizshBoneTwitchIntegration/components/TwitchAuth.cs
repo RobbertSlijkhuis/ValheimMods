@@ -360,6 +360,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
             try
             {
+                // Before chat and redemptions come in.
+                ViewerHelper.OnLoginStarted();
+
                 string channelId = m_userInfo?.channelId;
 
                 if (string.IsNullOrEmpty(channelId))

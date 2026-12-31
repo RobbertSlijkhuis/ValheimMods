@@ -23,7 +23,6 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
         private TwitchChat m_chat;
         // TwitchAuth's EventSub connection, set in Start (TwitchAuth is added after this component).
         private TwitchEventSubClient m_eventSub;
-        public List<string> m_bannedUsers = new List<string>();
         public bool m_enabled = false;
 
         // Twitch's queue for our rewards, plus what was completed or refunded this login. Cleared when the login ends.
@@ -110,7 +109,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             try
             {
                 m_chat = gameObject.GetComponent<TwitchChat>();
-                m_bannedUsers = ExtraConfigHelper.ReadBannedUsersFromFile();
+                ViewerStore.Sync();
                 RedeemHelper.ReadRedeems();
                 ProgressionHelper.Changed += OnProgressionChanged;
             }
@@ -451,7 +450,12 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 customRewardEvent.RedeemId = redeem.id;
                 PerformanceRecorder.OnRedeemReceived(redeem.title);
 
-                if (m_bannedUsers.Contains(customRewardEvent.RedeemerName.ToLower()))
+                // Also before the spawn, which looks up the redeemer's colors. Not for a test redeem: WBTIFakeRedeemer makes up
+                // an ID.
+                if (!customRewardEvent.IsTest)
+                    ViewerStore.See(customRewardEvent.RedeemerId, customRewardEvent.RedeemerLogin, customRewardEvent.RedeemerName);
+
+                if (ViewerStore.IsBanned(customRewardEvent.RedeemerId, customRewardEvent.RedeemerLogin, customRewardEvent.RedeemerName))
                     throw new RedeemException($"{customRewardEvent.RedeemerName} is banned", ExceptionType.Warning);
 
                 // Every check and helper below dereferences Player.m_localPlayer, which is null

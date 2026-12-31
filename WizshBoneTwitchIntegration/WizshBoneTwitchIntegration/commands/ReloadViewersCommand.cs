@@ -16,7 +16,8 @@ namespace WizshBoneTwitchIntegration.Commands
                 return;
             }
 
-            ViewerStore.Reload();
+            if (!ViewerStore.Reload())
+                ViewerHelper.TellFailed();
         }
     }
 }
