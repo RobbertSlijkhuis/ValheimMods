@@ -5,6 +5,7 @@ using WizshBoneTwitchIntegration.TwitchApi.Models;
 using UnityEngine;
 using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Models;
+using WizshBoneTwitchIntegration.TwitchIntegration;
 using WizshBoneTwitchIntegration.Types;
 
 namespace WizshBoneTwitchIntegration.Helpers
@@ -14,53 +15,13 @@ namespace WizshBoneTwitchIntegration.Helpers
         private const float DelayBetweenDetonations = 0.05f;
         private const int MaxTargets = 100;
 
-        private struct QueuedDetonation
+        public static void Enqueue(TwitchCustomRewards customRewards, RedeemData redeem, CustomRewardEvent customRewardEvent)
         {
-            public DetonateData data;
-            public CustomRewardEvent customRewardEvent;
-            public bool ignoreWard;
-        }
+            DetonateData data = redeem.detonateData;
+            bool ignoreWard = redeem.ignoreWard;
 
-        private static readonly Queue<QueuedDetonation> s_queue = new Queue<QueuedDetonation>();
-        private static bool s_isRunning;
-
-        // Called from GameAwake_Postfix so a fresh world load/relog doesn't inherit a queue stuck
-        // forever by an abandoned coroutine: ProcessQueue/Detonate run on the TwitchCustomRewards
-        // host attached to Game.instance.gameObject, and if that GameObject is destroyed mid-effect
-        // (logout, world change), Unity silently kills the coroutine without ever reaching its
-        // finally block - leaving s_isRunning stuck true and every future Enqueue() call
-        // permanently skipping StartCoroutine. See FlashBangHelper.ResetQueue for the same pattern.
-        public static void ResetQueue()
-        {
-            s_queue.Clear();
-            s_isRunning = false;
-        }
-
-        /// <param name="ignoreWard">The redeem ignores safe zones: it also detonates targets in or near one.</param>
-        public static void Enqueue(MonoBehaviour host, DetonateData detonateData, CustomRewardEvent customRewardEvent, bool ignoreWard)
-        {
-            s_queue.Enqueue(new QueuedDetonation { data = detonateData, customRewardEvent = customRewardEvent, ignoreWard = ignoreWard });
-
-            if (!s_isRunning)
-                host.StartCoroutine(ProcessQueue(host));
-        }
-
-        private static IEnumerator ProcessQueue(MonoBehaviour host)
-        {
-            s_isRunning = true;
-            try
-            {
-                while (s_queue.Count > 0)
-                {
-                    QueuedDetonation next = s_queue.Dequeue();
-                    yield return host.StartCoroutine(Detonate(next.data, next.customRewardEvent, next.ignoreWard));
-                }
-            }
-            finally
-            {
-                s_queue.Clear();
-                s_isRunning = false;
-            }
+            customRewards.GetQueue(RedeemType.Detonate).Enqueue(
+                run => Detonate(run, data, customRewardEvent, ignoreWard), customRewardEvent, redeem);
         }
 
         // How far an explosion reaches from its center, read from the prefab itself: the areas it hits, and with
@@ -89,13 +50,17 @@ namespace WizshBoneTwitchIntegration.Helpers
             return reach;
         }
 
-        private static IEnumerator Detonate(DetonateData detonateData, CustomRewardEvent customRewardEvent, bool ignoreWard)
+        // Runs in the Detonate queue (RedeemQueue), which refunds the redeem when this throws before run.Started().
+        // ignoreWard: the redeem ignores safe zones, it also detonates targets in or near one.
+        private static IEnumerator Detonate(RedeemRun run, DetonateData detonateData, CustomRewardEvent customRewardEvent, bool ignoreWard)
         {
             if (detonateData.values.Count == 0)
-            {
-                Jotunn.Logger.LogWarning($"[WBTI] DetonateHelper: '{customRewardEvent.CustomRewardTitle}' has no values configured, skipping detonation.");
-                yield break;
-            }
+                throw run.Reject("this redeem has nothing set to detonate!", "Detonate has no values configured");
+
+            // Null from the moment the game removes the dead player (10 seconds after the death) until the respawn.
+            // Only used up to run.Started(): the explosions themselves don't need the player.
+            if (Player.m_localPlayer == null)
+                throw run.Reject("the streamer is not alive at the moment!", "Player is not alive");
 
             int layerMask = 0;
 
@@ -165,6 +130,9 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             if (detonateData.announceMessage != null)
                 Player.m_localPlayer.Message(MessageHud.MessageType.Center, MessageHelper.ParseVariables("{{user}}", customRewardEvent.RedeemerName, detonateData.announceMessage), 3000);
+
+            // Also without any targets: the redeem did what it does, there was just nothing around.
+            run.Started();
 
             foreach (GameObject prefab in prefabList)
             {

@@ -37,27 +37,28 @@ namespace WizshBoneTwitchIntegration.Helpers
         private const float NearbyPlayerRadius = 20f;
         private const string FlashRpcName = "WBTI_Flashbang";
 
-        private struct QueuedFlashbang
+        // Every overlay until it is destroyed, for ClearUI. Can be more than one: an overlay still fades out for a few
+        // seconds after its effect is done, and the next flashbang in the queue can start in that time.
+        private static readonly List<GameObject> s_flashes = new List<GameObject>();
+
+        /// <summary>Queues a Flashbang redeem of this player.</summary>
+        public static void Enqueue(TwitchCustomRewards customRewards, RedeemData redeem, CustomRewardEvent customRewardEvent)
         {
-            public FlashBangData data;
-            public CustomRewardEvent customRewardEvent;
-            // The redeem ignores safe zones (for another player's flashbang: this player's own Flashbang redeem).
-            public bool ignoreWard;
-            // Triggered by another player's flashbang: the delay already elapsed on their side and
-            // the ground explosions already replicate to us, so both are skipped.
-            public bool remote;
+            FlashBangData data = redeem.flashbangData;
+            bool ignoreWard = redeem.ignoreWard;
+
+            customRewards.GetQueue(RedeemType.Flashbang).Enqueue(
+                run => AttachFlashBang(customRewards, run, data, ignoreWard, remote: false), customRewardEvent, redeem);
         }
 
-        private static readonly Queue<QueuedFlashbang> s_queue = new Queue<QueuedFlashbang>();
-        private static bool s_isRunning;
-        private static GameObject s_activeFlash;
-
-        public static void Enqueue(MonoBehaviour host, FlashBangData flashbangData, CustomRewardEvent customRewardEvent, bool ignoreWard, bool remote = false)
+        // Triggered by another player's flashbang, with this player's own Flashbang redeem. Nothing to complete or refund.
+        private static void EnqueueRemote(TwitchCustomRewards customRewards, RedeemData redeem)
         {
-            s_queue.Enqueue(new QueuedFlashbang { data = flashbangData, customRewardEvent = customRewardEvent, ignoreWard = ignoreWard, remote = remote });
+            FlashBangData data = redeem.flashbangData;
+            bool ignoreWard = redeem.ignoreWard;
 
-            if (!s_isRunning)
-                host.StartCoroutine(ProcessQueue(host));
+            customRewards.GetQueue(RedeemType.Flashbang).Enqueue(
+                run => AttachFlashBang(customRewards, run, data, ignoreWard, remote: true));
         }
 
         // Called from GameStart_Postfix (not Awake: ZRoutedRpc is created in ZNet.Awake, so it may not
@@ -125,7 +126,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (customRewards == null)
                     return;
 
-                Enqueue(customRewards, redeem.flashbangData, null, redeem.ignoreWard, remote: true);
+                EnqueueRemote(customRewards, redeem);
             }
             catch (System.Exception e)
             {
@@ -133,49 +134,29 @@ namespace WizshBoneTwitchIntegration.Helpers
             }
         }
 
-        private static IEnumerator ProcessQueue(MonoBehaviour host)
-        {
-            s_isRunning = true;
-            try
-            {
-                while (s_queue.Count > 0)
-                {
-                    QueuedFlashbang next = s_queue.Dequeue();
-                    yield return host.StartCoroutine(AttachFlashBang(next.data, next.customRewardEvent, next.ignoreWard, next.remote));
-                }
-            }
-            finally
-            {
-                s_queue.Clear();
-                s_isRunning = false;
-            }
-        }
-
-        public static IEnumerator AttachFlashBang(FlashBangData flashbangData, CustomRewardEvent customRewardEvent, bool ignoreWard, bool remote = false)
+        // Runs in the Flashbang queue (RedeemQueue), which refunds the redeem when this throws before run.Started().
+        // The fades run on the host, not on the player: the game removes the player 10 seconds after a death.
+        // ignoreWard: the redeem ignores safe zones (for another player's flashbang: this player's own Flashbang redeem).
+        // remote: triggered by another player's flashbang. The delay already elapsed on their side and the ground
+        // explosions already replicate to us, so both are skipped.
+        private static IEnumerator AttachFlashBang(MonoBehaviour host, RedeemRun run, FlashBangData flashbangData, bool ignoreWard, bool remote)
         {
             if (!remote)
                 yield return new WaitForSeconds(flashbangData.delay);
 
-            if (Game.instance == null)
-            {
-                Jotunn.Logger.LogWarning("FlashBangHelper: Game.instance is null, aborting.");
-                yield break;
-            }
-
+            // Null from the moment the game removes the dead player (10 seconds after the death) until the respawn.
+            // Before that the flash still comes.
             if (Player.m_localPlayer == null)
-            {
-                Jotunn.Logger.LogWarning("FlashBangHelper: Local player is null, aborting.");
-                yield break;
-            }
+                throw run.Reject("the streamer is not alive at the moment!", "Player is not alive");
 
-            if (Player.m_localPlayer.IsTeleporting() || (!ignoreWard && TwitchSafeZone.IsLocalPlayerInSafeZone()))
-                yield break;
+            if (Player.m_localPlayer.IsTeleporting())
+                throw run.Reject("the streamer is currently teleporting and can't react!", "Player is teleporting");
+
+            if (!ignoreWard && TwitchSafeZone.IsLocalPlayerInSafeZone())
+                throw run.Reject("the streamer is inside a Twitch safe zone!", "Player is in safe zone");
 
             if (GameCamera.instance == null)
-            {
-                Jotunn.Logger.LogWarning("FlashBangHelper: GameCamera.instance is null, aborting.");
-                yield break;
-            }
+                throw run.Reject("something went wrong!", "Flashbang: GameCamera.instance is null", ExceptionType.Error);
 
             if (!remote)
             {
@@ -192,92 +173,79 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             GameObject camera = GameCamera.instance.gameObject;
             GameObject flash = GameObject.Instantiate(WizshBoneTwitchIntegration.Instance.prefabs.Flashbang, camera.transform);
-            s_activeFlash = flash;
-            Game.instance.StartCoroutine(SafetyTimeoutWatchdog(flash));
+            s_flashes.RemoveAll(item => item == null);
+            s_flashes.Add(flash);
 
-            Transform canvasAfterImageTransform = flash.transform.Find("Canvas_AfterImage");
-            Transform canvasFlashTransform = flash.transform.Find("Canvas_Flash");
-
-            if (canvasAfterImageTransform == null || canvasFlashTransform == null)
-            {
-                Jotunn.Logger.LogWarning("FlashBangHelper: Could not find canvas transforms on Flashbang prefab, aborting.");
-                ZNetViewHelper.Destroy(flash);
-                s_activeFlash = null;
-                yield break;
-            }
-
-            Transform afterImageTransform = canvasAfterImageTransform.Find("AfterImage");
-            Transform flashTransform = canvasFlashTransform.Find("Flash");
-            Transform soundTransform = flash.transform.Find("SFX");
-
-            if (afterImageTransform == null || flashTransform == null || soundTransform == null)
-            {
-                Jotunn.Logger.LogWarning("FlashBangHelper: Could not find child transforms on Flashbang prefab, aborting.");
-                ZNetViewHelper.Destroy(flash);
-                s_activeFlash = null;
-                yield break;
-            }
-
-            CanvasGroup canvasAfterImageGroup = canvasAfterImageTransform.gameObject.GetComponent<CanvasGroup>();
-            CanvasGroup canvasFlashGroup = canvasFlashTransform.gameObject.GetComponent<CanvasGroup>();
-
-            if (canvasAfterImageGroup == null || canvasFlashGroup == null)
-            {
-                Jotunn.Logger.LogWarning("FlashBangHelper: Could not find CanvasGroups on Flashbang prefab, aborting.");
-                ZNetViewHelper.Destroy(flash);
-                s_activeFlash = null;
-                yield break;
-            }
-
-            ZSFX zsfx = soundTransform.gameObject.GetComponent<ZSFX>();
-            if (zsfx != null)
-            {
-                zsfx.m_maxVol = flashbangData.soundVolume;
-                zsfx.m_minVol = flashbangData.soundVolume;
-            }
-
-            Texture2D tex = new Texture2D(width, height, TextureFormat.RGB24, false);
-            tex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-            tex.Apply();
-
-            Sprite img = Sprite.Create(tex, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), 100);
-
-            Image afterImage = afterImageTransform.gameObject.GetComponent<Image>();
-            Image flashImage = flashTransform.gameObject.GetComponent<Image>();
-
-            if (afterImage != null)
-                afterImage.sprite = img;
-
-            if (flashImage != null)
-            {
-                Color color;
-                ColorUtility.TryParseHtmlString(flashbangData.flashColor, out color);
-                flashImage.color = color;
-            }
-
-            // From here on, Hud is hidden and/or the overlay is visible - a C# try/finally (yield
-            // return is not allowed inside a try with a catch clause) guarantees that whatever
-            // interrupts this coroutine (an exception, the host being torn down mid-yield, etc.)
-            // still restores the Hud and clears the overlay instead of leaving the screen stuck.
+            // The overlay exists from here on, and further down the Hud is hidden - a C# try/finally (yield
+            // return is not allowed inside a try with a catch clause) guarantees that an exception
+            // anywhere in the effect still restores the Hud and clears the overlay instead of leaving
+            // the screen stuck.
             bool finishedNormally = false;
             try
             {
+                host.StartCoroutine(SafetyTimeoutWatchdog(flash));
+
+                Transform canvasAfterImageTransform = flash.transform.Find("Canvas_AfterImage");
+                Transform canvasFlashTransform = flash.transform.Find("Canvas_Flash");
+
+                if (canvasAfterImageTransform == null || canvasFlashTransform == null)
+                    throw run.Reject("something went wrong!", "Could not find canvas transforms on Flashbang prefab", ExceptionType.Error);
+
+                Transform afterImageTransform = canvasAfterImageTransform.Find("AfterImage");
+                Transform flashTransform = canvasFlashTransform.Find("Flash");
+                Transform soundTransform = flash.transform.Find("SFX");
+
+                if (afterImageTransform == null || flashTransform == null || soundTransform == null)
+                    throw run.Reject("something went wrong!", "Could not find child transforms on Flashbang prefab", ExceptionType.Error);
+
+                CanvasGroup canvasAfterImageGroup = canvasAfterImageTransform.gameObject.GetComponent<CanvasGroup>();
+                CanvasGroup canvasFlashGroup = canvasFlashTransform.gameObject.GetComponent<CanvasGroup>();
+
+                if (canvasAfterImageGroup == null || canvasFlashGroup == null)
+                    throw run.Reject("something went wrong!", "Could not find CanvasGroups on Flashbang prefab", ExceptionType.Error);
+
+                ZSFX zsfx = soundTransform.gameObject.GetComponent<ZSFX>();
+                if (zsfx != null)
+                {
+                    zsfx.m_maxVol = flashbangData.soundVolume;
+                    zsfx.m_minVol = flashbangData.soundVolume;
+                }
+
+                Texture2D tex = new Texture2D(width, height, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                tex.Apply();
+
+                Sprite img = Sprite.Create(tex, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), 100);
+
+                Image afterImage = afterImageTransform.gameObject.GetComponent<Image>();
+                Image flashImage = flashTransform.gameObject.GetComponent<Image>();
+
+                if (afterImage != null)
+                    afterImage.sprite = img;
+
+                if (flashImage != null)
+                {
+                    Color color;
+                    ColorUtility.TryParseHtmlString(flashbangData.flashColor, out color);
+                    flashImage.color = color;
+                }
+
+                run.Started();
+
                 if (flashbangData.flashStartDuration == 0f)
                 {
                     canvasFlashGroup.alpha = 1f;
                 }
                 else
                 {
-                    Player.m_localPlayer.StartCoroutine(LerpHelper.LerpCanvasGroup(canvasFlashGroup, 0f, 1f, flashbangData.flashStartDuration));
+                    host.StartCoroutine(LerpHelper.LerpCanvasGroup(canvasFlashGroup, 0f, 1f, flashbangData.flashStartDuration));
                     yield return new WaitForSeconds(flashbangData.flashStartDuration);
                 }
 
                 // flash (and its canvasFlashGroup/canvasAfterImageGroup children) can be destroyed
-                // out from under this coroutine while it's suspended - e.g. OnDeath_Postfix/
-                // OnSpawned_Postfix call ClearUI() on player death/respawn mid-effect. Touching a
-                // destroyed component below throws an uncaught MissingReferenceException (no catch
-                // here, only finally), which unwinds through ProcessQueue's finally and silently
-                // drops every other flashbang still waiting in s_queue. Bail out cleanly instead.
+                // out from under this coroutine while it's suspended: OnSpawned_Postfix calls
+                // ClearUI() when the player respawns mid-effect. Bail out cleanly instead of touching
+                // a destroyed component below, which throws a MissingReferenceException.
                 if (flash == null)
                     yield break;
 
@@ -291,14 +259,14 @@ namespace WizshBoneTwitchIntegration.Helpers
                     yield break;
 
                 canvasAfterImageGroup.alpha = 1f;
-                Player.m_localPlayer.StartCoroutine(LerpHelper.LerpCanvasGroup(canvasFlashGroup, 1f, 0f, flashbangData.flashEndDuration));
+                host.StartCoroutine(LerpHelper.LerpCanvasGroup(canvasFlashGroup, 1f, 0f, flashbangData.flashEndDuration));
 
                 yield return new WaitForSeconds(1f);
 
                 if (flash == null)
                     yield break;
 
-                Player.m_localPlayer.StartCoroutine(LerpHelper.LerpCanvasGroup(canvasAfterImageGroup, 1f, 0f, flashbangData.flashEndDuration));
+                host.StartCoroutine(LerpHelper.LerpCanvasGroup(canvasAfterImageGroup, 1f, 0f, flashbangData.flashEndDuration));
                 ZNetViewHelper.Destroy(flash, flashbangData.flashEndDuration + 1f);
 
                 yield return new WaitForSeconds(flashbangData.flashEndDuration / 2);
@@ -319,8 +287,6 @@ namespace WizshBoneTwitchIntegration.Helpers
                     ZNetViewHelper.Destroy(flash);
                     RestoreHud();
                 }
-
-                s_activeFlash = null;
             }
         }
 
@@ -334,7 +300,6 @@ namespace WizshBoneTwitchIntegration.Helpers
             Jotunn.Logger.LogWarning("FlashBangHelper: Flashbang UI did not clear within the safety timeout, forcing cleanup.");
             ZNetViewHelper.Destroy(flash);
             RestoreHud();
-            s_activeFlash = null;
         }
 
         // Purely visual/sound - the ring is spectacle for the flashbang, not damage, so any Aoe
@@ -392,31 +357,15 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (Hud.instance != null) Hud.instance.gameObject.SetActive(true);
         }
 
-        public static bool ClearUI()
+        // On a respawn, and from GameAwake_Postfix: a logout or world change mid-effect destroys the host, and Unity then
+        // drops the coroutine without ever reaching its finally block.
+        public static void ClearUI()
         {
-            bool hadActiveFlash = s_activeFlash != null;
+            foreach (GameObject flash in s_flashes)
+                ZNetViewHelper.Destroy(flash);
 
-            if (hadActiveFlash)
-            {
-                ZNetViewHelper.Destroy(s_activeFlash);
-                s_activeFlash = null;
-            }
-
+            s_flashes.Clear();
             RestoreHud();
-            return hadActiveFlash;
-        }
-
-        // Called from GameAwake_Postfix so a fresh world load/relog doesn't inherit a queue stuck
-        // forever by an abandoned coroutine: AttachFlashBang/ProcessQueue run on the
-        // TwitchCustomRewards host attached to Game.instance.gameObject, and if that GameObject is
-        // destroyed mid-effect (logout, world change), Unity silently kills the coroutine without
-        // ever reaching its finally block - leaving s_isRunning stuck true and every future
-        // Enqueue() call permanently skipping StartCoroutine.
-        public static void ResetQueue()
-        {
-            s_queue.Clear();
-            s_isRunning = false;
-            ClearUI();
         }
     }
 }

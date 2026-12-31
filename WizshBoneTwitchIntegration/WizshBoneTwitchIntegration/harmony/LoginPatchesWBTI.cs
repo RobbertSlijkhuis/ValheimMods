@@ -26,8 +26,7 @@ namespace WizshBoneTwitchIntegration.Harmony
 
                 TwitchSafeZone.ResetActiveSafeZones();
                 StatusMessages.RegisterSafeZone();
-                FlashBangHelper.ResetQueue();
-                DetonateHelper.ResetQueue();
+                FlashBangHelper.ClearUI();
                 SlipperyGroundHelper.ResetState();
                 DeathCreditHelper.Reset();
             }

@@ -14,5 +14,5 @@ A UI element that shows redeem errors and what went wrong, so the user can decid
 
 ## Keep in mind
 
-- Delayed effects (surprise chest, detonate, flashbang) run after `HandleRedeem` is done, so their errors need to be caught separately.
+- Delayed effects (surprise chest, detonate, flashbang) run after `HandleRedeem` is done, so their errors need to be caught separately. Done for detonate and flashbang (2026-12-31): `RedeemQueue` catches them, refunds the redeem when the effect had not started yet and only logs the error when it had.
 - An effect can fail halfway, so part of it may already have happened.

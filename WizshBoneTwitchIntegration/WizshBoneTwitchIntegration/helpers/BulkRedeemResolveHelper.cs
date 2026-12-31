@@ -14,14 +14,12 @@ namespace WizshBoneTwitchIntegration.Helpers
     /// the real Twitch API, spread across time instead of firing every call in one frame. Each
     /// call is waited for before the next one starts.
     ///
-    /// Unlike DetonateHelper/FlashBangHelper this is deliberately instance-scoped (owned by a
-    /// single TwitchCustomRewards, see TwitchCustomRewards.m_bulkResolveHelper) rather than a
+    /// Like RedeemQueue this is deliberately instance-scoped (owned by a single
+    /// TwitchCustomRewards, see TwitchCustomRewards.m_bulkResolveHelper) rather than a
     /// static/shared queue: Complete All / Refund All only ever operate on one
     /// TwitchCustomRewards' own m_redeemHistory, so there's no need for a queue that survives or
-    /// is shared across instances. That also means it needs none of DetonateHelper's/
-    /// FlashBangHelper's ResetQueue() plumbing in GameAwake_Postfix - a fresh TwitchCustomRewards
-    /// gets a fresh, idle BulkRedeemResolveHelper (IsRunning defaults to false) for free every
-    /// world load/relog.
+    /// is shared across instances. A fresh TwitchCustomRewards gets a fresh, idle
+    /// BulkRedeemResolveHelper (IsRunning defaults to false) for free every world load/relog.
     /// </summary>
     internal class BulkRedeemResolveHelper
     {

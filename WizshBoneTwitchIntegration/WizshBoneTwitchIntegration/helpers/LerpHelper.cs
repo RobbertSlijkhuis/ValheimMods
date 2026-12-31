@@ -103,6 +103,10 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             while (timestep <= duration)
             {
+                // Destroyed during the fade: the Flashbang overlay is cleared when the player respawns.
+                if (canvasGroup == null)
+                    yield break;
+
                 timestep = timestep + Time.deltaTime;
                 float step = Mathf.Clamp01(timestep / duration);
                 float result = Mathf.Lerp(from, to, step);

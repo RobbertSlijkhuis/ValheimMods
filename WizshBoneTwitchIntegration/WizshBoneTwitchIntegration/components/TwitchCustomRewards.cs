@@ -38,6 +38,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
 
         public readonly BulkRedeemResolveHelper m_bulkResolveHelper = new BulkRedeemResolveHelper();
 
+        // Queues for redeems whose effect takes a while, by name (GetQueue). Not static: they run on this component, so
+        // every world load starts with fresh ones.
+        private readonly Dictionary<string, RedeemQueue> m_queues = new Dictionary<string, RedeemQueue>();
+
         // Twitch's reward cap is shared with rewards we didn't create (the streamer's own, other tools').
         // How many of those the channel had at the last Helix lookup; null when unknown (logged out, or
         // the lookup failed). Our own rewards are managed by the sync, so they aren't counted here.
@@ -419,6 +423,30 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                 AddToHistory(change);
         }
 
+        /// <summary>
+        /// The queue with this name, made on first use. Effects in one queue wait for each other, separate queues run at the
+        /// same time: a redeem type uses its own name, or another type's to wait for that one too. HandleRedeem must not
+        /// finish a queued redeem itself, the queue does (finishesLater).
+        /// </summary>
+        public RedeemQueue GetQueue(string name)
+        {
+            if (!m_queues.TryGetValue(name, out RedeemQueue queue))
+            {
+                queue = new RedeemQueue(this, name, FinishRedeem, FailQueuedRedeem);
+                m_queues.Add(name, queue);
+            }
+
+            return queue;
+        }
+
+        private void FailQueuedRedeem(Exception e, CustomRewardEvent customRewardEvent)
+        {
+            if (e is RedeemException redeemException)
+                HandleRedeemException(redeemException, customRewardEvent);
+            else
+                HandleUnexpectedRedeemError(e, customRewardEvent);
+        }
+
         public void HandleRedeem(CustomRewardEvent customRewardEvent)
         {
             try
@@ -509,6 +537,10 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     }
                 }
 
+                // Set by a redeem that isn't done yet at the end of this method: it can still be refunded, and finishes
+                // itself. Finishing it here would mark it Fulfilled on Twitch before that refund could happen.
+                bool finishesLater = false;
+
                 if (redeem.type == RedeemType.SpawnCreature)
                     CreatureHelper.HandleSpawnCreatureRedeem(redeem, customRewardEvent, m_chat);
 
@@ -527,7 +559,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                         throw new RedeemException("Could not find data for detonate", ExceptionType.Error);
                     }
 
-                    DetonateHelper.Enqueue(this, redeem.detonateData, customRewardEvent, redeem.ignoreWard);
+                    // Finished or refunded by its queue (GetQueue).
+                    finishesLater = true;
+                    DetonateHelper.Enqueue(this, redeem, customRewardEvent);
                 }
 
                 if (redeem.type == RedeemType.Flashbang)
@@ -537,7 +571,9 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                         throw new RedeemException("Could not find data for flashbang", ExceptionType.Error);
                     }
 
-                    FlashBangHelper.Enqueue(this, redeem.flashbangData, customRewardEvent, redeem.ignoreWard);
+                    // Finished or refunded by its queue (GetQueue).
+                    finishesLater = true;
+                    FlashBangHelper.Enqueue(this, redeem, customRewardEvent);
                 }
 
                 if (redeem.type == RedeemType.Mist)
@@ -575,6 +611,8 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     if (redeem.chestData.announceMessage != null)
                         Player.m_localPlayer.Message(MessageHud.MessageType.Center, MessageHelper.ParseVariables("{{user}}", customRewardEvent.RedeemerName, redeem.chestData.announceMessage));
 
+                    // Checks the safe zone and the loot again after a delay, and finishes or refunds itself then.
+                    finishesLater = true;
                     StartCoroutine(SpawnSurpriseChestWithDelay(chestPrefab, redeem, customRewardEvent));
                 }
 
@@ -604,11 +642,7 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
                     WeatherHelper.SpawnWeather(redeem.weatherData, customRewardEvent);
                 }
 
-                // The surprise chest is the one redeem that isn't done yet here: it re-checks the safe
-                // zone after a delay and can still cancel, so it finishes itself afterwards (see
-                // SpawnSurpriseChestWithDelay) - resolving it now would mark it Fulfilled on Twitch
-                // before that cancel/refund could happen.
-                if (redeem.type != RedeemType.SurpriseChest)
+                if (!finishesLater)
                     FinishRedeem(customRewardEvent, redeem);
             }
             catch (RedeemException e)
