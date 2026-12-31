@@ -78,6 +78,7 @@
 - Claims now work the same for every player: a claim, a release and the `[2]` numbers show up for everyone at the same moment, also for the player who made them, about a second after `!claim`, `claim:`, `!unclaim` or `unclaim:`. "Creature X is now claimed by Y!" is sent once the claim is saved, and not when someone else claimed the creature first.
 - A tame claimed with `claim:` gets its own name back when the claim is released (e.g. "Bob"), whoever releases it. Before, it only came back when released by the player who claimed it, in the same session.
 - `!claim` no longer claims a creature that finished taming after it was offered.
+- The streamer is no longer offered creatures to claim, and `!claim` does nothing for them, also with free-for-all claiming. You no longer need to put yourself on the chatting black list for that; while you are on it, your own chat commands do not work.
 - A claimed tame can no longer be renamed without `claim:`; release it with `unclaim:` first. Before, the new name showed while the creature stayed claimed, and was lost on release.
 - With two streamers in one world, a `!claim` can no longer take a creature from another viewer: the first `!claim` wins. `claim:` can still take a claimed creature over.
 - Only creatures spawned by a redeem count toward the max creature limit and the "spawned creatures" Detonate. Claimed wild creatures and tames no longer do.

@@ -28,13 +28,13 @@ namespace WizshBoneTwitchIntegration.Helpers
             if (chatting.GetUserBlacklist().Contains(userName))
                 return true;
 
-            // Not allowed (not this viewer's offer, or no offer): counts as an ordinary chat message.
+            // Not allowed (the streamer, not this viewer's offer, or no offer): counts as an ordinary chat message.
             if (text.Trim().Equals("!claim", StringComparison.OrdinalIgnoreCase))
             {
                 bool freeForAll = ProfileSettingsHelper.Current.chattingClaimFreeForAll;
-                bool allowed = freeForAll
+                bool allowed = !chatting.IsStreamer(chatMessage) && (freeForAll
                     ? chatting.HasOpenClaim()
-                    : chatting.IsChosenViewer(chatMessage);
+                    : chatting.IsChosenViewer(chatMessage));
 
                 if (allowed)
                 {

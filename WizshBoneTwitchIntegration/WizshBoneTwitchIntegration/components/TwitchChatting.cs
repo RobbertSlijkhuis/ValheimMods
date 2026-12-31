@@ -342,6 +342,12 @@ namespace WizshBoneTwitchIntegration.TwitchIntegration
             }
         }
 
+        /// <summary>Whether the chatter is the streamer of this chat (by Twitch ID).</summary>
+        public bool IsStreamer(TwitchChatMessage message)
+        {
+            return !string.IsNullOrEmpty(message.userId) && message.userId == ClaimChannel;
+        }
+
         /// <summary>Whether the chatter is the viewer the open claim offer was made to (by Twitch ID).</summary>
         public bool IsChosenViewer(TwitchChatMessage message)
         {
