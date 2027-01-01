@@ -29,6 +29,7 @@
 - Added a Messages button to the window's top bar. It lists this session's messages: every notification, and every profile sync you sent or received. You can search the list and filter it by type (success, warnings, errors, profile syncs).
 - Added a Stop button to the redeem history that stops a running Complete All or Refund All. Redeems that are already done stay completed or refunded, the rest keep waiting. Logging out of Twitch now stops it too; before, it kept running and Complete All and Refund All could stay disabled for minutes.
 - The "Redeem history is getting full" warning now also shows in the window and under Messages. Before, it only showed in the middle of the screen, behind the window when that was open.
+- Added loot crates: when more than 200 loose items lie on the ground around you, they are collected into floating crates with a purple glow to reduce lag. A crate can't be broken and disappears when it is empty. Items that dropped in the last 30 seconds and items players dropped or threw themselves or took off a stand stay on the ground. The numbers can be changed in the mod's config file, under "Loot crates". `WBTIRemoveLootCrates` removes nearby crates together with the loot in them; `WBTIRemoveAll` leaves them alone.
 
 #### Profiles
 - **Sync now asks first.** A synced profile is no longer written to the other players' games straight away. Each player gets a message ("Profile 'X' from Y is waiting - press F3"); opening the window shows who sent it and which redeems it adds and removes, with Accept, Decline and Later.

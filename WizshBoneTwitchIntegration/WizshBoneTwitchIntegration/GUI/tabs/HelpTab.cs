@@ -105,7 +105,9 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "\n- WBTIRemoveWeather" +
                 "\n- WBTIRemoveTimeStop" +
                 "\n- WBTIRemoveTerrainEdit" +
-                "\n\n- WBTIRemoveAll does all of these at once, creatures and terrain edits included. Dropped items stay." +
+                "\n- WBTIRemoveLootCrates" +
+                "\n\n- WBTIRemoveAll does all of these at once, creatures and terrain edits included. Dropped items and loot crates stay." +
+                "\n- WBTIRemoveLootCrates also deletes the loot inside the crates." +
                 "\n- WBTIRemoveWeather also restores the normal weather." +
                 "\n- WBTIRemoveTimeStop also unfreezes what the time stop zones froze." +
                 "\n- WBTIRemoveTerrainEdit restores the original terrain, also for permanent edits. Permanent terrain edits " +

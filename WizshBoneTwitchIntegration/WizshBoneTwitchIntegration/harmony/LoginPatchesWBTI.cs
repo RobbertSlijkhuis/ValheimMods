@@ -22,6 +22,7 @@ namespace WizshBoneTwitchIntegration.Harmony
                 Game.instance.gameObject.AddComponent<TwitchChatting>();
                 Game.instance.gameObject.AddComponent<StatusEffectManager>();
                 Game.instance.gameObject.AddComponent<LeaderboardFlusher>();
+                Game.instance.gameObject.AddComponent<LootCrateSpawner>();
                 Game.instance.gameObject.AddComponent<WizshBoneGUI>();
 
                 TwitchSafeZone.ResetActiveSafeZones();

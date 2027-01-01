@@ -191,6 +191,10 @@ namespace WizshBoneTwitchIntegration
                 GameObject.DestroyImmediate(vanillaSmelter);
             PrefabManager.Instance.AddPrefab(new CustomPrefab(prefabs.Windmill, true));
 
+            prefabs.LootCrate = LootCrateHelper.CreatePrefab();
+            if (prefabs.LootCrate != null)
+                PrefabManager.Instance.AddPrefab(new CustomPrefab(prefabs.LootCrate, true));
+
             PieceConfig pieceConfig = new PieceConfig();
             pieceConfig.Enabled = ProfileSettingsHelper.Current.wardEnabled;
             pieceConfig.Name = "Twitch Ward";
@@ -423,6 +427,7 @@ namespace WizshBoneTwitchIntegration
             CommandManager.Instance.AddConsoleCommand(new RemoveWindmillsCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveLogsCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveBoatsCommand());
+            CommandManager.Instance.AddConsoleCommand(new RemoveLootCratesCommand());
             CommandManager.Instance.AddConsoleCommand(new RemoveAllCommand());
 
             CommandManager.Instance.AddConsoleCommand(new LeaderboardSeedCommand());
