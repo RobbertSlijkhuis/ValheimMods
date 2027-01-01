@@ -12,6 +12,8 @@ namespace WizshBoneTwitchIntegration.Helpers
         private static Rigidbody s_playerRb;
         private static Animator s_playerAnimator;
         private static RigidbodyConstraints s_originalConstraints;
+        private static Player s_player;
+        private static Vector3 s_originalMoveDir;
 
         public static bool IsPlayerFrozen => s_playerFrozen;
 
@@ -58,6 +60,40 @@ namespace WizshBoneTwitchIntegration.Helpers
                     MessageHelper.ParseVariables("{{user}}", rewardEvent.RedeemerName, data.announceMessage));
         }
 
+        /// <summary>
+        /// Whether a time stop holds this saddled tame or its rider. Asked on the tame's owner, which is usually but not
+        /// always the rider's game, so a rider on another game counts too (their frozen look here is a TwitchFreezeData).
+        /// </summary>
+        public static bool IsTameOrRiderFrozen(Sadle saddle)
+        {
+            Character tame = saddle.GetCharacter();
+
+            if (tame == null)
+                return false;
+
+            if (IsFrozenCharacter(tame))
+                return true;
+
+            if (!saddle.HaveValidUser())
+                return false;
+
+            long user = tame.GetComponent<ZNetView>().GetZDO().GetLong(ZDOVars.s_user, 0L);
+
+            foreach (Player player in Player.GetAllPlayers())
+            {
+                if (player.GetZDOID().UserID == user)
+                    return player == Player.m_localPlayer ? s_playerFrozen : IsFrozenCharacter(player);
+            }
+
+            return false;
+        }
+
+        private static bool IsFrozenCharacter(Character character)
+        {
+            TwitchFreezeData freeze = character.GetComponent<TwitchFreezeData>();
+            return freeze != null && freeze.IsFrozen;
+        }
+
         public static void FreezePlayer()
         {
             try
@@ -82,6 +118,13 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (s_playerAnimator != null)
                     s_playerAnimator.enabled = false;
 
+                // The game keeps the last move direction while PlayerController is blocked, and drains stamina for it
+                // (swimming, running, sneaking, carrying too much) although the player stands still. Put back
+                // afterwards, because auto-run only sets it once.
+                s_player          = Player.m_localPlayer;
+                s_originalMoveDir = s_player.GetMoveDir();
+                s_player.SetMoveDir(Vector3.zero);
+
                 s_playerFrozen = true;
             }
             catch (Exception e)
@@ -102,8 +145,12 @@ namespace WizshBoneTwitchIntegration.Helpers
                 if (s_playerAnimator != null)
                     s_playerAnimator.enabled = true;
 
+                if (s_player != null)
+                    s_player.SetMoveDir(s_originalMoveDir);
+
                 s_playerRb       = null;
                 s_playerAnimator = null;
+                s_player         = null;
             }
             catch (Exception e)
             {

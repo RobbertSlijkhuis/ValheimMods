@@ -154,7 +154,7 @@ namespace WizshBoneTwitchIntegration.Harmony
         }
 
         // Dying ends the local player's freeze, so it doesn't carry over to the respawned player. A prefix, so the patches
-        // below that block a frozen player (UnequipItem, for example) don't block anything the death itself does.
+        // below that block a frozen player (StopEmote, for example) don't block anything the death itself does.
         [HarmonyPrefix]
         [HarmonyPatch(typeof(Player), nameof(Player.OnDeath))]
         public static void Player_OnDeath_Prefix(Player __instance)
@@ -192,25 +192,12 @@ namespace WizshBoneTwitchIntegration.Harmony
             return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
         }
 
-        // InventoryGui calls Humanoid.EquipItem/UnequipItem/DropItem/UseItem directly off UI
-        // clicks - none of that goes through Player.Interact(), so a frozen player could still
-        // swap weapons, throw items out, or drink a mead/eat food. EquipItem itself calls
-        // UnequipItem internally for weapon-swap cleanup, so blocking all four at their own
-        // entry point covers equip, manual unequip, drop, and consume together.
-        [HarmonyPrefix]
-        [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.EquipItem))]
-        public static bool Humanoid_EquipItem_Prefix(Humanoid __instance)
-        {
-            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
-        }
-
-        [HarmonyPrefix]
-        [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.UnequipItem))]
-        public static bool Humanoid_UnequipItem_Prefix(Humanoid __instance)
-        {
-            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
-        }
-
+        // InventoryGui, the hotbar and the radial menu call Humanoid.DropItem/UseItem directly - none of that goes through
+        // Player.Interact(), so a frozen player could still swap weapons, throw items out, or drink a mead/eat food.
+        // EquipItem and UnequipItem themselves must stay unblocked: the game also calls them by itself, and goes wrong when
+        // they do nothing (a broken or upgraded item stays equipped, a weapon put away for eating doesn't come back). So
+        // only the ways a player equips something are blocked: these two, the weapon key and the radial menu's hammer
+        // below, InventoryGui.OnSelectedItem and the action queue.
         [HarmonyPrefix]
         [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.DropItem))]
         public static bool Humanoid_DropItem_Prefix(Humanoid __instance, ref bool __result)
@@ -225,6 +212,221 @@ namespace WizshBoneTwitchIntegration.Harmony
         [HarmonyPrefix]
         [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.UseItem))]
         public static bool Humanoid_UseItem_Prefix(Humanoid __instance)
+        {
+            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
+        }
+
+        // The key that puts the weapons away. The game also does this by itself for a swimming player, every tick, so that
+        // just happens after the freeze.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.HideHandItems))]
+        public static bool Humanoid_HideHandItems_Prefix(Humanoid __instance, ref bool __result)
+        {
+            if (!(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer))
+                return true;
+
+            __result = false;
+            return false;
+        }
+
+        // The same key takes them out again (protected - patched by string name). With onlyRightHand it is the game itself,
+        // bringing back the weapon it put away for eating (Humanoid.UpdateUseVisual): that goes on.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Humanoid), "ShowHandItems")]
+        public static bool Humanoid_ShowHandItems_Prefix(Humanoid __instance, bool onlyRightHand)
+        {
+            return onlyRightHand || !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
+        }
+
+        // The radial menu's hammer button puts the previous weapons back with EquipItem directly, so its whole action is
+        // blocked. False makes the menu close, like any action that did nothing (RadialBase.OnInteract).
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Valheim.UI.HammerItemElement), nameof(Valheim.UI.HammerItemElement.Init))]
+        public static void HammerItemElement_Init_Postfix(Valheim.UI.HammerItemElement __instance)
+        {
+            System.Func<bool> interact = __instance.Interact;
+
+            if (interact != null)
+                __instance.Interact = () => !TimeStopHelper.IsPlayerFrozen && interact();
+        }
+
+        // The radial menu uses an item on the object the player looks at through this, not through UseItem or Interact.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.TryUseItemOnInteractable))]
+        public static bool Humanoid_TryUseItemOnInteractable_Prefix(Humanoid __instance)
+        {
+            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
+        }
+
+        // Placing, removing and repairing pieces and opening the build menu all happen in Player.UpdatePlacement (private -
+        // patched by string name), called from Player.Update. Turning its takeInput off stops all of them, and
+        // CropRemovalPatchesWBTI's remove button too: its postfix reads the same argument. Not done in Player.TakeInput,
+        // because other mods check that for their own windows and hotkeys.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), "UpdatePlacement")]
+        public static void Player_UpdatePlacement_Prefix(Player __instance, ref bool takeInput)
+        {
+            if (TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer)
+                takeInput = false;
+        }
+
+        // Windows that are open when the freeze starts stay open, and the player may open their inventory, but only to
+        // look. Besides the Humanoid methods above, the methods below (the private ones patched by string name) are where
+        // the inventory, chest, crafting and shop windows change anything.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(InventoryGui), "OnSelectedItem")]
+        public static bool InventoryGui_OnSelectedItem_Prefix()
+        {
+            return !TimeStopHelper.IsPlayerFrozen;
+        }
+
+        // Only starting a craft is blocked: one that was already running when the freeze started may finish.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(InventoryGui), "OnCraftPressed")]
+        public static bool InventoryGui_OnCraftPressed_Prefix()
+        {
+            return !TimeStopHelper.IsPlayerFrozen;
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(InventoryGui), "RepairOneItem")]
+        public static bool InventoryGui_RepairOneItem_Prefix()
+        {
+            return !TimeStopHelper.IsPlayerFrozen;
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(InventoryGui), "OnTakeAll")]
+        public static bool InventoryGui_OnTakeAll_Prefix()
+        {
+            return !TimeStopHelper.IsPlayerFrozen;
+        }
+
+        // Every "place stacks" ends here: the button, holding the use key, and the chest owner's answer to that
+        // (Container.RPC_StackResponse), which can arrive after the freeze has started.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Inventory), nameof(Inventory.StackAll))]
+        public static bool Inventory_StackAll_Prefix(ref int __result)
+        {
+            if (!TimeStopHelper.IsPlayerFrozen)
+                return true;
+
+            __result = 0;
+            return false;
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(StoreGui), "BuySelectedItem")]
+        public static bool StoreGui_BuySelectedItem_Prefix()
+        {
+            return !TimeStopHelper.IsPlayerFrozen;
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(StoreGui), "SellItem")]
+        public static bool StoreGui_SellItem_Prefix()
+        {
+            return !TimeStopHelper.IsPlayerFrozen;
+        }
+
+        // Pauses the player's queued actions (private - patched by string name): reloading a crossbow, and equipping or
+        // unequipping that was already running. They go on after the freeze.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), "UpdateActionQueue")]
+        public static bool Player_UpdateActionQueue_Prefix(Player __instance)
+        {
+            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
+        }
+
+        // An attack button held when the freeze starts stays "held", because PlayerController is blocked. Without this, a
+        // bow would keep drawing and draining stamina. The draw goes on after the freeze. This is also where the game
+        // queues a crossbow reload by itself (private - patched by string name).
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), "PlayerAttackInput")]
+        public static bool Player_PlayerAttackInput_Prefix(Player __instance)
+        {
+            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
+        }
+
+        // Pauses the attack in progress. Most attacks already stop with the animation, but one that fires a burst runs on
+        // its own timer (Attack.UpdateProjectile) and would keep firing and using eitr (private - patched by string name).
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Humanoid), "UpdateAttack")]
+        public static bool Humanoid_UpdateAttack_Prefix(Humanoid __instance)
+        {
+            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
+        }
+
+        // Without stamina in deep water the player takes drowning damage here every second, and a frozen player can't swim
+        // out (protected - patched by string name). DeathCreditPatchesWBTI's postfix on it still runs.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), "OnSwimming")]
+        public static bool Player_OnSwimming_Prefix(Player __instance)
+        {
+            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
+        }
+
+        // A saddled tame has its own drowning damage, in Sadle.FixedUpdate, which goes on while its AI is off. These two
+        // (private - patched by string name) also cover a tame that isn't frozen itself ("Freeze creatures" is off) but
+        // whose rider is, and so can't stop it. Both only act on the tame's owner.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Sadle), "UpdateDrown")]
+        public static bool Sadle_UpdateDrown_Prefix(Sadle __instance)
+        {
+            return !TimeStopHelper.IsTameOrRiderFrozen(__instance);
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Sadle), "UseStamina")]
+        public static bool Sadle_UseStamina_Prefix(Sadle __instance)
+        {
+            return !TimeStopHelper.IsTameOrRiderFrozen(__instance);
+        }
+
+        // Runs on the rider's game (private - patched by string name). The saddle keeps its last speed during a freeze, so
+        // a tame that was running would keep raising the riding skill.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Sadle), "UpdateRidingSkill")]
+        public static bool Sadle_UpdateRidingSkill_Prefix(Sadle __instance)
+        {
+            return !TimeStopHelper.IsTameOrRiderFrozen(__instance);
+        }
+
+        // Private - patched by string name.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), "AutoPickup")]
+        public static bool Player_AutoPickup_Prefix(Player __instance)
+        {
+            return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), nameof(Player.StartGuardianPower))]
+        public static bool Player_StartGuardianPower_Prefix(Player __instance, ref bool __result)
+        {
+            if (!(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer))
+                return true;
+
+            __result = false;
+            return false;
+        }
+
+        // Sitting down, the emote wheel and emotes typed in chat all start here.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), nameof(Player.StartEmote))]
+        public static bool Player_StartEmote_Prefix(Player __instance, ref bool __result)
+        {
+            if (!(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer))
+                return true;
+
+            __result = false;
+            return false;
+        }
+
+        // The sit key also makes a sitting player stand up (protected - patched by string name).
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), "StopEmote")]
+        public static bool Player_StopEmote_Prefix(Player __instance)
         {
             return !(TimeStopHelper.IsPlayerFrozen && __instance == Player.m_localPlayer);
         }

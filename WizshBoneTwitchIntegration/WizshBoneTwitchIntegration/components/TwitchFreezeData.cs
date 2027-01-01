@@ -46,6 +46,8 @@ namespace WizshBoneTwitchIntegration.Components
 
         private bool m_frozen;
 
+        public bool IsFrozen => m_frozen;
+
         // The freeze this game knows of: its zone and that zone's end time (world time in ms, 0 when unknown).
         private ZDOID m_zoneId = ZDOID.None;
         private long m_zoneEndAt;

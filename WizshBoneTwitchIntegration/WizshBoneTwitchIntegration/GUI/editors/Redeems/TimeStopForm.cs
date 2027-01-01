@@ -38,7 +38,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 () => m_radius = layout.FloatRow("Radius", $"Radius of the time stop zone, in meters ({TimeStopData.MinRadius:G}-{TimeStopData.MaxRadius:G}).",
                     DefaultRadius, v => m_working.timeStopData.radius = v, defaultValue: DefaultRadius,
                     min: TimeStopData.MinRadius, max: TimeStopData.MaxRadius));
-            m_freezeEnemies = layout.ToggleRow("Freeze enemies", "Whether enemies that enter the zone are frozen.",
+            m_freezeEnemies = layout.ToggleRow("Freeze creatures", "Whether creatures that enter the zone are frozen, including tames.",
                 DefaultFreezeEnemies, v => m_working.timeStopData.freezeEnemies = v, defaultValue: DefaultFreezeEnemies);
             m_freezePlayer = layout.ToggleRow("Freeze player", "Whether the player is also frozen while inside the zone.",
                 DefaultFreezePlayer, v => m_working.timeStopData.freezePlayer = v, defaultValue: DefaultFreezePlayer);

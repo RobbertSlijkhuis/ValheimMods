@@ -569,12 +569,6 @@ namespace WizshBoneTwitchIntegration.Components
             if (!shouldFreeze)
                 return;
 
-            // The tame the zone is anchored to (if any) is exempt from freezing - it's
-            // always sitting at distance 0 from the zone center and would otherwise get
-            // frozen like any other creature.
-            if (m_attachTarget != null && character.gameObject == m_attachTarget.gameObject)
-                return;
-
             ZNetView netView = character.GetComponent<ZNetView>();
             if (netView == null || !netView.IsValid() || m_netView == null || !m_netView.IsValid())
                 return;
