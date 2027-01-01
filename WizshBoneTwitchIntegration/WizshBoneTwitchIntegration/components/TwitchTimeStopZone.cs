@@ -544,6 +544,11 @@ namespace WizshBoneTwitchIntegration.Components
                 if (!m_freezePlayer || m_localPlayerRegistered)
                     return;
 
+                // The dead body stays the local player until the respawn: freezing it again would undo
+                // ReleaseLocalPlayer.
+                if (character.IsDead())
+                    return;
+
                 m_localPlayerRegistered = true;
                 s_localPlayerFreezeCount++;
 
@@ -651,6 +656,19 @@ namespace WizshBoneTwitchIntegration.Components
             catch (Exception e)
             {
                 Jotunn.Logger.LogError("TwitchTimeStopZone.OnDestroy failed: " + e);
+            }
+        }
+
+        /// <summary>
+        /// The local player dies: every zone lets go of them. Destroying the body raises no OnTriggerExit, so otherwise
+        /// the respawned player would stay frozen until the zones end. Respawning inside a zone freezes them again.
+        /// </summary>
+        public static void ReleaseLocalPlayer()
+        {
+            foreach (TwitchTimeStopZone zone in s_activeZones)
+            {
+                if (zone != null)
+                    zone.UnregisterLocalPlayer();
             }
         }
 

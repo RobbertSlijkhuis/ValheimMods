@@ -143,6 +143,33 @@ namespace WizshBoneTwitchIntegration.Harmony
             return !TimeStopHelper.IsPlayerFrozen;
         }
 
+        // Pauses the frozen player's status effects: their timers and their ticks (poison, burning, healing) all run from
+        // SEMan.Update, which Character.CustomFixedUpdate keeps calling during a freeze. They go on afterwards with the
+        // time they had left. Only a player's own game updates that player's effects, so this needs no syncing.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(SEMan), nameof(SEMan.Update))]
+        public static bool SEMan_Update_Prefix(SEMan __instance)
+        {
+            return !(TimeStopHelper.IsPlayerFrozen && Player.m_localPlayer != null && __instance == Player.m_localPlayer.GetSEMan());
+        }
+
+        // Dying ends the local player's freeze, so it doesn't carry over to the respawned player. A prefix, so the patches
+        // below that block a frozen player (UnequipItem, for example) don't block anything the death itself does.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Player), nameof(Player.OnDeath))]
+        public static void Player_OnDeath_Prefix(Player __instance)
+        {
+            try
+            {
+                if (__instance == Player.m_localPlayer)
+                    TwitchTimeStopZone.ReleaseLocalPlayer();
+            }
+            catch (System.Exception e)
+            {
+                Jotunn.Logger.LogError("Something went wrong in Player_OnDeath_Prefix: " + e);
+            }
+        }
+
         // Player.Update() calls StopDoodadControl() directly off the "Use" key press (letting go
         // of a ship's wheel or a saddle) with no check for anything like our freeze - without this,
         // a frozen player could still voluntarily release the boat/tame they're attached to.
