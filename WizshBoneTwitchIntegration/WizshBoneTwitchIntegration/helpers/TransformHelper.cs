@@ -1,4 +1,5 @@
 ﻿using UnityEngine;
+using WizshBoneTwitchIntegration.Components;
 using WizshBoneTwitchIntegration.Models;
 using WizshBoneTwitchIntegration.Types;
 
@@ -34,8 +35,9 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// <param name="type"></param>
         /// <param name="transform"></param>
         /// <param name="positionOffset"></param>
+        /// <param name="avoidSafeZones">Treats a spot inside a safe zone like an obstructed one. The fallback, the transform's own position, isn't checked.</param>
         /// <returns></returns>
-        public static Vector3 UpdateSpawnLocation(string type, Transform transform, PositionOffsetData positionOffset = null, float positionRadius = 10f)
+        public static Vector3 UpdateSpawnLocation(string type, Transform transform, PositionOffsetData positionOffset = null, float positionRadius = 10f, bool avoidSafeZones = false)
         {
             if (positionOffset == null)
                 positionOffset = new PositionOffsetData();
@@ -53,7 +55,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                     newPos = new Vector3(offset.x, offset.y, 3f + offset.z);
                     newPos = GetRelativePosition(position, forward, right, up, newPos);
                     bool indoor = Player.m_localPlayer != null && Player.m_localPlayer.InInterior();
-                    return TryPlaceOnGround(newPos, position.y, indoor, out Vector3 placedFront) ? placedFront : position;
+                    return TryPlaceOnGround(newPos, position.y, indoor, out Vector3 placedFront) && !IsBlockedBySafeZone(placedFront, avoidSafeZones) ? placedFront : position;
                 case nameof(SpawnPositionType.Random):
                     indoor = Player.m_localPlayer != null && Player.m_localPlayer.InInterior();
 
@@ -64,7 +66,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                         Vector2 circle = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * distance;
                         newPos = new Vector3(position.x + circle.x, position.y, position.z + circle.y);
 
-                        if (TryPlaceOnGround(newPos, position.y, indoor, out Vector3 placed))
+                        if (TryPlaceOnGround(newPos, position.y, indoor, out Vector3 placed) && !IsBlockedBySafeZone(placed, avoidSafeZones))
                             return placed;
                     }
 
@@ -79,7 +81,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                         Vector3 pos = new Vector3(side + offset.x, offset.y, back + offset.z);
                         newPos = GetRelativePosition(position, forward, right, up, pos);
 
-                        if (TryPlaceOnGround(newPos, position.y, indoor, out Vector3 placed))
+                        if (TryPlaceOnGround(newPos, position.y, indoor, out Vector3 placed) && !IsBlockedBySafeZone(placed, avoidSafeZones))
                             return placed;
                     }
 
@@ -94,7 +96,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                         Vector2 circle = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * distance;
                         newPos = new Vector3(position.x + circle.x, position.y, position.z + circle.y);
 
-                        if (TryPlaceFlying(newPos, position.y, indoor, out Vector3 placed))
+                        if (TryPlaceFlying(newPos, position.y, indoor, out Vector3 placed) && !IsBlockedBySafeZone(placed, avoidSafeZones))
                             return placed;
                     }
 
@@ -102,8 +104,13 @@ namespace WizshBoneTwitchIntegration.Helpers
                 default:
                     newPos = new Vector3(offset.x, offset.y, offset.z);
                     newPos = GetRelativePosition(position, forward, right, up, newPos);
-                    return IsObstructed(newPos) ? position : newPos;
+                    return IsObstructed(newPos) || IsBlockedBySafeZone(newPos, avoidSafeZones) ? position : newPos;
             }
+        }
+
+        private static bool IsBlockedBySafeZone(Vector3 position, bool avoidSafeZones)
+        {
+            return avoidSafeZones && TwitchSafeZone.IsPointInSafeZone(position);
         }
 
         /// <summary>

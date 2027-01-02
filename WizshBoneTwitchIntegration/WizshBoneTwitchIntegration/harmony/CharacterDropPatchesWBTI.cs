@@ -57,8 +57,15 @@ namespace WizshBoneTwitchIntegration.Harmony
         {
             bool hasParentData = CreatureHelper.TryResolveParentCreatureData(owner, out CreatureData parentCreatureData, out string redeemerName, out string redeemTitle, out string redeemId, out bool ignoreWard, out SpawnerSettings spawner);
 
+            // No new creatures inside a ward that pushes creatures out. Elsewhere, also in a ward with pushing off, they
+            // may come out. Items always drop.
+            bool inPushingWard = TwitchSafeZone.IsWardTargetCreature(owner.gameObject) && TwitchSafeZone.IsInsideMonsterBlockingZone(centerPos);
+
             foreach (KeyValuePair<GameObject, int> drop in drops)
             {
+                if (inPushingWard && drop.Key.GetComponent<Character>() != null)
+                    continue;
+
                 for (int i = 0; i < drop.Value; i++)
                 {
                     Quaternion rotation = Quaternion.Euler(0f, UnityEngine.Random.Range(0, 360), 0f);

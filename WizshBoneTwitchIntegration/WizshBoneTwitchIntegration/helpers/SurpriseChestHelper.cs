@@ -16,7 +16,7 @@ namespace WizshBoneTwitchIntegration.Helpers
             // get the same floor+ceiling+obstruction validation, but "Random" also gets several
             // tries at different nearby spots before falling back to on-player, so one fixed
             // point landing past a thin dungeon wall/railing doesn't end the search early.
-            Vector3 spawnPosition = TransformHelper.UpdateSpawnLocation(chestData.position, transform, chestData.positionOffset);
+            Vector3 spawnPosition = TransformHelper.UpdateSpawnLocation(chestData.position, transform, chestData.positionOffset, avoidSafeZones: !ignoreWard);
 
             Quaternion spawnRotation = chestData.facePlayer
                 ? TransformHelper.FacePlayer(spawnPosition, transform.rotation)
@@ -24,7 +24,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             GameObject chest = ZNetViewHelper.Instantiate(prefab, spawnPosition, spawnRotation);
             TwitchSurpriseChest surpriseChest = chest.GetComponent<TwitchSurpriseChest>();
-            surpriseChest.Init(RollLoot(chestData), customRewardEvent, ignoreWard);
+            surpriseChest.Init(RollLoot(chestData, ignoreWard), customRewardEvent, ignoreWard);
         }
 
         /// <summary>
@@ -32,13 +32,13 @@ namespace WizshBoneTwitchIntegration.Helpers
         /// come out, in order, and <c>random</c> is off. Picked when the chest spawns, so reloading can't change it and
         /// the chest works for players without the redeem. The redeem's own data is never touched.
         /// </summary>
-        public static SurpriseChestData RollLoot(SurpriseChestData chestData)
+        public static SurpriseChestData RollLoot(SurpriseChestData chestData, bool ignoreWard)
         {
             SurpriseChestData rolled = chestData.DeepClone<SurpriseChestData>();
 
             rolled.items = rolled.items == null
                 ? new List<SurpriseChestSpawnData>()
-                : PickLoot(GetEligibleItems(rolled.items), rolled.random, rolled.amount);
+                : PickLoot(GetEligibleItems(rolled.items, ignoreWard), rolled.random, rolled.amount);
             rolled.random = false;
 
             return rolled;
@@ -121,12 +121,12 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Whether the chest would still have something to spawn right now: the condition and dungeon filters
+        /// Whether the chest would still have something to spawn right now: the condition, dungeon and safe zone filters
         /// (<see cref="GetEligibleItems"/>) plus the Max spawned limit leave at least one entry. Checked by
         /// the redeem before the chest spawns, so a chest with nothing left can still be refunded. A chest
         /// with no configured entries at all has no loot either.
         /// </summary>
-        public static bool HasEligibleLoot(SurpriseChestData chestData)
+        public static bool HasEligibleLoot(SurpriseChestData chestData, bool ignoreWard)
         {
             if (chestData == null || chestData.items == null || chestData.items.Count == 0)
                 return false;
@@ -137,7 +137,7 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             LootDraw draw = new LootDraw();
 
-            foreach (SurpriseChestSpawnData entry in GetEligibleItems(chestData.items))
+            foreach (SurpriseChestSpawnData entry in GetEligibleItems(chestData.items, ignoreWard))
             {
                 if (draw.IsSpawnable(entry))
                     return true;
@@ -155,12 +155,13 @@ namespace WizshBoneTwitchIntegration.Helpers
         }
 
         /// <summary>
-        /// Returns the chest's configured items, minus any creatures their conditions don't allow now and,
+        /// Returns the chest's configured items, minus any creatures their conditions don't allow now, any with a fixed
+        /// world position inside a safe zone (unless <paramref name="ignoreWard"/>) and,
         /// in a dungeon, any dungeon-forbidden creatures, so such a roll can never happen (rather than
         /// silently spawning nothing once picked). Items are only cloned/modified when something actually
         /// needs stripping; an item is dropped entirely only if that would leave it with nothing left to spawn.
         /// </summary>
-        public static List<SurpriseChestSpawnData> GetEligibleItems(List<SurpriseChestSpawnData> items)
+        public static List<SurpriseChestSpawnData> GetEligibleItems(List<SurpriseChestSpawnData> items, bool ignoreWard)
         {
             List<string> forbidden = Player.m_localPlayer.InInterior()
                 ? CreatureHelper.GetDungeonForbiddenCreatures()
@@ -176,7 +177,7 @@ namespace WizshBoneTwitchIntegration.Helpers
                 }
 
                 List<CreatureData> allowedCreatures = CreatureHelper.FindAllowedByConditions(item.creatureData)
-                    .FindAll(c => !forbidden.Contains(c.prefabName));
+                    .FindAll(c => !forbidden.Contains(c.prefabName) && (ignoreWard || !CreatureHelper.IsWorldPositionInSafeZone(c)));
 
                 if (allowedCreatures.Count == item.creatureData.Count)
                 {

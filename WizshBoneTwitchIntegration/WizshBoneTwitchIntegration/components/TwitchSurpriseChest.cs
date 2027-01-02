@@ -218,7 +218,7 @@ namespace WizshBoneTwitchIntegration.Components
             // A chest saved before ids were stored gets its id written now.
             baseData?.SetRedeemId(redeem.id);
 
-            WriteData(SurpriseChestHelper.RollLoot(redeem.chestData), TwitchBasePersistentData.ReadRedeemerId(m_netView.GetZDO()), redeemerName, redeemTitle, redeem.ignoreWard);
+            WriteData(SurpriseChestHelper.RollLoot(redeem.chestData, redeem.ignoreWard), TwitchBasePersistentData.ReadRedeemerId(m_netView.GetZDO()), redeemerName, redeemTitle, redeem.ignoreWard);
             TryLoad();
         }
 

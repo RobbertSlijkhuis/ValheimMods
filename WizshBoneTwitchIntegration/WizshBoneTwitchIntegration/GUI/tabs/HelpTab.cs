@@ -77,16 +77,14 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 "\n- Safezones: the Twitch Ward recipe and behavior, and safezones on traders and boats" +
                 "\n\nSettings save automatically; there's no Save button anywhere in this mod.",
             ["Safezones"] =
-                "Safezones can be put on boats, wards and traders. While the streamer is inside one, redeems " +
-                "are blocked unless \"Ignore safezone\" is enabled on that redeem." +
-                "\n\nOnly a Twitch Ward also protects against spawned creatures. It can push them out and burn them; you can change both " +
-                "on the ward itself. While pushing is on, their attacks can't hurt anyone inside. Lingering effects, like a poison cloud " +
-                "or an explosion after the creature has died, still can." +
-                "\n\nNormal Valheim creatures, and creatures from a redeem with \"Ignore safezone\", are never stopped." +
-                "\n\nSome redeems will not spawn anything inside a safezone, and they stop completely as soon as the " +
-                "player enters one." +
-                "\n\nIf a safezone ever seems stuck, use the \"Unstuck safezones\" button above." +
-                "\n\n\"Debug mode\" visualizes their bounds, and the bounds of any active weather zone or timed terrain edit, in-game as a wireframe outline. It also floats a countdown over timed redeem objects (boats, weather zones, ...).",
+                "Safezones can be put on boats, wards and traders. While the streamer is inside one, redeems are blocked. " +
+                "While the streamer is outside, creatures, surprise chests, meteors, traps and the like don't pick a spot inside one. " +
+                "Meteors, smites and the like also stop as soon as the streamer enters one." +
+                "\n\nOnly a Twitch Ward also protects against spawned creatures: it can push them out, which also stops their attacks, " +
+                "and burn them. You can change both on the ward itself. Lingering effects, like a poison cloud or an explosion after " +
+                "the creature has died, can still hurt anyone inside. Normal Valheim creatures are never stopped." +
+                "\n\nRedeems with \"Ignore safezone\" enabled ignore all of this." +
+                "\n\nIf a safezone seems stuck, use the \"Unstuck safezones\" button above. \"Debug mode\" shows the bounds of safezones in-game.",
             ["Commands"] =
                 "If a redeem leaves something behind that gets in your way, you can clean it up with the remove commands. " +
                 "Open the in-game console (F5) and type one of them. They only remove things spawned by this mod, never " +

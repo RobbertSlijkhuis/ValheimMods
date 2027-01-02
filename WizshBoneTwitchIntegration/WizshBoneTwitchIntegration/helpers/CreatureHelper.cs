@@ -251,6 +251,13 @@ namespace WizshBoneTwitchIntegration.Helpers
                 throw new RedeemException("Player is in dungeon and redeem is not allowed", ExceptionType.Warning);
             }
 
+            // A fixed world position has no other spot to try. Before the loop, so nothing has spawned yet when it is refunded.
+            if (!redeem.ignoreWard && spawnList.Exists(c => c.amount > 0 && IsWorldPositionInSafeZone(c)))
+            {
+                customRewardEvent.RejectReason = "the spawn position is inside a Twitch safe zone!";
+                throw new RedeemException("World position is in a safe zone", ExceptionType.Warning);
+            }
+
             foreach (CreatureData creature in spawnList)
             {
                 if (IsAtMaxSpawned(creature))
@@ -300,7 +307,12 @@ namespace WizshBoneTwitchIntegration.Helpers
 
             spawnPosition = positionType == SpawnPositionType.WorldPosition
                 ? creatureData.positionOffset.ToVector()
-                : TransformHelper.UpdateSpawnLocation(positionType, transform, creatureData.positionOffset, positionRadius);
+                : TransformHelper.UpdateSpawnLocation(positionType, transform, creatureData.positionOffset, positionRadius, avoidSafeZones: !ignoreWard);
+
+            // Only when there was no spot outside: a surprise chest that itself stands in a safe zone by now (a ward built
+            // around it, a boat), or a fixed world position in one.
+            if (!ignoreWard && TwitchSafeZone.IsPointInSafeZone(spawnPosition))
+                return;
 
             Quaternion spawnRotation = creatureData.facePlayer
                 ? TransformHelper.FacePlayer(spawnPosition, transform.rotation)
@@ -466,6 +478,14 @@ namespace WizshBoneTwitchIntegration.Helpers
                 return false;
 
             parentCreatureData = ownerData.Settings;
+
+            // Tamed in the game instead of by its redeem: its children are friendly too. On a copy, the summoner keeps its own.
+            if (!parentCreatureData.friendly && owner.IsTamed())
+            {
+                parentCreatureData = parentCreatureData.Clone<CreatureData>();
+                parentCreatureData.friendly = true;
+            }
+
             redeemerName = ownerData.RedeemerName;
             redeemTitle = ownerData.RedeemTitle;
             redeemId = ownerData.RedeemId;
@@ -593,42 +613,87 @@ namespace WizshBoneTwitchIntegration.Helpers
 
         public static List<string> GetDungeonForbiddenCreatures()
         {
-            string dungeonType = EnvMan.instance.GetCurrentEnvironment().m_name;
+            Location location = Location.GetZoneLocation(Player.m_localPlayer.transform.position);
+            string dungeonType = location != null ? Utils.GetPrefabName(location.gameObject) : null;
 
             List<string> notAllowedList = new List<string>
             {
-                ValheimCreatureType.Greydwarf_Elite,
                 ValheimCreatureType.Abomination,
                 ValheimCreatureType.Bjorn,
                 ValheimCreatureType.BonemawSerpent,
-                ValheimCreatureType.Deathsquito,
                 ValheimCreatureType.Gjall,
                 ValheimCreatureType.GoblinBrute,
-                ValheimCreatureType.StoneGolem,
+                ValheimCreatureType.Greydwarf_Elite,
                 ValheimCreatureType.Hatchling,
                 ValheimCreatureType.Lox,
                 ValheimCreatureType.SeekerBrute,
                 ValheimCreatureType.Serpent,
+                ValheimCreatureType.StoneGolem,
                 ValheimCreatureType.Troll,
                 ValheimCreatureType.Unbjorn,
+                ValheimCreatureType.Morgen,
+                ValheimCreatureType.Morgen_NonSleeping,
+                ValheimCreatureType.Moose,
+                ValheimCreatureType.Barka,
+                ValheimCreatureType.JotunWarrior,
+                ValheimCreatureType.JotunWarriorDualWield,
+                ValheimCreatureType.JotunWitch,
+                ValheimCreatureType.TrollFrost,
+                ValheimCreatureType.Troll_Summoned,
+                ValheimCreatureType.Volture,
+                ValheimCreatureType.Moose_spiritcaller,
+                ValheimCreatureType.Bjorn_spiritcaller,
             };
 
             switch (dungeonType)
             {
-                case nameof(DungeonType.FrostCave):
-                case nameof(DungeonType.HowlingCavern):
-                    notAllowedList.Remove(ValheimCreatureType.StoneGolem);
+                case DungeonType.TrollCave:
+                    notAllowedList.Remove(ValheimCreatureType.Troll);
+                    notAllowedList.Remove(ValheimCreatureType.Troll_Summoned);
+                    notAllowedList.Remove(ValheimCreatureType.TrollFrost);
                     break;
-                case nameof(DungeonType.InfestedMine):
+                case DungeonType.BearCave:
+                    notAllowedList.Remove(ValheimCreatureType.Bjorn);
+                    notAllowedList.Remove(ValheimCreatureType.Bjorn_spiritcaller);
+                    break;
+                case DungeonType.MorgenCave1:
+                case DungeonType.MorgenCave2:
+                case DungeonType.MorgenCave3:
+                    notAllowedList.Remove(ValheimCreatureType.Morgen);
+                    notAllowedList.Remove(ValheimCreatureType.Morgen_NonSleeping);
+                    break;
+                case DungeonType.FrostCave:
+                case DungeonType.HowlingCavern:
+                    notAllowedList.Remove(ValheimCreatureType.Bjorn);
+                    notAllowedList.Remove(ValheimCreatureType.Bjorn_spiritcaller);
+                    notAllowedList.Remove(ValheimCreatureType.Hatchling);
+                    notAllowedList.Remove(ValheimCreatureType.GoblinBrute);
+                    notAllowedList.Remove(ValheimCreatureType.Greydwarf_Elite);
+                    notAllowedList.Remove(ValheimCreatureType.Moose);
+                    notAllowedList.Remove(ValheimCreatureType.Moose_spiritcaller);
                     notAllowedList.Remove(ValheimCreatureType.SeekerBrute);
                     notAllowedList.Remove(ValheimCreatureType.StoneGolem);
+                    notAllowedList.Remove(ValheimCreatureType.JotunWarrior);
+                    notAllowedList.Remove(ValheimCreatureType.JotunWarriorDualWield);
+                    notAllowedList.Remove(ValheimCreatureType.JotunWitch);
                     break;
-                case nameof(DungeonType.Queen):
-                    notAllowedList.Remove(ValheimCreatureType.Bat);
-                    notAllowedList.Remove(ValheimCreatureType.Deathsquito);
-                    notAllowedList.Remove(ValheimCreatureType.Gjall);
-                    notAllowedList.Remove(ValheimCreatureType.StoneGolem);
+                case DungeonType.InfestedMine1:
+                case DungeonType.InfestedMine2:
+                    notAllowedList.Remove(ValheimCreatureType.Bjorn);
+                    notAllowedList.Remove(ValheimCreatureType.Bjorn_spiritcaller);
+                    notAllowedList.Remove(ValheimCreatureType.Hatchling);
+                    notAllowedList.Remove(ValheimCreatureType.GoblinBrute);
+                    notAllowedList.Remove(ValheimCreatureType.Greydwarf_Elite);
+                    notAllowedList.Remove(ValheimCreatureType.Moose);
+                    notAllowedList.Remove(ValheimCreatureType.Moose_spiritcaller);
                     notAllowedList.Remove(ValheimCreatureType.SeekerBrute);
+                    notAllowedList.Remove(ValheimCreatureType.StoneGolem);
+                    notAllowedList.Remove(ValheimCreatureType.JotunWarrior);
+                    notAllowedList.Remove(ValheimCreatureType.JotunWarriorDualWield);
+                    notAllowedList.Remove(ValheimCreatureType.JotunWitch);
+                    break;
+                case DungeonType.Queen:
+                    notAllowedList.Clear();
                     break;
             }
 
@@ -706,6 +771,12 @@ namespace WizshBoneTwitchIntegration.Helpers
         public static List<CreatureData> FindAllowedByConditions(List<CreatureData> creatures)
         {
             return creatures.FindAll(c => ProgressionHelper.IsAllowed(c.unlockCondition, c.lockCondition));
+        }
+
+        /// <summary>Whether the creature has a fixed world position that is inside a safe zone. It has no other spot to spawn at.</summary>
+        public static bool IsWorldPositionInSafeZone(CreatureData creature)
+        {
+            return creature.position == SpawnPositionType.WorldPosition && TwitchSafeZone.IsPointInSafeZone(creature.positionOffset.ToVector());
         }
 
         // The creatures a SpawnCreature redeem fires: the whole list (already filtered on the conditions), or with

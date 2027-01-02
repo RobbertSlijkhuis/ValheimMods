@@ -185,7 +185,7 @@ namespace WizshBoneTwitchIntegration.Extensions
             // A redeem that ignores safe zones isn't stopped by the streamer entering one, nor kept from spawning inside one.
             Func<bool> shouldAbortAll = ignoreWard ? null : (Func<bool>)TwitchSafeZone.IsLocalPlayerInSafeZone;
 
-            return RunAndCleanUp(spawnAbility, SpawnLoop(spawnAbility, toSpawn, selectPrefab, shouldAbortAll, onInstantiated, spawnAbilityData.randomRotation, !spawnAbilityData.noSpawnEffect, spawnAbilityData.batchSize, checkSafeZone: !ignoreWard));
+            return RunAndCleanUp(spawnAbility, SpawnLoop(spawnAbility, toSpawn, selectPrefab, shouldAbortAll, onInstantiated, spawnAbilityData.randomRotation, !spawnAbilityData.noSpawnEffect, spawnAbilityData.batchSize, avoidsSafeZone: prefab => !ignoreWard));
         }
 
         // Creatures summoned by another creature's own vanilla SpawnAbility (a Warlock/Oozer/Gjall's
@@ -212,10 +212,17 @@ namespace WizshBoneTwitchIntegration.Extensions
                 CreatureHelper.ApplyInheritedScaling(gameObject, prefab, parentCreatureData, redeemerName, redeemTitle, redeemId, ignoreWard, spawner);
             };
 
+            // The same creatures a ward acts on: a tamed (friendly) one, or one whose redeem ignores safe zones, may summon
+            // inside one. Looked up once, as the summoner can be gone before the loop ends.
+            bool isWardTarget = TwitchSafeZone.IsWardTargetCreature(owner.gameObject);
+
+            // Only creatures are kept out of a safe zone. An area or projectile is an attack, which only a ward stops.
+            Func<GameObject, bool> avoidsSafeZone = prefab => isWardTarget && prefab.GetComponent<Character>() != null;
+
             // Anything else it spawns (an area, a projectile) gets the summoner's settings while it is created.
             return RedeemSourceHelper.RunAs(
                 RedeemSourceHelper.FromCreature(owner),
-                RunAndCleanUp(spawnAbility, SpawnLoop(spawnAbility, toSpawn, selectPrefab, null, onInstantiated, randomRotation: true, createSpawnEffect: true, batchSize: 1, checkSafeZone: false)));
+                RunAndCleanUp(spawnAbility, SpawnLoop(spawnAbility, toSpawn, selectPrefab, null, onInstantiated, randomRotation: true, createSpawnEffect: true, batchSize: 1, avoidsSafeZone: avoidsSafeZone)));
         }
 
         // Runs the spawn loop and removes the spawner afterwards, however the loop ends: done, stopped by a safe zone, or
@@ -239,11 +246,11 @@ namespace WizshBoneTwitchIntegration.Extensions
         // terrain-snap, instantiate, skills-copy/m_levelUpSettings, m_commandOnSpawn,
         // m_wakeUpAnimation, alert/aggro propagation, SetupAoe, spawn effects/delay (the self-destroy is in
         // RunAndCleanUp).
-        // selectPrefab and onInstantiated are the two seams where the redeem-shower overload above
+        // selectPrefab, avoidsSafeZone and onInstantiated are the seams where the redeem-shower overload above
         // and the creature-summon-inheritance overload diverge - everything else here is identical
         // vanilla-parity logic shared by both, so a future terrain-snap/targeting fix only needs to
         // land once.
-        private static IEnumerator SpawnLoop(SpawnAbility spawnAbility, int toSpawn, Func<int, int, GameObject> selectPrefab, Func<bool> shouldAbortAll, Action<GameObject, GameObject> onInstantiated, bool randomRotation, bool createSpawnEffect, int batchSize, bool checkSafeZone)
+        private static IEnumerator SpawnLoop(SpawnAbility spawnAbility, int toSpawn, Func<int, int, GameObject> selectPrefab, Func<bool> shouldAbortAll, Action<GameObject, GameObject> onInstantiated, bool randomRotation, bool createSpawnEffect, int batchSize, Func<GameObject, bool> avoidsSafeZone)
         {
             if (spawnAbility.m_initialSpawnDelay > 0f)
                 yield return new WaitForSeconds(spawnAbility.m_initialSpawnDelay);
@@ -314,10 +321,10 @@ namespace WizshBoneTwitchIntegration.Extensions
                         continue;
                 }
 
-                if (checkSafeZone && TwitchSafeZone.IsPointInSafeZone(spawnPoint))
-                    continue;
-
                 GameObject prefab = selectPrefab(i, toSpawn);
+
+                if (avoidsSafeZone(prefab) && TwitchSafeZone.IsPointInSafeZone(spawnPoint))
+                    continue;
 
                 if (spawnAbility.m_maxSpawned > 0)
                 {
