@@ -55,10 +55,19 @@ namespace WizshBoneTwitchIntegration.Gui
         /// <summary>Defensive copy of the current selection.</summary>
         public List<string> SelectedValues => new List<string>(m_selected);
 
+        /// <summary>The row's "All" button, if it has one: it is switched on and off together with the checklist.</summary>
+        public Button ApplyToAllButton { get; set; }
+
         public bool Interactable
         {
             get => m_toggleButton != null && m_toggleButton.interactable;
-            set { if (m_toggleButton != null) m_toggleButton.interactable = value; }
+            set
+            {
+                if (m_toggleButton != null)
+                    m_toggleButton.interactable = value;
+                if (ApplyToAllButton != null)
+                    ApplyToAllButton.interactable = value;
+            }
         }
 
         /// <summary>

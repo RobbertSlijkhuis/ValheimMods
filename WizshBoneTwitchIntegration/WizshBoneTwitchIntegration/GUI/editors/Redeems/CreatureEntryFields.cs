@@ -17,6 +17,9 @@ namespace WizshBoneTwitchIntegration.Gui
     /// </summary>
     internal static class CreatureEntryFields
     {
+        // What the color rows show for a creature without a color of its own.
+        private const string DefaultColor = "#ffffff";
+
         public static readonly string[] TabNames = { "General", "Appearance", "Behavior", "Spawn" };
 
         // SpawnPositionType.Undefined is a "not set" marker, not a real choice, so it isn't listed.
@@ -63,22 +66,31 @@ namespace WizshBoneTwitchIntegration.Gui
         /// <see cref="Label"/>. <paramref name="allowDropsDefault"/> is only what the Allow drops reset
         /// button restores; the toggle's value itself comes from the entry. <paramref name="generalHead"/>
         /// lets a form put its own rows at the top of the General tab (e.g. SurpriseChest's Loot type).
+        /// <paramref name="getCreature"/> gives an entry's creature, or null when it has none: those
+        /// entries are skipped by the All buttons. Prefab name has no All button, since it would make
+        /// every entry the same creature. <paramref name="amountToAll"/> replaces Amount's All button
+        /// action for a list whose other entries have an amount too (SurpriseChest's items).
         /// </summary>
         public static void BuildTabbed<TEntry>(EntryListEditor<TEntry> list, GameObject cardRoot, CreatureData creature,
-            Action onLabelChanged, bool allowDropsDefault = false, Action<Step2RowLayout> generalHead = null)
+            Func<TEntry, CreatureData> getCreature, Action onLabelChanged, bool allowDropsDefault = false, Action<Step2RowLayout> generalHead = null,
+            Action amountToAll = null)
             where TEntry : CloneableData, new()
         {
             GameObject[] roots = list.BuildTabs(cardRoot, TabNames);
             var layouts = new Step2RowLayout[roots.Length];
+            var rows = new EntrySettingRows<CreatureData>[roots.Length];
 
             for (int i = 0; i < roots.Length; i++)
+            {
                 layouts[i] = new Step2RowLayout(roots[i], list.CardContentTopY, list.CardContentWidth);
+                rows[i] = list.Rows(layouts[i], creature, getCreature);
+            }
 
             Toggle commandable = null;
             Action refreshEquipItems = null;
 
             generalHead?.Invoke(layouts[0]);
-            BuildGeneralTab(layouts[0], creature, onLabelChanged, allowDropsDefault, onPrefabPicked: () =>
+            BuildGeneralTab(layouts[0], rows[0], creature, onLabelChanged, allowDropsDefault, onPrefabPicked: () =>
             {
                 // A newly picked creature starts with what the base game has for it.
                 creature.commandable = RedeemPrefabCatalog.IsCommandableCreature(creature.prefabName);
@@ -88,16 +100,17 @@ namespace WizshBoneTwitchIntegration.Gui
                     commandable.isOn = creature.commandable;
 
                 refreshEquipItems?.Invoke();
-            });
-            refreshEquipItems = BuildAppearanceTab(layouts[1], creature);
-            commandable = BuildBehaviorTab(layouts[2], creature);
-            BuildSpawnTab(layouts[3], creature);
+            }, amountToAll);
+            refreshEquipItems = BuildAppearanceTab(layouts[1], rows[1], creature);
+            commandable = BuildBehaviorTab(layouts[2], rows[2], creature);
+            BuildSpawnTab(layouts[3], rows[3], creature);
 
             for (int i = 0; i < layouts.Length; i++)
                 list.SetTabContentHeight(i, Mathf.Abs(layouts[i].CurrentY));
         }
 
-        private static void BuildGeneralTab(Step2RowLayout layout, CreatureData creature, Action onLabelChanged, bool allowDropsDefault, Action onPrefabPicked)
+        private static void BuildGeneralTab(Step2RowLayout layout, EntrySettingRows<CreatureData> rows, CreatureData creature, Action onLabelChanged,
+            bool allowDropsDefault, Action onPrefabPicked, Action amountToAll)
         {
             string firstPrefab = RedeemPrefabCatalog.CreaturePrefabs.Count > 0 ? RedeemPrefabCatalog.CreaturePrefabs[0].Value : null;
 
@@ -124,71 +137,67 @@ namespace WizshBoneTwitchIntegration.Gui
                 },
                 defaultValue: firstPrefab);
 
-            layout.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
-                creature.announceMessage ?? "", "Optional announcement", v => creature.announceMessage = v, defaultValue: "");
+            rows.TextRow("Announcement message", $"Shown on screen when triggered. {Emphasis.Of("{{user}}")} is replaced with the redeemer's name.",
+                c => ref c.announceMessage, "Optional announcement");
 
             layout.PairRow(
-                () => layout.IntRow("Amount", "How many of this creature to spawn.",
-                    creature.amount, v =>
-                    {
-                        creature.amount = v;
-                        onLabelChanged?.Invoke();
-                    },
-                    defaultValue: 1),
-                () => layout.IntRow("Max spawned", "This creature is not spawned while this many of it, spawned by redeems, already exist within 100 m of the player. 0 = no limit.",
-                    creature.maxSpawned, v => creature.maxSpawned = v, defaultValue: 0, min: 0));
+                () => rows.IntRow("Amount", "How many of this creature to spawn.",
+                    c => ref c.amount, defaultValue: 1, onChanged: onLabelChanged, applyToAll: amountToAll),
+                () => rows.IntRow("Max spawned", "This creature is not spawned while this many of it, spawned by redeems, already exist within 100 m of the player. 0 = no limit.",
+                    c => ref c.maxSpawned, defaultValue: 0, min: 0));
 
             layout.PairRow(
-                () => layout.IntRow("Level", "Star level of the creature (1 = none, up to 10 = max).",
-                    creature.level, v => creature.level = v, defaultValue: 1, min: 1, max: 10),
-                () => layout.FloatRow("Max health", "Replaces the creature's maximum health. 0 = the creature's own. Health scaling from the profile settings is applied on top.",
-                    creature.maxHealth, v => creature.maxHealth = v, defaultValue: 0f, min: 0f, max: 1000000f));
+                () => rows.IntRow("Level", "Star level of the creature (1 = none, up to 10 = max).",
+                    c => ref c.level, defaultValue: 1, min: 1, max: 10),
+                () => rows.FloatRow("Max health", "Replaces the creature's maximum health. 0 = the creature's own. Health scaling from the profile settings is applied on top.",
+                    c => ref c.maxHealth, defaultValue: 0f, min: 0f, max: 1000000f));
 
             layout.PairRow(
-                () => layout.FloatRow("Health scale", "Overrides how strongly this creature's health scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
-                    creature.healthScale, v => creature.healthScale = v, defaultValue: 0f, min: 0f),
-                () => layout.FloatRow("Damage scale", "Overrides how strongly this creature's damage scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
-                    creature.damageScale, v => creature.damageScale = v, defaultValue: 0f, min: 0f));
+                () => rows.FloatRow("Health scale", "Overrides how strongly this creature's health scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
+                    c => ref c.healthScale, defaultValue: 0f, min: 0f),
+                () => rows.FloatRow("Damage scale", "Overrides how strongly this creature's damage scales with the player's progression. 0 = use the profile setting. Only applies when creature scaling is on in Settings.",
+                    c => ref c.damageScale, defaultValue: 0f, min: 0f));
 
             layout.PairRow(
-                () => layout.ToggleRow("Is boss", "Treats the creature as a boss (boss health bar and music).",
-                    creature.isBoss, v => creature.isBoss = v, defaultValue: false),
-                () => layout.ToggleRow("Allow drops", "Whether the creature drops its loot when killed. Off by default to prevent loot farming.",
-                    creature.allowDrops, v => creature.allowDrops = v, defaultValue: allowDropsDefault));
+                () => rows.ToggleRow("Is boss", "Treats the creature as a boss (boss health bar and music).",
+                    c => ref c.isBoss, defaultValue: false),
+                () => rows.ToggleRow("Allow drops", "Whether the creature drops its loot when killed. Off by default to prevent loot farming.",
+                    c => ref c.allowDrops, defaultValue: allowDropsDefault));
 
             layout.PairRow(
-                () => layout.ToggleRow("Rename", $"Whether the creature gets the {Emphasis.Of("Name")} on the right (or the redeemer's name when that is empty). Off keeps the creature's own name.",
-                    creature.rename, v => creature.rename = v, defaultValue: true),
-                () => layout.TextRow("Name", "The name shown for the creature. Leave empty to use the redeemer's name.",
-                    creature.name ?? "", "Redeemer's name", v => creature.name = string.IsNullOrEmpty(v) ? null : v, defaultValue: ""));
+                () => rows.ToggleRow("Rename", $"Whether the creature gets the {Emphasis.Of("Name")} on the right (or the redeemer's name when that is empty). Off keeps the creature's own name.",
+                    c => ref c.rename, defaultValue: true),
+                () => rows.TextRow("Name", "The name shown for the creature. Leave empty to use the redeemer's name.",
+                    c => ref c.name, "Redeemer's name", emptyAsNull: true));
         }
 
         // Returns the action that fits Equip items to the current prefab, for when the prefab changes.
-        private static Action BuildAppearanceTab(Step2RowLayout layout, CreatureData creature)
+        private static Action BuildAppearanceTab(Step2RowLayout layout, EntrySettingRows<CreatureData> rows, CreatureData creature)
         {
-            BuildColorRow(layout, creature);
+            BuildColorRow(layout, rows, creature);
 
             layout.PairRow(
-                () => layout.FloatRow("Size", "Overall size multiplier of the creature.",
-                    creature.size, v => creature.size = v, defaultValue: 1f),
-                () => layout.ToggleRow("Force color", $"Makes the {Emphasis.Of("Color")} above win even when the redeemer is a registered viewer with their own personal color. Off by default, so a viewer's own color takes priority.",
-                    creature.forceColor, v => creature.forceColor = v, defaultValue: false));
+                () => rows.FloatRow("Size", "Overall size multiplier of the creature.",
+                    c => ref c.size, defaultValue: 1f),
+                () => rows.ToggleRow("Force color", $"Makes the {Emphasis.Of("Color")} above win even when the redeemer is a registered viewer with their own personal color. Off by default, so a viewer's own color takes priority.",
+                    c => ref c.forceColor, defaultValue: false));
 
             // The row keeps this list for its reset button too, so a prefab change refills it in place
             // instead of handing the row a new one.
             var equipOptions = new List<DropdownOption>();
 
-            SearchableChecklist equipItems = layout.ChecklistRow("Equip items",
+            SearchableChecklist equipItems = rows.ChecklistRow("Equip items",
                 "Items the creature wears or holds, e.g. a helmet or a tankard. They are added to the creature's inventory and equipped; the slot is chosen by the item type and replaces whatever was there. A held item can be swapped out for a weapon when the creature has a target. Only available for Skeletons and Draugr (Draugr: held items and helmets only), and only lists the items this creature can use; picking another creature removes the ones it can't.",
-                equipOptions, creature.equipItems ?? new List<string>(), v => creature.equipItems = v);
+                equipOptions, c => ref c.equipItems,
+                hasSetting: c => CreatureGearHelper.IsGearSupported(c.prefabName),
+                canUse: (c, item) => RedeemPrefabCatalog.CanEquip(c.prefabName, item));
 
             Action refresh = () => RefreshEquipItems(equipItems, equipOptions, creature);
             refresh();
 
-            List<string> removeValues = creature.removeEquipment ?? (creature.removeEquipment = new List<string>());
-            layout.ChecklistRow("Remove equipment",
+            rows.ChecklistRow("Remove equipment",
                 $"Parts of the creature's default loadout to take away before the {Emphasis.Of("Equip items")} are equipped. Removed items leave its inventory, so it can't use them again. Warning: removing weapons also removes a creature's natural attacks and can leave it unable to attack. A weapon you add above sits alongside its default weapons unless you remove those too.",
-                RemoveEquipmentOptions, removeValues, v => creature.removeEquipment = v);
+                RemoveEquipmentOptions, c => ref c.removeEquipment);
 
             return refresh;
         }
@@ -224,113 +233,103 @@ namespace WizshBoneTwitchIntegration.Gui
         }
 
         // Returns the Commandable toggle, which changes along with the prefab.
-        private static Toggle BuildBehaviorTab(Step2RowLayout layout, CreatureData creature)
+        private static Toggle BuildBehaviorTab(Step2RowLayout layout, EntrySettingRows<CreatureData> rows, CreatureData creature)
         {
             Toggle commandable = null;
 
             layout.PairRow(
-                () => layout.ToggleRow("Friendly", "Whether the creature is friendly toward the player.",
-                    creature.friendly, v => creature.friendly = v, defaultValue: false),
-                () => commandable = layout.ToggleRow("Commandable", $"Requires {Emphasis.Of("Friendly")} to be enabled. Whether the player can command this creature. Picking a creature sets this to what the game itself has for it.",
-                    creature.commandable, v => creature.commandable = v, getDefault: () => RedeemPrefabCatalog.IsCommandableCreature(creature.prefabName)));
+                () => rows.ToggleRow("Friendly", "Whether the creature is friendly toward the player.",
+                    c => ref c.friendly, defaultValue: false),
+                () => commandable = rows.ToggleRow("Commandable", $"Requires {Emphasis.Of("Friendly")} to be enabled. Whether the player can command this creature. Picking a creature sets this to what the game itself has for it.",
+                    c => ref c.commandable, getDefault: () => RedeemPrefabCatalog.IsCommandableCreature(creature.prefabName)));
 
             layout.PairRow(
-                () => layout.ToggleRow("Fully passive", "The creature never targets anything and nothing targets it, not even wild monsters. Players can still kill it manually.",
-                    creature.fullyPassive, v => creature.fullyPassive = v, defaultValue: false),
-                () => layout.ToggleRow("Always follow owner", $"Requires {Emphasis.Of("Friendly")} to be enabled. The creature always follows the player, independent of {Emphasis.Of("Commandable")}, and keeps closing the distance instead of stopping a few meters away.",
-                    creature.alwaysFollowOwner, v => creature.alwaysFollowOwner = v, defaultValue: false));
+                () => rows.ToggleRow("Fully passive", "The creature never targets anything and nothing targets it, not even wild monsters. Players can still kill it manually.",
+                    c => ref c.fullyPassive, defaultValue: false),
+                () => rows.ToggleRow("Always follow owner", $"Requires {Emphasis.Of("Friendly")} to be enabled. The creature always follows the player, independent of {Emphasis.Of("Commandable")}, and keeps closing the distance instead of stopping a few meters away.",
+                    c => ref c.alwaysFollowOwner, defaultValue: false));
 
             layout.PairRow(
-                () => layout.ToggleRow("Mist vision", "Whether the creature can see through Mist when looking for targets. Off lets Mist hide the player from it.",
-                    creature.mistVision, v => creature.mistVision = v, defaultValue: true),
-                () => layout.ToggleRow("Allow damage structures", "Whether the creature's attacks can damage buildings and other structures. Turn off to stop it wrecking a base.",
-                    creature.allowDamageStructures, v => creature.allowDamageStructures = v, defaultValue: true));
+                () => rows.ToggleRow("Mist vision", "Whether the creature can see through Mist when looking for targets. Off lets Mist hide the player from it.",
+                    c => ref c.mistVision, defaultValue: true),
+                () => rows.ToggleRow("Allow damage structures", "Whether the creature's attacks can damage buildings and other structures. Turn off to stop it wrecking a base.",
+                    c => ref c.allowDamageStructures, defaultValue: true));
 
             layout.PairRow(
-                () => layout.FloatRow("Idle sound interval", $"Seconds between the creature's idle sound effect (e.g. a Fuling's laugh); it then always plays instead of the default ~50% chance. 0 = the creature's default behavior. Ignored when {Emphasis.Of("Mute sounds")} is on.",
-                    creature.idleSoundInterval, v => creature.idleSoundInterval = v, defaultValue: 0f, min: 0f),
-                () => layout.ToggleRow("Mute sounds", "Stops the creature from making its idle sound effect (e.g. a Fuling's laugh) and its alert sound (e.g. a roar when it notices you) at all.",
-                    creature.muteIdleSound, v => creature.muteIdleSound = v, defaultValue: false));
+                () => rows.FloatRow("Idle sound interval", $"Seconds between the creature's idle sound effect (e.g. a Fuling's laugh); it then always plays instead of the default ~50% chance. 0 = the creature's default behavior. Ignored when {Emphasis.Of("Mute sounds")} is on.",
+                    c => ref c.idleSoundInterval, defaultValue: 0f, min: 0f),
+                () => rows.ToggleRow("Mute sounds", "Stops the creature from making its idle sound effect (e.g. a Fuling's laugh) and its alert sound (e.g. a roar when it notices you) at all.",
+                    c => ref c.muteIdleSound, defaultValue: false));
 
             layout.PairRow(
-                () => layout.ToggleRow("Talks", $"Whether the creature says something above its head. Needs a {Emphasis.Of("Talk message")} below.",
-                    creature.talks, v => creature.talks = v, defaultValue: false),
-                () => layout.FloatRow("Talk interval", "Seconds between messages. An interval of 3 or more repeats the message(s) for as long as the creature lives; anything below 3 says it just once.",
-                    creature.talkInterval, v => creature.talkInterval = v, defaultValue: 0f, min: 0f));
+                () => rows.ToggleRow("Talks", $"Whether the creature says something above its head. Needs a {Emphasis.Of("Talk message")} below.",
+                    c => ref c.talks, defaultValue: false),
+                () => rows.FloatRow("Talk interval", "Seconds between messages. An interval of 3 or more repeats the message(s) for as long as the creature lives; anything below 3 says it just once.",
+                    c => ref c.talkInterval, defaultValue: 0f, min: 0f));
 
-            layout.TextRow("Talk message", $"What the creature says. Separate several messages with a semicolon (;). {Emphasis.Of("{{user}}")} is replaced with the redeemer's name. Leave empty for none. Only used when {Emphasis.Of("Talks")} is on. On a redeem that asks the viewer for input, the viewer's message replaces this.",
-                creature.talkMessage ?? "", "Optional message", v => creature.talkMessage = string.IsNullOrEmpty(v) ? null : v, defaultValue: "");
+            rows.TextRow("Talk message", $"What the creature says. Separate several messages with a semicolon (;). {Emphasis.Of("{{user}}")} is replaced with the redeemer's name. Leave empty for none. Only used when {Emphasis.Of("Talks")} is on. On a redeem that asks the viewer for input, the viewer's message replaces this.",
+                c => ref c.talkMessage, "Optional message", emptyAsNull: true);
 
-            layout.FloatRow("Speed multiplier", "Multiplies the creature's walking and running speed (1 = normal speed).",
-                creature.speedMultiplier, v => creature.speedMultiplier = v, defaultValue: 1f, min: 0f);
+            rows.FloatRow("Speed multiplier", "Multiplies the creature's walking and running speed (1 = normal speed).",
+                c => ref c.speedMultiplier, defaultValue: 1f, min: 0f);
 
             return commandable;
         }
 
-        private static void BuildSpawnTab(Step2RowLayout layout, CreatureData creature)
+        private static void BuildSpawnTab(Step2RowLayout layout, EntrySettingRows<CreatureData> rows, CreatureData creature)
         {
             List<DropdownOption> conditionOptions = RedeemWizard.GetAvailableConditionOptions();
             layout.PairRow(
-                () => layout.DropdownRow("Add condition", "The creature only spawns once this condition is met. None = always.",
-                    RedeemPrefabCatalog.EnsureIncludesCurrentValue(conditionOptions, creature.unlockCondition), creature.unlockCondition ?? "",
-                    v => creature.unlockCondition = v, defaultValue: ""),
-                () => layout.DropdownRow("Remove condition", "The creature no longer spawns once this condition is met. None = never removed.",
-                    RedeemPrefabCatalog.EnsureIncludesCurrentValue(conditionOptions, creature.lockCondition), creature.lockCondition ?? "",
-                    v => creature.lockCondition = v, defaultValue: ""));
+                () => rows.DropdownRow("Add condition", "The creature only spawns once this condition is met. None = always.",
+                    RedeemPrefabCatalog.EnsureIncludesCurrentValue(conditionOptions, creature.unlockCondition), c => ref c.unlockCondition, defaultValue: ""),
+                () => rows.DropdownRow("Remove condition", "The creature no longer spawns once this condition is met. None = never removed.",
+                    RedeemPrefabCatalog.EnsureIncludesCurrentValue(conditionOptions, creature.lockCondition), c => ref c.lockCondition, defaultValue: ""));
 
             List<DropdownOption> positionOptions = RedeemPrefabCatalog.EnsureIncludesCurrentValue(PositionOptions, creature.position);
             layout.PairRow(
-                () => layout.DropdownRow("Position", $"Where the creature spawns, relative to the player (or to the chest, for a chest's loot). World position treats the {Emphasis.Of("Position offset")} below as absolute world coordinates.",
-                    positionOptions, creature.position, v => creature.position = v,
+                () => rows.DropdownRow("Position", $"Where the creature spawns, relative to the player (or to the chest, for a chest's loot). World position treats the {Emphasis.Of("Position offset")} below as absolute world coordinates.",
+                    positionOptions, c => ref c.position,
                     defaultValue: SpawnPositionType.Random, showSearch: false),
-                () => layout.FloatRow("Position radius", "How far from the spawn point a creature can appear. Only used by the Random and Random flying positions.",
-                    creature.positionRadius, v => creature.positionRadius = v, defaultValue: 10f, min: 0f));
+                () => rows.FloatRow("Position radius", "How far from the spawn point a creature can appear. Only used by the Random and Random flying positions.",
+                    c => ref c.positionRadius, defaultValue: 10f, min: 0f));
 
-            PositionOffsetData offset = creature.positionOffset ?? (creature.positionOffset = new PositionOffsetData());
-            layout.Vector3Row("Position offset (X / Y / Z)", "Shifts the spawn point by this many meters, left to right: X (sideways), Y (up) and Z (forward). Ignored by the Random positions, except Random behind.",
-                new Vector3(offset.x, offset.y, offset.z), v =>
-                {
-                    offset.x = v.x;
-                    offset.y = v.y;
-                    offset.z = v.z;
-                });
+            creature.positionOffset ??= new PositionOffsetData();
+            rows.OffsetRow("Position offset (X / Y / Z)", "Shifts the spawn point by this many meters, left to right: X (sideways), Y (up) and Z (forward). Ignored by the Random positions, except Random behind.",
+                c => ref c.positionOffset);
 
-            layout.ToggleRow("Face player", "Whether the creature spawns facing the player instead of in a random direction.",
-                creature.facePlayer, v => creature.facePlayer = v, defaultValue: false);
+            rows.ToggleRow("Face player", "Whether the creature spawns facing the player instead of in a random direction.",
+                c => ref c.facePlayer, defaultValue: false);
         }
 
         // Color + Emission color on one row. The emission is "linked" to the main color while
         // CreatureData.emissionColor is empty: its swatch then follows the main swatch, and picking
         // (or resetting to) the main color stores null so a later main-color change keeps the glow in
         // step. Same behavior as ViewerEditDialog.
-        private static void BuildColorRow(Step2RowLayout layout, CreatureData creature)
+        private static void BuildColorRow(Step2RowLayout layout, EntrySettingRows<CreatureData> rows, CreatureData creature)
         {
-            const string defaultColor = "#ffffff";
             GameObject emissionSwatch = null;
 
+            // An emission that follows Color shows the main color.
+            Action paintFollowingEmission = () =>
+            {
+                if (string.IsNullOrEmpty(creature.emissionColor))
+                    SetSwatchColor(emissionSwatch, creature.color ?? DefaultColor);
+            };
+
             layout.PairRow(
-                () => layout.ColorRow("Color", "Overrides the creature's color. Leave default for no override.",
-                    creature.color ?? defaultColor, v =>
-                    {
-                        creature.color = v;
+                () => rows.ColorRow("Color", "Overrides the creature's color. Leave default for no override.",
+                    creature.color ?? DefaultColor, c => c.color, (c, v) => c.color = v, defaultValue: DefaultColor, onChanged: paintFollowingEmission),
+                () => emissionSwatch = rows.ColorRow("Emission color", $"Overrides the color of the creature's glow. Follows {Emphasis.Of("Color")} until a different color is picked here.",
+                    string.IsNullOrEmpty(creature.emissionColor) ? creature.color ?? DefaultColor : creature.emissionColor,
+                    c => c.emissionColor, SetEmissionColor, defaultValue: "", onChanged: paintFollowingEmission));
+        }
 
-                        if (string.IsNullOrEmpty(creature.emissionColor))
-                            SetSwatchColor(emissionSwatch, v);
-                    },
-                    defaultValue: defaultColor),
-                () => emissionSwatch = layout.ColorRow("Emission color", $"Overrides the color of the creature's glow. Follows {Emphasis.Of("Color")} until a different color is picked here.",
-                    string.IsNullOrEmpty(creature.emissionColor) ? creature.color ?? defaultColor : creature.emissionColor, v =>
-                    {
-                        string mainColor = creature.color ?? defaultColor;
-                        bool follows = string.IsNullOrEmpty(v) || string.Equals(v, mainColor, StringComparison.OrdinalIgnoreCase);
-
-                        creature.emissionColor = follows ? null : v;
-
-                        // A reset hands back "", which the swatch itself can't paint.
-                        if (follows)
-                            SetSwatchColor(emissionSwatch, mainColor);
-                    },
-                    defaultValue: ""));
+        // An emission equal to the creature's own color is stored as null, so it follows that color.
+        // That goes for the All button too: an emission that follows Color makes every creature follow its own color.
+        private static void SetEmissionColor(CreatureData creature, string hex)
+        {
+            bool follows = string.IsNullOrEmpty(hex) || string.Equals(hex, creature.color ?? DefaultColor, StringComparison.OrdinalIgnoreCase);
+            creature.emissionColor = follows ? null : hex;
         }
 
         // CreateColorField's swatch has no "set color" API - paint the overlay Image the picker paints.

@@ -18,7 +18,12 @@ namespace WizshBoneTwitchIntegration.Gui
     /// </summary>
     internal class SpawnCreatureForm : IRedeemStep2Form
     {
-        private readonly EntryListEditor<CreatureData> m_list = new EntryListEditor<CreatureData>();
+        private readonly EntryListEditor<CreatureData> m_list;
+
+        public SpawnCreatureForm(ConfirmDialog confirmDialog)
+        {
+            m_list = new EntryListEditor<CreatureData>(confirmDialog);
+        }
 
         public void Build(GameObject parent)
         {
@@ -32,7 +37,7 @@ namespace WizshBoneTwitchIntegration.Gui
             // Prefab and Amount both appear in the left list's row label (see CreatureEntryFields.Label),
             // so the row is re-rendered whenever either changes. BuildTabbed also reports every tab's
             // content height, so the card and page scroll range always match the rendered rows.
-            CreatureEntryFields.BuildTabbed(m_list, cardRoot, creature, m_list.RefreshListLabels);
+            CreatureEntryFields.BuildTabbed(m_list, cardRoot, creature, entry => entry, m_list.RefreshListLabels);
         }
 
         public void Populate(RedeemData working)

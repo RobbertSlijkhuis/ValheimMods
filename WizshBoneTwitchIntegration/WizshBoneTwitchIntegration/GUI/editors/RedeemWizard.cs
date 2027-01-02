@@ -46,6 +46,9 @@ namespace WizshBoneTwitchIntegration.Gui
 
         // Step 1
         private readonly SelectorList m_effectList = new SelectorList();
+
+        // Owned by RedeemsTab, which also initialises it.
+        private ConfirmDialog m_confirmDialog;
         private readonly SelectorPreviewPanel m_previewPanel = new SelectorPreviewPanel();
 
         // Step 2
@@ -263,8 +266,9 @@ namespace WizshBoneTwitchIntegration.Gui
         /// <see cref="OpenCreate"/>/<see cref="OpenEdit"/>. Called once by
         /// <see cref="Tabs.RedeemsTab.Create"/>.
         /// </summary>
-        public GameObject Create(GameObject parent)
+        public GameObject Create(GameObject parent, ConfirmDialog confirmDialog)
         {
+            m_confirmDialog = confirmDialog;
             m_root = UIContainer.Create(parent, "RedeemWizard");
 
             BuildStepIndicator();
@@ -365,6 +369,7 @@ namespace WizshBoneTwitchIntegration.Gui
             // of this wizard, so hiding m_root doesn't close it and it's otherwise left open,
             // floating over whatever GUI shows next.
             GuiHelper.CloseOpenColorPicker();
+            m_confirmDialog.Hide();
             m_root.SetActive(false);
             OnFinished?.Invoke(toastMessage);
         }
@@ -603,9 +608,9 @@ namespace WizshBoneTwitchIntegration.Gui
             RegisterStep2Form(RedeemType.Root, new RootForm());
             RegisterStep2Form(RedeemType.LogRain, new LogRainForm());
             RegisterStep2Form(RedeemType.BoatRain, new BoatRainForm());
-            RegisterStep2Form(RedeemType.SpawnCreature, new SpawnCreatureForm());
-            RegisterStep2Form(RedeemType.StatusEffect, new StatusEffectForm());
-            RegisterStep2Form(RedeemType.SurpriseChest, new SurpriseChestForm());
+            RegisterStep2Form(RedeemType.SpawnCreature, new SpawnCreatureForm(m_confirmDialog));
+            RegisterStep2Form(RedeemType.StatusEffect, new StatusEffectForm(m_confirmDialog));
+            RegisterStep2Form(RedeemType.SurpriseChest, new SurpriseChestForm(m_confirmDialog));
         }
 
         private void RegisterStep2Form(string type, IRedeemStep2Form form)
@@ -1105,6 +1110,9 @@ namespace WizshBoneTwitchIntegration.Gui
             // on every transition rather than special-casing "was step 2" here.
             if (m_step == 2 && step != 2)
                 GuiHelper.CloseOpenColorPicker();
+
+            // Same for an entry list's "Apply to all?" question.
+            m_confirmDialog.Hide();
 
             m_step = step;
 

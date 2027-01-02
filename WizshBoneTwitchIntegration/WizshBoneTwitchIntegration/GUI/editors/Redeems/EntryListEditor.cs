@@ -43,6 +43,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private static readonly Color TabStripBackdropColor = new Color(0.07f, 0.06f, 0.05f, 1f);
 
         private readonly SelectorList m_selectorList = new SelectorList();
+        private readonly ConfirmDialog m_confirmDialog;
 
         private GameObject m_scrollContent;
         private GameObject m_listContent;
@@ -110,6 +111,12 @@ namespace WizshBoneTwitchIntegration.Gui
         public float CardContentTopY => 0f;
 
         private float CardWidth { get; set; }
+
+        /// <param name="confirmDialog">Asks before <see cref="ApplyToAll"/> overwrites the other entries.</param>
+        public EntryListEditor(ConfirmDialog confirmDialog)
+        {
+            m_confirmDialog = confirmDialog;
+        }
 
         /// <summary>
         /// Builds the list+card scaffold once as children of <paramref name="parent"/>, starting
@@ -519,6 +526,55 @@ namespace WizshBoneTwitchIntegration.Gui
         /// </summary>
         public void RefreshListLabels() => RefreshList();
 
+        /// <summary>
+        /// The setting rows for <paramref name="data"/>, the selected entry or a part of it.
+        /// <paramref name="getData"/> gives the same part of any entry, or null when it has none: the All
+        /// buttons skip those entries.
+        /// </summary>
+        public EntrySettingRows<TData> Rows<TData>(Step2RowLayout layout, TData data, Func<TEntry, TData> getData) where TData : CloneableData
+        {
+            return new EntrySettingRows<TData>(layout, data, (label, copy, hasSetting) => () => ApplyToAll(label,
+                entry => getData(entry) is TData other && (hasSetting == null || hasSetting(other)),
+                entry => copy(getData(entry))));
+        }
+
+        /// <summary>
+        /// Copies one setting of the selected entry to every other entry that has it, after asking.
+        /// </summary>
+        /// <param name="label">The setting's row title, for the dialog and the toast.</param>
+        /// <param name="hasSetting">Whether an entry has this setting; the others are skipped.</param>
+        /// <param name="copy">Writes the selected entry's value into the given entry. Lists and nested
+        /// data must be copied, not shared between the entries.</param>
+        public void ApplyToAll(string label, Func<TEntry, bool> hasSetting, Action<TEntry> copy)
+        {
+            // The selected entry already has the value, and its rows hold on to its lists.
+            TEntry selected = m_entries[m_selectedIndex];
+            List<TEntry> targets = m_entries.FindAll(entry => entry != selected && hasSetting(entry));
+
+            if (targets.Count == 0)
+            {
+                ToastNotifications.Show($"No other entry in the list has the setting '{label}'.", ToastType.Warning);
+                return;
+            }
+
+            string entries = targets.Count == 1 ? "1 other entry" : $"{targets.Count} other entries";
+            m_confirmDialog.Show(
+                "Apply to all?",
+                $"Apply this entry's '{label}' to {entries}? This replaces what they have now.",
+                onConfirm: () =>
+                {
+                    foreach (TEntry entry in targets)
+                        copy(entry);
+
+                    // A row's label can show the setting (e.g. Amount).
+                    RefreshList();
+                    ToastNotifications.Show($"'{label}' applied to {entries}.", ToastType.Success);
+                },
+                confirmText: "Apply",
+                // Doing anything else drops the question: the value it was asked for could change by then.
+                closeOnOtherInput: true);
+        }
+
         private void RefreshList()
         {
             var items = new List<(string Key, string Label)>();
@@ -542,6 +598,9 @@ namespace WizshBoneTwitchIntegration.Gui
 
         private void RefreshCard()
         {
+            // ApplyToAll's question belongs to the entry that was shown, also when the card changes without a click.
+            m_confirmDialog.Hide();
+
             GuiHelper.ClearContainer(m_cardRoot);
             m_formHeight = 0f;
 

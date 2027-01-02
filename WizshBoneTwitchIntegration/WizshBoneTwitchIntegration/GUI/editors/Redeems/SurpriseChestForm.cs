@@ -55,7 +55,7 @@ namespace WizshBoneTwitchIntegration.Gui
         }
 
         private readonly ConditionalWeakTable<SurpriseChestSpawnData, EntryMode> m_modes = new ConditionalWeakTable<SurpriseChestSpawnData, EntryMode>();
-        private readonly EntryListEditor<SurpriseChestSpawnData> m_list = new EntryListEditor<SurpriseChestSpawnData>();
+        private readonly EntryListEditor<SurpriseChestSpawnData> m_list;
 
         private RedeemData m_working;
 
@@ -66,6 +66,11 @@ namespace WizshBoneTwitchIntegration.Gui
         private InputField m_yeetChance;
 
         private SurpriseChestData Data => m_working.chestData;
+
+        public SurpriseChestForm(ConfirmDialog confirmDialog)
+        {
+            m_list = new EntryListEditor<SurpriseChestSpawnData>(confirmDialog);
+        }
 
         public void Build(GameObject parent)
         {
@@ -202,8 +207,9 @@ namespace WizshBoneTwitchIntegration.Gui
 
             // Creature entries use the creature form's tabs; the Loot type and Weight rows lead the
             // General tab. BuildTabbed reports every tab's height to the list.
-            CreatureEntryFields.BuildTabbed(m_list, cardRoot, entry.creatureData[0], m_list.RefreshListLabels,
-                allowDropsDefault: true, generalHead: general => BuildEntryHead(general, cardRoot, entry, isItem: false));
+            CreatureEntryFields.BuildTabbed(m_list, cardRoot, entry.creatureData[0], ShownCreature, m_list.RefreshListLabels,
+                allowDropsDefault: true, generalHead: general => BuildEntryHead(general, cardRoot, entry, isItem: false),
+                amountToAll: () => AmountToAll(entry.creatureData[0].amount));
         }
 
         // The Loot type and Weight rows every entry starts with, whichever loot type it is.
@@ -218,13 +224,28 @@ namespace WizshBoneTwitchIntegration.Gui
                 },
                 defaultValue: CreatureType, showSearch: false);
 
-            layout.FloatRow("Weight", $"How likely this entry is picked when {Emphasis.Of("Pick loot at random")} is on, relative to the other entries. A weight of 3 comes up three times as often as 1, and 0 is never picked. The list on the left shows each entry's chance.",
-                entry.weight, v =>
-                {
-                    entry.weight = v;
-                    m_list.RefreshListLabels();
-                },
-                defaultValue: 1f, min: 0f);
+            m_list.Rows(layout, entry, other => other).FloatRow("Weight", $"How likely this entry is picked when {Emphasis.Of("Pick loot at random")} is on, relative to the other entries. A weight of 3 comes up three times as often as 1, and 0 is never picked. The list on the left shows each entry's chance.",
+                e => ref e.weight, defaultValue: 1f, min: 0f, onChanged: m_list.RefreshListLabels);
+        }
+
+        // The creature the form shows for the entry, null for an item. An entry switched to Item can
+        // still hold its hidden creature (see SetLootType), which the All buttons must leave alone.
+        private CreatureData ShownCreature(SurpriseChestSpawnData entry)
+        {
+            return !IsItemMode(entry) && HasCreature(entry) ? entry.creatureData[0] : null;
+        }
+
+        // Creatures and items both have an amount, so its All button sets both.
+        private void AmountToAll(int amount)
+        {
+            m_list.ApplyToAll("Amount", other => IsItemMode(other) || HasCreature(other), other =>
+            {
+                CreatureData creature = ShownCreature(other);
+                if (creature != null)
+                    creature.amount = amount;
+                else
+                    other.itemData.amount = Mathf.Clamp(amount, 1, RedeemPrefabCatalog.GetItemMaxStack(other.itemData.prefabName));
+            });
         }
 
         private void BuildItemFields(Step2RowLayout layout, GameObject cardRoot, SurpriseChestSpawnData entry)
@@ -255,16 +276,13 @@ namespace WizshBoneTwitchIntegration.Gui
                 },
                 defaultValue: null);
 
+            EntrySettingRows<ItemData> rows = m_list.Rows(layout, item, other => IsItemMode(other) ? other.itemData : null);
             layout.PairRow(
-                () => layout.IntRow("Amount", "How many of the item come out, as one stack. Capped by the item's max stack size, so unstackable items (weapons, armor) always give 1.",
-                    item.amount, v =>
-                    {
-                        item.amount = v;
-                        m_list.RefreshListLabels();
-                    },
-                    defaultValue: 1, min: 1, max: maxStack),
-                () => layout.IntRow("Quality", $"Quality level of the item ({ItemData.MinQuality}-{ItemData.MaxQuality}). Items that can't be upgraded past their normal max quality are capped at it, and items without quality levels stay at 1.",
-                    item.quality, v => item.quality = v, defaultValue: 1, min: ItemData.MinQuality, max: ItemData.MaxQuality));
+                () => rows.IntRow("Amount", "How many of the item come out, as one stack. Capped by the item's max stack size, so unstackable items (weapons, armor) always give 1.",
+                    i => ref i.amount, defaultValue: 1, min: 1, max: maxStack,
+                    onChanged: m_list.RefreshListLabels, applyToAll: () => AmountToAll(item.amount)),
+                () => rows.IntRow("Quality", $"Quality level of the item ({ItemData.MinQuality}-{ItemData.MaxQuality}). Items that can't be upgraded past their normal max quality are capped at it, and items without quality levels stay at 1.",
+                    i => ref i.quality, defaultValue: 1, min: ItemData.MinQuality, max: ItemData.MaxQuality));
         }
 
         // ── lifecycle ────────────────────────────────────────────────────────

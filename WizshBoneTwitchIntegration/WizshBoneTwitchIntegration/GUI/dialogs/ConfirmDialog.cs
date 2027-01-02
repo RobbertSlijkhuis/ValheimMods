@@ -21,6 +21,7 @@ namespace WizshBoneTwitchIntegration.Gui
         private Button     m_extraButton;
         private Text       m_extraButtonText;
         private bool       m_blockingInput;
+        private OtherInputWatcher m_otherInputWatcher;
 
         private const float PanelWidth   = 420f;
         private const float PanelHeight  = 200f;
@@ -102,6 +103,10 @@ namespace WizshBoneTwitchIntegration.Gui
             m_extraButtonText = m_extraButton.GetComponentInChildren<Text>();
             m_extraButton.gameObject.SetActive(false);
 
+            m_otherInputWatcher = m_panel.AddComponent<OtherInputWatcher>();
+            m_otherInputWatcher.Init(Hide);
+            m_otherInputWatcher.enabled = false;
+
             m_panel.SetActive(false);
         }
 
@@ -118,6 +123,8 @@ namespace WizshBoneTwitchIntegration.Gui
         /// (the panel widens to fit it). Null keeps the standard two-button layout.</param>
         /// <param name="onExtra">Invoked when the user clicks the extra button. May be <c>null</c>.</param>
         /// <param name="confirmEnabled">False greys out the confirm button so it can't be clicked.</param>
+        /// <param name="closeOnOtherInput">True closes the dialog, without running a callback, as soon as the
+        /// user presses or focuses a control outside it.</param>
         /// <returns>False when the dialog could not be shown (not initialised yet), so no button callback will ever run.</returns>
         public bool Show(
             string title,
@@ -128,7 +135,8 @@ namespace WizshBoneTwitchIntegration.Gui
             string cancelText    = "Cancel",
             string extraText     = null,
             Action onExtra       = null,
-            bool confirmEnabled  = true)
+            bool confirmEnabled  = true,
+            bool closeOnOtherInput = false)
         {
             if (m_panel == null)
             {
@@ -169,6 +177,7 @@ namespace WizshBoneTwitchIntegration.Gui
                 onCancel?.Invoke();
             });
 
+            m_otherInputWatcher.enabled = closeOnOtherInput;
             m_panel.transform.SetAsLastSibling();
             m_panel.SetActive(true);
 

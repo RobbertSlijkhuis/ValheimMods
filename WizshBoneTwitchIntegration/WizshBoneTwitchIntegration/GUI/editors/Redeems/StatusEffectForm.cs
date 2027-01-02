@@ -14,7 +14,12 @@ namespace WizshBoneTwitchIntegration.Gui
     /// </summary>
     internal class StatusEffectForm : IRedeemStep2Form
     {
-        private readonly EntryListEditor<StatusEffectEntry> m_list = new EntryListEditor<StatusEffectEntry>();
+        private readonly EntryListEditor<StatusEffectEntry> m_list;
+
+        public StatusEffectForm(ConfirmDialog confirmDialog)
+        {
+            m_list = new EntryListEditor<StatusEffectEntry>(confirmDialog);
+        }
 
         public void Build(GameObject parent)
         {
@@ -42,6 +47,7 @@ namespace WizshBoneTwitchIntegration.Gui
         {
             GuiHelper.ClearContainer(cardRoot);
             var layout = new Step2RowLayout(cardRoot, m_list.CardContentTopY, m_list.CardContentWidth);
+            EntrySettingRows<StatusEffectEntry> rows = m_list.Rows(layout, entry, other => other);
 
             string firstEffect = RedeemPrefabCatalog.StatusEffects.Count > 0 ? RedeemPrefabCatalog.StatusEffects[0].Value : null;
 
@@ -54,6 +60,7 @@ namespace WizshBoneTwitchIntegration.Gui
             }
 
             List<DropdownOption> nameOptions = RedeemPrefabCatalog.EnsureIncludesCurrentValue(RedeemPrefabCatalog.StatusEffects, entry.name);
+            // No All button: it would make every entry the same effect.
             layout.DropdownRow("Name", "The status effect to apply.", nameOptions, entry.name, v =>
             {
                 // Picking the same effect again keeps the duration.
@@ -67,16 +74,16 @@ namespace WizshBoneTwitchIntegration.Gui
             defaultValue: firstEffect);
 
             bool isPlayerScale = IsPlayerScaleEffect(entry.name);
-            layout.FloatRow("Duration",
+            rows.FloatRow("Duration",
                 isPlayerScale
                     ? "How long the scale/speed change lasts, in seconds. Unlike other effects, both -1 and 0 fall back to a fixed 30 seconds."
                     : "How long the effect lasts, in seconds. Use -1 for the effect's own default duration and 0 for infinite.",
-                entry.duration, v => entry.duration = v, defaultValue: -1f);
+                e => ref e.duration, defaultValue: -1f);
             layout.PairRow(
-                () => layout.ToggleRow("Persists through death", "Whether this status effect survives the player dying.",
-                    entry.persistsThroughDeath, v => entry.persistsThroughDeath = v, defaultValue: false),
-                () => layout.ToggleRow("Renew", $"Whether re-applying this redeem while already active resets its {Emphasis.Of("Duration")}.",
-                    entry.renew, v => entry.renew = v, defaultValue: false));
+                () => rows.ToggleRow("Persists through death", "Whether this status effect survives the player dying.",
+                    e => ref e.persistsThroughDeath, defaultValue: false),
+                () => rows.ToggleRow("Renew", $"Whether re-applying this redeem while already active resets its {Emphasis.Of("Duration")}.",
+                    e => ref e.renew, defaultValue: false));
 
             // Runs on every (re)build of this card, including the Name-dropdown-triggered rebuild
             // above, so the card and page scroll range always match the currently rendered rows.

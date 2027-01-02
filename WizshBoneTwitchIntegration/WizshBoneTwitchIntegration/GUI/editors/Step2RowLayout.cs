@@ -62,6 +62,31 @@ namespace WizshBoneTwitchIntegration.Gui
         }
 
         /// <summary>
+        /// The row's field and Reset positions. With <paramref name="applyToAll"/> (a row inside an
+        /// <see cref="EntryListEditor{TEntry}"/> entry) the field gives up some width for an "All"
+        /// button, placed between the field and Reset.
+        /// </summary>
+        private (float FieldWidth, float FieldCenterX, float ResetCenterX) LayoutField(GameObject card, float fieldY, Action applyToAll)
+        {
+            return LayoutField(card, fieldY, applyToAll, out _);
+        }
+
+        /// <summary>For a row that can be disabled: <paramref name="applyToAllButton"/> is its "All" button, null without one.</summary>
+        private (float FieldWidth, float FieldCenterX, float ResetCenterX) LayoutField(GameObject card, float fieldY, Action applyToAll, out Button applyToAllButton)
+        {
+            applyToAllButton = null;
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
+            if (applyToAll == null)
+                return (fieldWidth, fieldCenterX, resetCenterX);
+
+            float fieldRightX = fieldCenterX + fieldWidth / 2f;
+            applyToAllButton = GuiHelper.CreateApplyToAllButton(card, fieldRightX - GuiHelper.ApplyToAllButtonWidth / 2f, fieldY, applyToAll).GetComponent<Button>();
+
+            float taken = GuiHelper.ApplyToAllButtonWidth + GuiHelper.ResetButtonGap;
+            return (fieldWidth - taken, fieldCenterX - taken / 2f, resetCenterX);
+        }
+
+        /// <summary>
         /// Draws the description (if any), measures the card's real required height, and either
         /// resizes+advances immediately (normal single row) or - while inside <see cref="PairRow"/> -
         /// records the card for the pair to resize together once both sides are known.
@@ -130,11 +155,11 @@ namespace WizshBoneTwitchIntegration.Gui
             m_y -= maxHeight + RedeemWizard.RowGap;
         }
 
-        public InputField TextRow(string label, string description, string value, string placeholder, Action<string> onChanged, string defaultValue = "")
+        public InputField TextRow(string label, string description, string value, string placeholder, Action<string> onChanged, string defaultValue = "", Action applyToAll = null)
         {
             GameObject card = BeginFieldCard(label, out float fieldY);
 
-            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = LayoutField(card, fieldY, applyToAll);
             InputField field = GuiFieldBuilder.CreateInputField(card, new Vector2(fieldCenterX, fieldY), fieldWidth, value ?? "", placeholder ?? "");
             field.onValueChanged.AddListener(v => onChanged?.Invoke(v));
             GuiHelper.CreateResetButton(card, resetCenterX, fieldY, () => field.text = defaultValue ?? "");
@@ -143,11 +168,11 @@ namespace WizshBoneTwitchIntegration.Gui
             return field;
         }
 
-        public InputField IntRow(string label, string description, int value, Action<int> onChanged, int defaultValue = 0, int maxLength = 9, int min = GuiFieldBuilder.DefaultMin, int max = GuiFieldBuilder.DefaultMax)
+        public InputField IntRow(string label, string description, int value, Action<int> onChanged, int defaultValue = 0, int maxLength = 9, int min = GuiFieldBuilder.DefaultMin, int max = GuiFieldBuilder.DefaultMax, Action applyToAll = null)
         {
             GameObject card = BeginFieldCard(label, out float fieldY);
 
-            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = LayoutField(card, fieldY, applyToAll);
             InputField field = GuiFieldBuilder.CreateIntField(card, new Vector2(fieldCenterX, fieldY), fieldWidth, value, onChanged, emptyAsZero: true, maxLength: maxLength, min: min, max: max);
             GuiHelper.CreateResetButton(card, resetCenterX, fieldY, () => field.text = defaultValue.ToString());
 
@@ -155,11 +180,11 @@ namespace WizshBoneTwitchIntegration.Gui
             return field;
         }
 
-        public InputField FloatRow(string label, string description, float value, Action<float> onChanged, float defaultValue = 0f, float min = GuiFieldBuilder.DefaultMin, float max = GuiFieldBuilder.DefaultMax)
+        public InputField FloatRow(string label, string description, float value, Action<float> onChanged, float defaultValue = 0f, float min = GuiFieldBuilder.DefaultMin, float max = GuiFieldBuilder.DefaultMax, Action applyToAll = null)
         {
             GameObject card = BeginFieldCard(label, out float fieldY);
 
-            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = LayoutField(card, fieldY, applyToAll);
             InputField field = GuiFieldBuilder.CreateFloatField(card, new Vector2(fieldCenterX, fieldY), fieldWidth, value, onChanged, min: min, max: max);
             GuiHelper.CreateResetButton(card, resetCenterX, fieldY, () => field.text = defaultValue.ToString("G"));
 
@@ -173,13 +198,13 @@ namespace WizshBoneTwitchIntegration.Gui
         /// any axis changes. The card title/description should name the axis order, as the fields
         /// carry no labels of their own.
         /// </summary>
-        public InputField[] Vector3Row(string label, string description, Vector3 value, Action<Vector3> onChanged)
+        public InputField[] Vector3Row(string label, string description, Vector3 value, Action<Vector3> onChanged, Action applyToAll = null)
         {
             const float axisGap = 6f;
 
             GameObject card = BeginFieldCard(label, out float fieldY);
 
-            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = LayoutField(card, fieldY, applyToAll);
             float axisWidth = (fieldWidth - 2f * axisGap) / 3f;
             float firstCenterX = fieldCenterX - fieldWidth / 2f + axisWidth / 2f;
 
@@ -206,17 +231,17 @@ namespace WizshBoneTwitchIntegration.Gui
             return fields;
         }
 
-        public Toggle ToggleRow(string label, string description, bool value, Action<bool> onChanged, bool defaultValue = false)
+        public Toggle ToggleRow(string label, string description, bool value, Action<bool> onChanged, bool defaultValue = false, Action applyToAll = null)
         {
-            return ToggleRow(label, description, value, onChanged, () => defaultValue);
+            return ToggleRow(label, description, value, onChanged, () => defaultValue, applyToAll);
         }
 
         /// <summary>For a default that depends on another field: it is looked up when the reset button is clicked.</summary>
-        public Toggle ToggleRow(string label, string description, bool value, Action<bool> onChanged, Func<bool> getDefault)
+        public Toggle ToggleRow(string label, string description, bool value, Action<bool> onChanged, Func<bool> getDefault, Action applyToAll = null)
         {
             GameObject card = BeginFieldCard(label, out float fieldY);
 
-            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = LayoutField(card, fieldY, applyToAll);
             Toggle toggle = GuiFieldBuilder.CreateBoolField(card, new Vector2(fieldCenterX, fieldY), fieldWidth, value, onChanged);
             // Toggle.isOn is a no-op when already equal to the target value, so this only fires the
             // listener above (and persists) when a reset actually changes anything.
@@ -226,11 +251,11 @@ namespace WizshBoneTwitchIntegration.Gui
             return toggle;
         }
 
-        public GameObject ColorRow(string label, string description, string hexValue, Action<string> onChanged, string defaultValue = "#ffffff")
+        public GameObject ColorRow(string label, string description, string hexValue, Action<string> onChanged, string defaultValue = "#ffffff", Action applyToAll = null)
         {
             GameObject card = BeginFieldCard(label, out float fieldY);
 
-            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = LayoutField(card, fieldY, applyToAll);
             GameObject swatch = GuiFieldBuilder.CreateColorField(card, new Vector2(fieldCenterX, fieldY), fieldWidth, hexValue, label, onChanged);
             GuiHelper.CreateResetButton(card, resetCenterX, fieldY, () =>
             {
@@ -246,11 +271,11 @@ namespace WizshBoneTwitchIntegration.Gui
             return swatch;
         }
 
-        public SearchableDropdown DropdownRow(string label, string description, List<DropdownOption> options, string value, Action<string> onChanged, string defaultValue = null, bool showSearch = true)
+        public SearchableDropdown DropdownRow(string label, string description, List<DropdownOption> options, string value, Action<string> onChanged, string defaultValue = null, bool showSearch = true, Action applyToAll = null)
         {
             GameObject card = BeginFieldCard(label, out float fieldY);
 
-            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = LayoutField(card, fieldY, applyToAll);
             SearchableDropdown dropdown = new SearchableDropdown();
             dropdown.Build(card, new Vector2(fieldCenterX, fieldY), fieldWidth, GuiFieldBuilder.FieldHeight, options, value, showSearch);
             dropdown.OnValueChanged += v => onChanged?.Invoke(v);
@@ -267,12 +292,12 @@ namespace WizshBoneTwitchIntegration.Gui
             return dropdown;
         }
 
-        public SearchableChecklist ChecklistRow(string label, string description, List<DropdownOption> options, List<string> values, Action<List<string>> onChanged, List<string> defaultValues = null)
+        public SearchableChecklist ChecklistRow(string label, string description, List<DropdownOption> options, List<string> values, Action<List<string>> onChanged, List<string> defaultValues = null, Action applyToAll = null)
         {
             GameObject card = BeginFieldCard(label, out float fieldY);
 
-            (float fieldWidth, float fieldCenterX, float resetCenterX) = GuiHelper.FieldAndResetLayout(m_cellWidth);
-            SearchableChecklist checklist = new SearchableChecklist();
+            (float fieldWidth, float fieldCenterX, float resetCenterX) = LayoutField(card, fieldY, applyToAll, out Button applyToAllButton);
+            SearchableChecklist checklist = new SearchableChecklist { ApplyToAllButton = applyToAllButton };
             checklist.Build(card, new Vector2(fieldCenterX, fieldY), fieldWidth, GuiFieldBuilder.FieldHeight, options, values);
             checklist.OnSelectionChanged += v => onChanged?.Invoke(v);
             GuiHelper.CreateResetButton(card, resetCenterX, fieldY, () =>

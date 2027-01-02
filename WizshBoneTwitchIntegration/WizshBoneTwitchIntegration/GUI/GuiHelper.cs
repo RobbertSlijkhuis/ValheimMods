@@ -412,6 +412,7 @@ namespace WizshBoneTwitchIntegration.Gui
         /// <summary>Sits right of the field, sharing its row rather than a separate one.</summary>
         public const float ResetButtonWidth = 70f;
         public const float ResetButtonGap = 8f;
+        public const float ApplyToAllButtonWidth = 44f;
 
         /// <summary>
         /// Splits a row's usable width into a left field slot and a right <see cref="ResetButtonWidth"/>
@@ -467,6 +468,23 @@ namespace WizshBoneTwitchIntegration.Gui
             resetBtn.SetActive(true);
             resetBtn.GetComponent<Button>().onClick.AddListener(() => onClick());
             return resetBtn;
+        }
+
+        /// <summary>The "All" button next to Reset, see <see cref="EntryListEditor{TEntry}.ApplyToAll"/>.</summary>
+        public static GameObject CreateApplyToAllButton(GameObject cell, float centerX, float y, Action onClick)
+        {
+            GameObject allBtn = CreateButton(
+                text: "All",
+                parent: cell.transform,
+                anchorMin: new Vector2(0.5f, 1f),
+                anchorMax: new Vector2(0.5f, 1f),
+                position: new Vector2(Mathf.Round(centerX), y),
+                width: ApplyToAllButtonWidth,
+                height: GuiFieldBuilder.FieldHeight);
+            allBtn.SetActive(true);
+            allBtn.GetComponent<Button>().onClick.AddListener(() => onClick());
+            allBtn.AddComponent<TooltipTrigger>().Init("Apply to all", "Applies this setting to every entry in the list on the left that has it.");
+            return allBtn;
         }
 
         /// <summary>

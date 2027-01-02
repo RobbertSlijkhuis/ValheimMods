@@ -186,7 +186,7 @@ namespace WizshBoneTwitchIntegration.Gui.Tabs
                 offsetMax: new Vector2(-ContentMargin, -ListTopInset),
                 autoHideScrollbar: true);
 
-            m_redeemWizard.Create(m_root);
+            m_redeemWizard.Create(m_root, m_confirmDialog);
             m_redeemWizard.OnFinished = OnWizardFinished;
 
             RefreshList();
